@@ -1,0 +1,346 @@
+const cloud = (() => {
+  const projectURL = 'https://ejvwbttrqakzgzjshlqq.supabase.co';
+  const publicKey = 'sb_publishable_issq46V57uqVqUTAxMbiKw_D3keQ7so';
+  const adminUID = 'cf2eda19-9dac-4e1e-bd05-89e093147526';
+  const bucket = 'portfolio-images';
+  let client;
+  let user = null;
+  let publicRows = [];
+  let adminRows = [];
+  let busy = false;
+  let ready = false;
+  let message = '';
+  let selectedId = '';
+  let loadVersion = 0;
+
+  const isAdmin = () => user?.id === adminUID;
+  const fail = error => { if (error) throw new Error(error.message); };
+  function status(text) { $('#cloud-status').textContent = text; }
+  function photos() {
+    return [...publicRows].filter(photo=>photo.published)
+      .sort((a,b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id));
+  }
+  async function publicRequest(path, body) {
+    const response = await fetch(projectURL + path,{
+      method:body ? 'POST' : 'GET',
+      headers:{apikey:publicKey,'Content-Type':'application/json'},
+      body:body ? JSON.stringify(body) : undefined,
+      signal:AbortSignal.timeout(20000)
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || data.error || `Cloud request failed (${response.status}).`);
+    return data;
+  }
+  async function rows(api) {
+    const result = [];
+    for (let offset = 0; ; offset += 100) {
+      const {data,error} = api ? await api.from('portfolio_photos').select('*')
+        .order('sort_order').order('id').range(offset,offset+99) : {
+          data:await publicRequest(`/rest/v1/portfolio_photos?select=*&published=eq.true&order=sort_order.asc,id.asc&limit=100&offset=${offset}`)
+        };
+      fail(error);
+      result.push(...data);
+      if (data.length < 100) break;
+    }
+    return result;
+  }
+  async function withImages(api, records) {
+    const paths = records.filter(row => row.storage_path).map(row => row.storage_path);
+    const urls = new Map();
+    for (let index = 0; index < paths.length; index += 100) {
+      const {data,error} = api ? await api.storage.from(bucket).createSignedUrls(paths.slice(index,index+100),300) : {
+        data:(await publicRequest(`/storage/v1/object/sign/${bucket}`,{paths:paths.slice(index,index+100),expiresIn:300}))
+          .map(item=>({...item,signedUrl:item.signedURL ? projectURL+'/storage/v1'+item.signedURL : ''}))
+      };
+      fail(error);
+      for (const item of data) {
+        if (item.error || !item.signedUrl) throw new Error('Unable to load image: ' + item.path);
+        urls.set(item.path,item.signedUrl);
+      }
+    }
+    return records.map(row => ({
+      ...row,image:row.bundled_filename || '',url:urls.get(row.storage_path) || '',
+      date:row.taken_on || '',created:Date.parse(row.created_at)
+    }));
+  }
+  async function refresh(includeAdmin = false) {
+    const version = ++loadVersion;
+    const published = await withImages(null,await rows(null));
+    const managed = includeAdmin && isAdmin() ? await withImages(client,await rows(client)) : null;
+    if (version !== loadVersion) return;
+    publicRows = published;
+    if (managed) adminRows = managed;
+    status('');
+    if (!route().isAdmin) {
+      const openPhoto = $('#photo-dialog').open ? activePhotoId : null;
+      render();
+      if (openPhoto && allPhotos().some(photo => photo.id === openPhoto)) showPhoto(openPhoto);
+      else if (openPhoto) $('#photo-dialog').close();
+    }
+  }
+  function editor() {
+    const photo = adminRows.find(row => row.id === selectedId);
+    if (!photo) return '';
+    return `<form id="cloud-edit" class="admin-form">
+      <h2>Edit photograph</h2>
+      <label>Title<input name="title" maxlength="80" required value="${escapeHTML(photo.title)}"></label>
+      <label>Category<select name="category">${categories.filter(c=>c.id!=='all').map(c=>`<option value="${c.id}" ${c.id===photo.category?'selected':''}>${c.name}</option>`).join('')}</select></label>
+      <label>Tags (comma separated)<input name="tags" maxlength="480" value="${escapeHTML(photo.tags.join(', '))}"></label>
+      <label>Location<input name="location" maxlength="80" value="${escapeHTML(photo.location)}"></label>
+      <label>Date taken<input name="taken_on" type="date" value="${escapeHTML(photo.date)}"></label>
+      <label>Display order (lower comes first)<input name="sort_order" type="number" step="1" min="-2147483648" max="2147483647" required value="${photo.sort_order}"></label>
+      <label class="admin-check"><input name="published" type="checkbox" ${photo.published?'checked':''}>Published (visible in the public collection)</label>
+      ${photo.bundled_filename ? '<p>Unpublishing removes this work from galleries, search and the collection carousel, but its image file remains accessible by direct URL on Netlify. Permanent deletion is not available here.</p>' : ''}
+      <div class="admin-actions"><button class="button button-dark" type="submit">Save changes</button><button class="button button-outline" type="button" data-admin-action="cancel">Cancel</button></div>
+      ${!photo.bundled_filename ? '<button class="button button-outline" type="button" data-admin-action="delete">Delete photograph permanently</button>' : ''}
+    </form>`;
+  }
+  function renderAdmin() {
+    const shell = `<div class="page-shell admin-shell"><div class="page-heading"><div><span class="eyebrow">PRIVATE WORKSPACE</span><h1>Manage photographs</h1></div></div>`;
+    let content;
+    if (!ready) {
+      content = '<p>Connecting to Supabase...</p>';
+    } else if (!user) {
+      content = `<form id="cloud-login" class="admin-form"><h2>Administrator sign in</h2><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="button button-dark" type="submit">Sign in</button><p>Registration is closed. Only the configured administrator can edit.</p></form>`;
+    } else if (!isAdmin()) {
+      content = '<p>This account does not have administrator access.</p><button class="button button-outline" data-admin-action="logout">Sign out</button>';
+    } else {
+      content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button></div>
+        <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep the backup private. Restore/import from backups is not included yet.</p>
+        <p>Use Published in the editor to publish or unpublish any work. New uploads start as private drafts; unpublished bundled images are not private files. Keep original photos backed up.</p>
+        <p>Import adds metadata for the 25 bundled photographs without overwriting edits. Existing image files remain on Netlify.</p>
+        <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required></label><button class="button button-dark" type="submit">Upload private draft</button></form>
+        ${editor()}<h2>Photographs (${adminRows.length})</h2><div class="admin-list">${adminRows.map(row=>`<article class="admin-item"><img src="${escapeHTML(row.url || imageURL(row.bundled_filename))}" alt="${escapeHTML(row.title)}" loading="lazy"><div><h3>${escapeHTML(row.title)}</h3><p>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'} · ${escapeHTML(categoryName(row.category))} · Order ${row.sort_order}</p><p>${escapeHTML(row.location)}</p><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button></div></article>`).join('')}</div>`;
+    }
+    $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
+    setBusy(busy);
+  }
+  function setBusy(value) {
+    busy = value;
+    $('#main').querySelectorAll('.admin-shell button,.admin-shell input,.admin-shell select').forEach(input=>{input.disabled=value;});
+  }
+  async function action(operation, rerender = true) {
+    if (busy) return;
+    setBusy(true);
+    message = '';
+    const target = $('#admin-message');
+    if (target) target.textContent = 'Working...';
+    try {
+      await operation();
+      if (route().isAdmin && rerender) renderAdmin();
+      else if ($('#admin-message')) $('#admin-message').textContent = message;
+    } catch (error) {
+      message = error.message || 'The request failed. Please retry.';
+      console.error('Portfolio cloud operation failed:',error);
+      if ($('#admin-message')) $('#admin-message').textContent = message;
+      else notify(message);
+    } finally { setBusy(false); }
+  }
+  function requireAdmin() {
+    if (!isAdmin()) throw new Error('Administrator sign in is required.');
+  }
+  async function exportMetadata() {
+    requireAdmin();
+    // Fetch raw database rows: expiring image URLs and UI caches are not backups.
+    const records = await rows(client);
+    requireAdmin();
+    const fields = ['id','title','category','tags','location','taken_on','bundled_filename','storage_path','published','sort_order','created_at'];
+    const exportedAt = new Date().toISOString();
+    const backup = {
+      format:'jiaqi-photo-journal-metadata',
+      version:1,
+      exported_at:exportedAt,
+      source:{project_url:projectURL,bucket},
+      includes_images:false,
+      cloud_photo_count:records.length,
+      cloud_photos:records.map(row=>Object.fromEntries(fields.map(field=>[field,row[field]]))),
+      bundled_defaults:libraryPhotos.map((photo,index)=>({
+        id:photo.id,title:photo.title,category:photo.category,tags:photo.tags,
+        location:photo.location,taken_on:photo.date || null,bundled_filename:photo.image,
+        storage_path:null,published:true,sort_order:index
+      }))
+    };
+    const blob = new Blob([JSON.stringify(backup,null,2)],{type:'application/json;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `jiaqi-photo-metadata-${exportedAt.replace(/[:.]/g,'-')}.json`;
+    try {
+      document.body.append(link);
+      link.click();
+    } finally {
+      link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }
+    message = `Metadata download requested: ${records.length} saved cloud records and ${libraryPhotos.length} bundled defaults. Check your downloads. Images are not included.`;
+  }
+  async function changed() {
+    await refresh(true);
+    message = 'Saved to the cloud. Public changes are visible on the next page load.';
+  }
+  async function importBundled() {
+    requireAdmin();
+    const payload = libraryPhotos.map((photo,index)=>({
+      id:photo.id,title:photo.title,category:photo.category,tags:photo.tags,location:photo.location,
+      taken_on:photo.date || null,bundled_filename:photo.image,published:true,sort_order:index
+    }));
+    const {error} = await client.from('portfolio_photos').upsert(payload,{onConflict:'id',ignoreDuplicates:true});
+    fail(error);
+    await changed();
+    message = 'Bundled metadata imported. Existing edits were preserved.';
+  }
+  async function upload(values, form) {
+    requireAdmin();
+    const file = values.get('file');
+    if (!(file instanceof File) || !file.size || file.size>20*1024*1024 ||
+      !['image/jpeg','image/png','image/webp','image/avif'].includes(file.type)) throw new Error('Choose a supported photo up to 20 MB.');
+    const title = values.get('title').trim();
+    if (!title || title.length>80) throw new Error('Enter a title up to 80 characters.');
+    const blob = await compressPhoto(file);
+    if (blob.size>10*1024*1024) throw new Error('Compressed photo exceeds 10 MiB. Choose a smaller image.');
+    const id = crypto.randomUUID();
+    const path = id + '.jpg';
+    const {error:uploadError} = await client.storage.from(bucket).upload(path,blob,{contentType:'image/jpeg',upsert:false,cacheControl:'60'});
+    fail(uploadError);
+    const {error} = await client.from('portfolio_photos').insert({
+      id,title,category:'street',storage_path:path,published:false,sort_order:0
+    });
+    if (error) {
+      // A lost response can mean the insert committed. Do not delete its image blindly.
+      throw new Error(`Image uploaded, but metadata was not confirmed: ${error.message}. Refresh the list before retrying. If no draft exists, remove unused object ${path} in Storage.`);
+    }
+    // Reset only after both storage and metadata have been saved.
+    form.reset();
+    selectedId = id;
+    await changed();
+    message = 'Private draft uploaded. Edit its details and check Published to release it.';
+  }
+  async function save(values) {
+    requireAdmin();
+    const photo = adminRows.find(row=>row.id===selectedId);
+    if (!photo) throw new Error('Select a photograph first.');
+    const tags = [...new Set(values.get('tags').split(/[,，、;；\n#]+/).map(tag=>tag.trim()).filter(Boolean))];
+    const title = values.get('title').trim();
+    const order = Number(values.get('sort_order'));
+    if (!title || title.length>80 || tags.length>12 || tags.join(',').length>480 ||
+      !Number.isInteger(order) || order < -2147483648 || order > 2147483647) throw new Error('Check the title, order and tags (up to 12 tags, 480 characters total).');
+    const {data,error} = await client.from('portfolio_photos').update({
+      title,category:values.get('category'),tags,location:values.get('location').trim(),
+      taken_on:values.get('taken_on') || null,sort_order:order,
+      published:values.get('published')==='on'
+    }).eq('id',photo.id).select('id').single();
+    if (error?.message?.includes('portfolio_bundled_images_are_public')) {
+      throw new Error('Database update required: run supabase-unpublish.sql in the Supabase SQL Editor, then save again. Your changes have not been saved.');
+    }
+    fail(error);
+    if (!data) throw new Error('Nothing was saved. Check your permissions.');
+    selectedId = '';
+    await changed();
+  }
+  async function remove() {
+    requireAdmin();
+    const photo = adminRows.find(row=>row.id===selectedId);
+    if (!photo || photo.bundled_filename) throw new Error('Only cloud uploads can be deleted here.');
+    if (!confirm(`Permanently delete "${photo.title}"? Keep a backup before continuing.`)) return;
+    // Remove access via metadata first; storage cleanup can then be retried explicitly.
+    const {error} = await client.from('portfolio_photos').delete().eq('id',photo.id).select('id').single();
+    fail(error);
+    selectedId = '';
+    const cleanup = await client.storage.from(bucket).remove([photo.storage_path]);
+    await changed();
+    if (cleanup.error) throw new Error(`Photo removed from the gallery, but file cleanup failed: ${cleanup.error.message}. Delete unused object ${photo.storage_path} in Storage.`);
+    message = 'Photograph deleted.';
+  }
+  async function start() {
+    status('Loading published photographs...');
+    try {
+      if (!globalThis.supabase) throw new Error('Supabase library could not load. Check your connection and reload.');
+      client = supabase.createClient(projectURL,publicKey,{
+        auth:{detectSessionInUrl:false},
+        global:{fetch:(url,options)=>fetch(url,{...options,signal:options?.signal || AbortSignal.timeout(20000)})}
+      });
+      const {data,error} = await client.auth.getSession();
+      fail(error);
+      user = data.session?.user || null;
+      ready = true;
+      client.auth.onAuthStateChange((_event,session)=>{
+        const previous = user?.id;
+        user = session?.user || null;
+        if (previous !== user?.id) {
+          adminRows = [];
+          selectedId = '';
+          if (!busy) setTimeout(()=>action(async()=>{await refresh(isAdmin());}),0);
+        }
+      });
+      await refresh(isAdmin());
+      if (route().isAdmin) renderAdmin();
+      setInterval(()=>{
+        if (busy || document.hidden) return;
+        // Refresh five-minute signed URLs without replacing unsaved admin forms.
+        refresh(isAdmin()).catch(error=>{
+          console.error('Cloud refresh failed:',error);
+          status('Cloud photographs could not refresh. Reload to retry. ' + error.message);
+        });
+      },180000);
+      document.addEventListener('visibilitychange',()=>{
+        if (!document.hidden && !busy) refresh(isAdmin()).catch(error=>{
+          console.error('Cloud refresh failed:',error);
+          status('Cloud photographs could not refresh. Reload to retry. ' + error.message);
+        });
+      });
+    } catch (error) {
+      ready = true;
+      message = error.message;
+      console.error('Cloud initialization failed:',error);
+      status('Published photographs could not load. Reload to retry; bundled defaults are not displayed to avoid showing unpublished works. ' + error.message);
+      if (route().isAdmin) renderAdmin();
+    }
+  }
+  document.addEventListener('submit',event=>{
+    if (!['cloud-login','cloud-edit','cloud-upload'].includes(event.target.id)) return;
+    event.preventDefault();
+    const form = event.target;
+    const values = new FormData(form);
+    action(async()=>{
+      if (!client) throw new Error('Cloud connection unavailable. Reload to retry.');
+      if (form.id==='cloud-login') {
+        const {data,error} = await client.auth.signInWithPassword({email:values.get('email').trim(),password:values.get('password')});
+        fail(error);
+        form.reset();
+        user = data.user;
+        await refresh(isAdmin());
+        message = isAdmin() ? 'Signed in. Import bundled metadata to start editing existing works.' : 'This account is not the administrator.';
+      } else if (form.id==='cloud-edit') await save(values);
+      else await upload(values,form);
+    });
+  });
+  document.addEventListener('click',event=>{
+    const edit = event.target.closest('[data-edit-id]');
+    if (edit && !busy) {
+      selectedId = edit.dataset.editId;
+      renderAdmin();
+      $('#cloud-edit').scrollIntoView({block:'start'});
+      $('#cloud-edit input').focus({preventScroll:true});
+      return;
+    }
+    const button = event.target.closest('[data-admin-action]');
+    if (!button || busy) return;
+    action(async()=>{
+      switch(button.dataset.adminAction) {
+        case 'logout': {
+          const {error} = await client.auth.signOut({scope:'local'});
+          fail(error);
+          user=null; adminRows=[]; selectedId=''; message='Signed out.';
+          await refresh(false);
+          break;
+        }
+        case 'refresh': requireAdmin(); await refresh(true); message='List refreshed.'; break;
+        case 'import': await importBundled(); break;
+        case 'cancel': selectedId=''; break;
+        case 'delete': await remove(); break;
+        case 'export': await exportMetadata(); break;
+      }
+    },button.dataset.adminAction !== 'export');
+  });
+  return {photos,renderAdmin,start};
+})();

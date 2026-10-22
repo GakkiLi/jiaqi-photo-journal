@@ -1,0 +1,29 @@
+:root #theme-toggle{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:40px;height:40px;padding:9px;border:0;background:transparent;color:var(--ink);cursor:pointer;border-radius:50%}
+:root #theme-toggle:hover{background:var(--line)}
+:root #theme-toggle:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
+:root #theme-toggle svg{width:21px;height:21px}
+:root #theme-toggle .theme-moon{display:none}
+:root[data-theme="light"] #theme-toggle .theme-sun{display:none}
+:root[data-theme="light"] #theme-toggle .theme-moon{display:block}
+:root:root:root[data-theme="light"]{--paper:#fafaf8;--ink:#191919;--muted:#626262;--line:#d8d8d4;--green:#333;--deep:#333;--white:#fff;color-scheme:light}
+:root[data-theme="light"] .site-header,:root[data-theme="light"] .site-footer,:root[data-theme="light"] .home-statement,:root[data-theme="light"] .home-selected .section-heading,:root[data-theme="light"] .gallery-tools,:root[data-theme="light"] .search-box,:root[data-theme="light"] .about-stats{border-color:var(--line)}
+:root[data-theme="light"] .site-header nav a:not(.active),:root[data-theme="light"] .category-link,:root[data-theme="light"] .search-box,:root[data-theme="light"] .tag,:root[data-theme="light"] .photo-caption,:root[data-theme="light"] .photo-meta>span,:root[data-theme="light"] .about-stats span,:root[data-theme="light"] .eyebrow,:root[data-theme="light"] .home-statement>.eyebrow,:root[data-theme="light"] .page-heading p,:root[data-theme="light"] .site-footer,:root[data-theme="light"] .detail-info p{color:var(--muted)}
+:root[data-theme="light"] .site-header nav a:hover,:root[data-theme="light"] .site-header nav a.active,:root[data-theme="light"] .text-link,:root[data-theme="light"] .tag:hover,:root[data-theme="light"] .contact-list a:hover,:root[data-theme="light"] .search-box input,:root[data-theme="light"] .photo-meta h3,:root[data-theme="light"] .empty-state h3,:root[data-theme="light"] .site-footer>a:last-child{color:var(--ink)}
+:root[data-theme="light"] .site-header nav a.active:after{background:var(--ink)}
+:root[data-theme="light"] .photo-open,:root[data-theme="light"] .about-image img,:root[data-theme="light"] .detail-image,:root[data-theme="light"] .admin-item img{background:#f0f0ed}
+:root[data-theme="light"] .slide-preview{filter:brightness(.9);opacity:.5}
+:root[data-theme="light"] .slide-preview:hover{filter:brightness(1);opacity:.85}
+:root[data-theme="light"] .slide-bar,:root[data-theme="light"] .slide-bar>.text-link,:root[data-theme="light"] #slide-counter,:root[data-theme="light"] .home-statement p,:root[data-theme="light"] .about-copy p,:root[data-theme="light"] .about-info{color:#505050}
+:root[data-theme="light"] .home-statement>.text-link,:root[data-theme="light"] .slide-controls .icon-button{color:var(--ink)}
+:root[data-theme="light"] .page-index{color:#757575}
+:root[data-theme="light"] .icon-button,:root[data-theme="light"] .button-outline{border-color:#aaa;background:transparent;color:var(--ink)}
+:root[data-theme="light"] .icon-button:hover,:root[data-theme="light"] .button-outline:hover,:root[data-theme="light"] .category-link:not(.active):hover,:root[data-theme="light"] .active-filter button{background:#e8e8e4;color:var(--ink)}
+:root[data-theme="light"] .category-link.active,:root[data-theme="light"] .button-dark,:root[data-theme="light"] .toast{background:#222;color:#fff}
+:root[data-theme="light"] .category-link.active span{color:#ddd}
+:root[data-theme="light"] .button-dark:hover{background:#444;color:#fff}
+:root[data-theme="light"] .active-filter{color:var(--muted)}
+:root[data-theme="light"] dialog,:root[data-theme="light"] .photo-dialog{background:var(--paper);color:var(--ink);border-color:var(--line)}
+:root[data-theme="light"] .admin-form input,:root[data-theme="light"] .admin-form select{background:#fff;color:var(--ink);border-color:#aaa}
+:root[data-theme="light"] .search-box input::placeholder{color:#666}
+:root[data-theme="light"] .cloud-status,:root[data-theme="light"] #admin-message{color:#805000}
+@media(max-width:700px){:root #theme-toggle{margin-left:auto}}

@@ -1,0 +1,82 @@
+# Jiaqi LI - Photo Journal
+
+Open `index.html` in a modern browser. No Node.js installation or build step is required.
+
+## Pages and Features
+
+- Theme: the navigation's sun/moon button switches between dark (default) and light. The browser remembers the choice locally; it does not change other visitors' themes. The saved theme is applied before styles load. If browser storage is blocked, switching still works and a visible warning explains that the choice could not be saved.
+- Carousel layout: the foreground photograph determines the stage height and retains its natural aspect ratio (including 3:2, 1:1, and portrait images) without a fixed background canvas. Previous/next photographs sit behind it, smaller, subdued, and slightly angled. Click either side preview or use the existing arrow buttons/keyboard controls. Previews wrap around and are hidden when only one photograph is available. Images themselves are never cropped.
+- Carousel updates decode all three incoming images before swapping them and the caption/counter together. The current set stays visible while loading; the latest navigation request wins. Adjacent images are preloaded and failed switches show a retry message. Navigation uses a 480 ms directional slide/crossfade with an outgoing visual snapshot, easing out smoothly; changes in image height are animated as well. Rapid switches cancel the previous transition and discard its snapshot. Reduced-motion users get immediate synchronized updates without sliding.
+
+- Home: a large, uncropped photo carousel, a short introduction, and selected work. Use the arrow buttons or focus the carousel and press the left/right arrow keys to browse. The cover, 25 bundled photos, and published cloud photographs form the sequence.
+- Works: Nature, Street, Everyday Life, and Architecture category pages.
+- Tags: multiple tags per photograph, with links to related work.
+- Search: filter by title, location, or tag alongside category and tag filters.
+- Image viewer: previous/next navigation and Escape to close.
+- Administration (`#/admin`): email/password sign-in for the configured administrator; import bundled metadata, edit titles/categories/tags/locations/dates/order, upload private drafts, publish/unpublish cloud photographs, and confirm permanent deletion.
+- Metadata backup: **Export photo metadata (JSON)** downloads fresh saved cloud records (including private drafts) plus bundled defaults. Export does not change the database or clear unsaved editor fields.
+- Upload: one photo at a time, up to 20 MB, compressed to JPEG up to 10 MiB before upload.
+- About: the first-person biography and contact details defined in the source. Cloud profile editing is not included in this version.
+- Contact: the bottom of About lists public email (lijiaqi19941130@gmail.com), Instagram (@lijiaqi1130), and WeChat (lijiaqi_1130). Email opens a mail client; Instagram opens in a new tab; the WeChat ID is selectable text. These public contacts are defined in the source, independent of browser-saved profile settings. The footer's About & contact link goes directly to this section, including when already on About.
+- All imported works support publishing/unpublishing in the editor, with their metadata and order preserved. Bundled photographs remain public files on Netlify even when unpublished; permanent deletion of bundled works is not available. Cloud uploads also support private drafts and deletion.
+
+## Data and Photographs
+
+Netlify serves the frontend; Supabase provides authentication, photo metadata, and private image storage. Visitors read published cloud data without using the administrator's session. Only the administrator UID configured in the SQL policies can write. Registration and anonymous sign-in must remain disabled.
+
+The previous IndexedDB database is not deleted, but browser-local uploads and profile edits are no longer displayed or automatically published. Keep original backups; this version does not migrate those local records. Public collections use only published database rows: import bundled metadata before deploying this version. An empty database means an empty collection. No bundled default fallback is displayed while loading or after errors, so unpublished works do not reappear. If refreshing fails, previously loaded published data may remain visible with an error banner until a successful refresh or reload. Metadata imports are additive and preserve existing online edits, including unpublished status.
+
+Five-minute signed image URLs are renewed every three minutes and on return to a visible tab. Unpublishing/deleting prevents new authorized access, but previously issued URLs may remain usable until expiration and downloaded/cached copies cannot be recalled. Never upload confidential originals. Use a stable HTTPS origin for regular administration and sign out on shared devices.
+
+Uploaded photos are resized to a maximum dimension of 2400 pixels and converted to JPEG with a white background for transparency. Original EXIF data is not retained. Bundled photographs reference the original files directly and are not modified.
+
+The collection uses 25 JPG photographs from the root of `Leica_Photo`, with the three newly added works listed first. The home cover is `cover.png`. About displays only the bird photograph, `L1000209.jpg`, at 100% opacity with no portrait overlay. Backup covers and non-gallery assets are excluded. Titles retain the original filenames. Categories and English tags are initial visual classifications; dates and locations are left unspecified, and EXIF data has not been read. Original image files are not modified.
+
+The site identity is Jiaqi LI, based in Shanghai, China. About uses a two-paragraph, first-person English biography; Home shows its first sentence.
+
+Bundled photographs load from the website; cloud photographs load from Supabase. Google Fonts, Lucide icons, and the pinned Supabase client library require internet access. Include `Leica_Photo` when deploying and preserve filename capitalization.
+
+## Visual Direction
+
+A restrained black-and-white portfolio inspired by the image-first presentation of Alan Schaller's site: a dark canvas, minimal navigation, large photographs at their original proportions, quiet captions, and consistent monochrome forms and galleries. The site uses Jiaqi LI's own identity and photographs, not assets from the reference site. The carousel is manually controlled and does not advance automatically.
+
+## Editing and Deployment
+
+### Cloud administration setup
+
+The frontend connects to `https://ejvwbttrqakzgzjshlqq.supabase.co` using its publishable key. No secret key or password belongs in the frontend. Netlify does not need a build step or additional server.
+
+Existing installations: run `supabase-unpublish.sql` once in SQL Editor before testing bundled unpublishing. It removes only the old bundled-publication constraint; it does not change rows, image files, RLS or grants. The final result should be `bundled_unpublishing_enabled = true`. New installations can run the updated full setup script instead. Export a metadata backup first.
+
+Before deploying, confirm existing bundled metadata has been imported, unpublish a test bundled work, and verify it is absent from Works, search, category counts, selected works, and the collection carousel in a signed-out view. Republish it and confirm its edited metadata/order remain intact. Repeat the import and confirm it does not republish the work. The fixed `cover.png` home cover and the About bird illustration are separate static page assets, not publication-controlled gallery entries.
+
+1. Keep public signup and anonymous sign-in disabled. Create the administrator manually in Authentication.
+2. Open `supabase-setup.sql` and run its complete contents in that project's SQL Editor.
+3. Check the final result: `rls_enabled = true`, `bucket_is_public = false`, and `administrator_exists = true`.
+4. Do not add broad policies or make the bucket public. Only the explicitly configured administrator UID can write. Visitors can read published metadata and associated cloud images.
+5. Open `index.html#/admin` locally (or the deployment's `/#/admin`), sign in with the manually created website account, and click **Import missing bundled metadata**. This imports 25 public metadata rows, not image files, and will affect connected public deployments immediately.
+6. Edit a title, tags, and location; save and verify the result after reloading. Import again to verify edits are preserved.
+7. Upload a test draft. Confirm it is absent from public Works and its Storage object cannot be signed by a visitor. Publish it and check it from a signed-out browser; unpublish and check again. Test deletion only on a disposable upload.
+8. Verify a different authenticated account cannot insert/update/delete or access draft objects. Do not enable signup for this test; use a disposable manually created account if needed, then remove it.
+9. Only after real administrator testing passes, upload the complete website folder to the existing Netlify project. The administrator path is `https://lijiaqi.art/#/admin`. Do not change DNS.
+
+The setup script does not upload/import photographs or change DNS. Anonymous read access and rejection of anonymous inserts have been checked against the live project. Browser workflows have been exercised using mocked responses; actual administrator sign-in, upload, and non-admin permission tests still require the owner's participation. Keep the existing Netlify deployment until those checks pass.
+Never put database passwords, service-role keys, secret API keys, or login passwords in website files. Only a publishable/anon key may be used by the frontend.
+
+### Metadata backups
+
+Sign in at `/#/admin` and click **Export photo metadata (JSON)**. Check that your browser saved the timestamped JSON file. Repeat after important edits and keep copies outside this computer.
+
+The version-1 `jiaqi-photo-journal-metadata` document contains `exported_at`, source project/bucket identifiers, `cloud_photo_count`, `cloud_photos` (the saved database records, including drafts), and `bundled_defaults` (the 25 source defaults, including works not yet imported). Cloud records take precedence over matching bundled defaults when interpreting an export. Credentials, signed image URLs, and unsaved edits are excluded. All cloud pages must load successfully before a download is requested; errors do not create partial backups.
+
+This is **metadata only**, not a complete site or image backup: `includes_images` is false. Preserve the `Leica_Photo` folder and separately back up Supabase Storage images; `storage_path` identifies cloud image files but cannot reconstruct them. Keep the JSON private because it includes draft titles, tags, and locations. Automatic restore/import from JSON is not implemented; keep the file unchanged for a future validated restore workflow.
+
+Uploads and database inserts are separate operations. If metadata confirmation fails after uploading, the error identifies the object path: refresh the list before retrying, and remove the unused object in Storage only if no draft references it. If file cleanup fails after deleting metadata, the gallery removal still takes effect and the error identifies the orphaned file to clean up. Do not automatically delete a possibly committed upload after a network timeout.
+
+- `index.html`: page shell, forms, metadata, and external resources.
+- `styles.css`: desktop and mobile layouts.
+- `app.js`: bundled photo list (`libraryPhotos`), default profile, routing, filters, viewer, and image compression.
+- `cloud.js`: Supabase connection, session handling, published content loading, and administration.
+- `supabase-setup.sql`: schema, bucket, and explicit read/write policies.
+
+Deploy the complete folder to the existing Netlify project. Bundled `Leica_Photo` images are available to visitors when deployed with the site. After deployment, cloud metadata edits and published uploads appear on the next public page load (or periodic refresh) without redeploying. Layout, biography/contact details, and code changes still require deployment. Keep original images and metadata backups separately; database backups alone do not back up Storage files.

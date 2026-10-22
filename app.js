@@ -1,0 +1,281 @@
+const $ = (selector, scope = document) => scope.querySelector(selector);
+const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
+const icon = name => `<i data-lucide="${name}" aria-hidden="true"></i>`;
+const categories = [{id:'all',name:'All Works'}, {id:'nature',name:'Nature'}, {id:'street',name:'Street'}, {id:'life',name:'Everyday Life'}, {id:'architecture',name:'Architecture'}];
+const imageURL = filename => `Leica_Photo/${encodeURIComponent(filename)}`;
+const libraryPhotos = [
+  {image:'L9999845.JPG',category:'architecture',tags:['Stone Walls','Textures']},
+  {image:'L9999877.JPG',category:'architecture',tags:['Architecture','Light and Shadow']},
+  {image:'L9999977.JPG',category:'street',tags:['Street','People']},
+  {image:'L1000011.jpg',category:'street',tags:['Street','Vehicles']},
+  {image:'L1000014.jpg',category:'street',tags:['Street','People']},
+  {image:'L1000040.jpg',category:'architecture',tags:['Statues','Tree Shadows']},
+  {image:'L1000061.jpg',category:'architecture',tags:['Shrines','Statues']},
+  {image:'L1000067.jpg',category:'life',tags:['Boats','Water']},
+  {image:'L1000069.jpg',category:'nature',tags:['Water','Light and Shadow']},
+  {image:'L1000080.jpg',category:'architecture',tags:['Architecture','Distance']},
+  {image:'L1000089.jpg',category:'street',tags:['People','Light and Shadow']},
+  {image:'L1000095.jpg',category:'street',tags:['Street','People']},
+  {image:'L1000097.jpg',category:'life',tags:['Stickers','Details']},
+  {image:'L1000102.JPG',category:'life',tags:['Ornaments','Details']},
+  {image:'L1000112.jpg',category:'street',tags:['Street','Markets']},
+  {image:'L1000114.jpg',category:'street',tags:['Street','People']},
+  {image:'L1000118.jpg',category:'life',tags:['Textures','Details']},
+  {image:'L1000119.jpg',category:'life',tags:['Ornaments','Expressions']},
+  {image:'L1000122.jpg',category:'life',tags:['Ornaments','Lines']},
+  {image:'L1000126.jpg',category:'nature',tags:['Water','Textures']},
+  {image:'L1000134.jpg',category:'life',tags:['Everyday','Light and Shadow']},
+  {image:'L1000199.jpg',category:'nature',tags:['Trees','Light and Shadow']},
+  {image:'L1000206.jpg',category:'life',tags:['People','Everyday']},
+  {image:'L1000209.jpg',category:'nature',tags:['Birds','Sky']},
+  {image:'L1000231.jpg',category:'life',tags:['Ornaments','Order']}
+].map(photo => ({...photo,id:`leica-${photo.image.split('.')[0]}`,title:photo.image.split('.')[0],tags:['Leica','Black and White',...photo.tags],location:'',date:''}));
+const defaultBiography = "I'm Jiaqi Li, a photographer based in Shanghai. My work focuses on black-and-white street photography, urban life, and light and shadow. Working primarily in Shanghai Xinzhuang Industrial Park, I create images defined by strong contrast, geometric composition, and a quiet attention to human moments. Through a minimalist visual language, I explore the relationship between people, architecture, and atmosphere.\n\nAlongside my photographic practice, I'm building a platform to share ongoing projects, photobooks, and curated series. My work is driven by consistency, observation, and storytelling — creating images that are both visually striking and emotionally grounded.";
+let profile = {name:'Jiaqi LI',english:'PHOTOGRAPHER',location:'Shanghai, China',bio:defaultBiography,email:''};
+let searchText = '';
+let activePhotoId = null;
+let detailList = [];
+let toastTimer;
+let slideIndex = 0;
+let slideRequest = 0;
+const slidePreloads = new Map();
+function preloadSlide(url) {
+  if (slidePreloads.has(url)) return slidePreloads.get(url);
+  const image = new Image();
+  image.src = url;
+  const pending = image.decode().catch(error => {
+    slidePreloads.delete(url);
+    throw error;
+  });
+  slidePreloads.set(url,pending);
+  if (slidePreloads.size > 9) slidePreloads.delete(slidePreloads.keys().next().value);
+  return pending;
+}
+function icons() { if (globalThis.lucide) lucide.createIcons(); }
+function notify(message) { $('#toast').textContent = message; $('#toast').classList.add('visible'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('visible'), 3500); }
+function allPhotos() { return cloud.photos(); }
+function photoURL(photo) {
+  if (photo.url) return photo.url;
+  return imageURL(photo.image);
+}
+function route() {
+  const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
+  const params = new URLSearchParams(query);
+  const category = path.startsWith('/category/') ? path.split('/')[2] : 'all';
+  return {path,category,tag:params.get('tag') || '',isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',valid:['/','/works','/about','/admin'].includes(path) || categories.some(item => item.id !== 'all' && path === `/category/${item.id}`)};
+}
+function categoryName(id) { return categories.find(category => category.id === id)?.name || 'All Works'; }
+function tagLink(tag) { return `#/works?tag=${encodeURIComponent(tag)}`; }
+function tagMarkup(tags) { return tags.map(tag => `<a class="tag" href="${tagLink(tag)}"># ${escapeHTML(tag)}</a>`).join(''); }
+function photoCard(photo, index) {
+  return `<article class="photo-card"><button class="photo-open" data-photo="${photo.id}" aria-label="View photograph: ${escapeHTML(photo.title)}"><img src="${photoURL(photo)}" alt="${escapeHTML(photo.title)}" loading="${index < 3 ? 'eager' : 'lazy'}" decoding="async"><span class="image-arrow">${icon('arrow-up-right')}</span></button><div class="photo-meta"><h3>${escapeHTML(photo.title)}</h3><span>${escapeHTML(photo.date.replaceAll('-','.'))}</span></div><p class="photo-caption">${icon('map-pin')}${escapeHTML(photo.location || 'Location not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div></article>`;
+}
+function filteredPhotos() {
+  const current = route();
+  const query = searchText.trim().toLocaleLowerCase();
+  return allPhotos().filter(photo => (current.category === 'all' || photo.category === current.category) && (!current.tag || photo.tags.includes(current.tag)) && (!query || [photo.title,photo.location,...photo.tags].join(' ').toLocaleLowerCase().includes(query)));
+}
+function renderGrid() {
+  const photos = filteredPhotos();
+  const home = route().isHome;
+  const shown = home && !searchText ? photos.slice(0,6) : photos;
+  $('#photo-grid').innerHTML = shown.length ? shown.map(photoCard).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
+  const summary = $('#collection-summary');
+  if (summary) summary.textContent = `${String(photos.length).padStart(2,'0')} photographs · ${route().tag ? '# ' + route().tag : categoryName(route().category)}`;
+  icons();
+}
+function galleryTools() {
+  const current = route();
+  return `<div class="gallery-tools"><nav class="categories" aria-label="Photography categories">${categories.map(category => `<a class="category-link ${current.category === category.id && !current.tag ? 'active' : ''}" href="${category.id === 'all' ? '#/works' : '#/category/' + category.id}" ${current.category === category.id && !current.tag ? 'aria-current="page"' : ''}>${category.name}<span>${String(allPhotos().filter(photo => category.id === 'all' || photo.category === category.id).length).padStart(2,'0')}</span></a>`).join('')}</nav><label class="search-box">${icon('search')}<input id="search" type="search" placeholder="Find a moment" aria-label="Search photos, tags or locations" value="${escapeHTML(searchText)}"></label></div>${current.tag ? `<div class="active-filter">Tag<button id="remove-tag"># ${escapeHTML(current.tag)} ${icon('x')}</button></div>` : ''}`;
+}
+function slideshowPhotos() {
+  return [{id:'cover',image:'cover.png',title:'Study of a hand'},...allPhotos()];
+}
+async function renderSlide(direction = 0) {
+  const photos = slideshowPhotos();
+  slideIndex = (slideIndex + photos.length) % photos.length;
+  const index = slideIndex;
+  const request = ++slideRequest;
+  const image = $('#slideshow-image');
+  if (!image) return;
+  const stage = image.parentElement;
+  if (!stage.querySelector('.slide-preview')) {
+    stage.insertAdjacentHTML('afterbegin', `<button class="slide-preview slide-preview-prev" data-slide-step="-1" aria-label="View previous photograph"><img alt="" decoding="async"></button><button class="slide-preview slide-preview-next" data-slide-step="1" aria-label="View next photograph"><img alt="" decoding="async"></button>`);
+  }
+  stage.setAttribute('aria-busy','true');
+  const offsets = [0,-1,1];
+  try {
+    const prepared = await Promise.all(offsets.map(async offset => {
+      const photo = photos[(index + offset + photos.length) % photos.length];
+      const nextImage = new Image();
+      nextImage.alt = offset === 0 ? photo.title : '';
+      nextImage.src = photoURL(photo);
+      await nextImage.decode();
+      return {photo,image:nextImage};
+    }));
+    // A later click or a page re-render supersedes this entire three-image set.
+    if (request !== slideRequest || !stage.isConnected) return;
+    stage.querySelector('.slide-transition-snapshot')?.remove();
+    stage.getAnimations({subtree:true}).forEach(animation=>animation.cancel());
+    const animate = direction !== 0 && image.complete && image.naturalWidth > 0 &&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let snapshot;
+    const previousHeight = stage.getBoundingClientRect().height;
+    if (animate) {
+      snapshot = stage.cloneNode(true);
+      snapshot.className = 'slide-transition-snapshot';
+      snapshot.removeAttribute('aria-busy');
+      snapshot.setAttribute('aria-hidden','true');
+      snapshot.inert = true;
+      snapshot.style.height = `${previousHeight}px`;
+      snapshot.querySelector('#slideshow-image').classList.add('slide-transition-main');
+      snapshot.querySelectorAll('[id]').forEach(element=>element.removeAttribute('id'));
+    }
+    prepared[0].image.id = 'slideshow-image';
+    image.replaceWith(prepared[0].image);
+    for (const [position,selector] of [[1,'.slide-preview-prev'],[2,'.slide-preview-next']]) {
+      const button = stage.querySelector(selector);
+      button.hidden = photos.length < 2;
+      button.querySelector('img').replaceWith(prepared[position].image);
+      button.title = `${position === 1 ? 'Previous' : 'Next'}: ${prepared[position].photo.title}`;
+    }
+    stage.dataset.index = String(index);
+    $('#slide-title').textContent = prepared[0].photo.title;
+    $('#slide-counter').textContent = `${String(index+1).padStart(2,'0')} / ${String(photos.length).padStart(2,'0')}`;
+    if (snapshot) {
+      const options = {duration:480,easing:'cubic-bezier(.22,1,.36,1)'};
+      const distance = Math.min(stage.clientWidth*.07,80) * Math.sign(direction);
+      const animations = [...stage.children].map(element=>element.animate([
+        {opacity:0,translate:`${distance}px 0`},
+        {opacity:getComputedStyle(element).opacity,translate:'0px 0'}
+      ],options));
+      stage.append(snapshot);
+      animations.push(snapshot.animate([
+        {opacity:1,translate:'0px 0'},
+        {opacity:0,translate:`${-distance}px 0`}
+      ],options));
+      const height = stage.getBoundingClientRect().height;
+      if (Math.abs(height-previousHeight)>1) animations.push(stage.animate([
+        {height:`${previousHeight}px`},{height:`${height}px`}
+      ],options));
+      Promise.all(animations.map(animation=>animation.finished)).then(
+        ()=>snapshot.remove(),
+        ()=>snapshot.remove()
+      );
+    }
+    for (const offset of [-2,2]) {
+      const url = photoURL(photos[(index + offset + photos.length) % photos.length]);
+      preloadSlide(url).catch(error=>console.warn('Adjacent photograph preload failed:',url,error));
+    }
+  } catch (error) {
+    if (request !== slideRequest || !stage.isConnected) return;
+    slideIndex = Number(stage.dataset.index || 0);
+    console.error('Carousel photographs could not load:',error);
+    notify('Unable to load the next photographs. Please check your connection and try again.');
+  } finally {
+    if (request === slideRequest && stage.isConnected) stage.setAttribute('aria-busy','false');
+  }
+}
+function render() {
+  const current = route();
+  document.querySelectorAll('[data-nav]').forEach(link => {
+    const active = link.dataset.nav === (current.isHome ? 'home' : current.isAbout ? 'about' : 'works');
+    link.classList.toggle('active', active);
+    if (active) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
+  });
+  $('.brand-name').innerHTML = `${escapeHTML(profile.name)}<span>PHOTOGRAPHY</span>`;
+  $('.footer-name').textContent = profile.name;
+  document.title = `${current.isHome ? profile.name : current.isAbout ? 'About' : current.tag ? '#' + current.tag : current.category === 'all' ? 'Works' : categoryName(current.category)} · ${current.isHome ? 'Photo Journal' : profile.name}`;
+  if (current.isAdmin) {
+    document.title = 'Manage photographs · Jiaqi LI';
+    cloud.renderAdmin();
+  } else if (!current.valid) {
+    $('#main').innerHTML = `<div class="page-shell empty-state"><span class="eyebrow">404 / NOT FOUND</span><h3>No footprints here yet</h3><a class="button button-dark" href="#/">Back to home${icon('arrow-right')}</a></div>`;
+  } else if (current.isHome) {
+    $('#main').innerHTML = `<div class="portfolio-home"><section class="slideshow" aria-label="Selected photographs" aria-roledescription="carousel" tabindex="0"><div class="slide-stage"><img id="slideshow-image" alt="" fetchpriority="high"></div><div class="slide-bar"><span id="slide-title"></span><div class="slide-controls"><button class="icon-button" data-slide-step="-1" aria-label="Previous slide" title="Previous slide">${icon('arrow-left')}</button><span id="slide-counter" aria-live="polite"></span><button class="icon-button" data-slide-step="1" aria-label="Next slide" title="Next slide">${icon('arrow-right')}</button></div><a href="#/works" class="text-link">Explore the collection ${icon('arrow-up-right')}</a></div></section><section class="home-statement"><span class="eyebrow">${escapeHTML(profile.location)} / ${escapeHTML(profile.english)}</span><h1>${escapeHTML(profile.name)}</h1><p>${escapeHTML(profile.bio.split(/\.\s/)[0] + (profile.bio.includes('. ') ? '.' : ''))}</p><a href="#/about" class="text-link">About the photographer ${icon('arrow-up-right')}</a></section><section class="home-selected" aria-label="Recent photographs"><div class="section-heading"><h2>Selected photographs</h2><a href="#/works" class="text-link">All works ${icon('arrow-up-right')}</a></div><div class="photo-grid" id="photo-grid"></div></section></div>`;
+    renderSlide();
+    renderGrid();
+  } else if (current.isAbout) {
+    $('#main').innerHTML = `<div class="page-shell"><div class="page-heading"><div><span class="eyebrow">BEHIND THE LENS</span><h1>Beyond the frame</h1></div><span class="page-index">About.</span></div><section class="about-layout"><div class="about-image"><img src="${imageURL('L1000209.jpg')}" alt="Black-and-white photograph of a bird on a wire against the sky"><span>STAY CURIOUS. KEEP WANDERING.</span></div><div class="about-copy"><span class="eyebrow">${escapeHTML(profile.english)} / PHOTO JOURNAL</span><h2>${escapeHTML(profile.name)}</h2><p>${escapeHTML(profile.bio)}</p><div class="about-info"><span>${icon('map-pin')}${escapeHTML(profile.location)}</span>${profile.email ? `<a href="mailto:${escapeHTML(profile.email)}">${icon('mail')}Get in touch</a>` : ''}</div><div class="about-stats"><div><strong>${String(allPhotos().length).padStart(2,'0')}</strong><span>Photographs</span></div><div><strong>04</strong><span>Perspectives</span></div><div><strong>${new Set(allPhotos().flatMap(photo => photo.tags)).size}</strong><span>Tags</span></div></div></div></section></div>`;
+    $('#main .page-shell').insertAdjacentHTML('beforeend', `<section class="contact-section" id="contact" tabindex="-1" aria-labelledby="contact-heading"><span class="eyebrow">LET'S CONNECT</span><h2 id="contact-heading">Get in touch</h2><p>For collaborations, prints, or simply to say hello.</p><dl class="contact-list"><div><dt>${icon('mail')}Email</dt><dd><a href="mailto:lijiaqi19941130@gmail.com">lijiaqi19941130@gmail.com</a></dd></div><div><dt>${icon('instagram')}Instagram</dt><dd><a href="https://www.instagram.com/lijiaqi1130/" target="_blank" rel="noopener noreferrer">@lijiaqi1130 ${icon('arrow-up-right')}</a></dd></div><div><dt>${icon('message-circle')}WeChat</dt><dd>lijiaqi_1130<span class="contact-hint">Add me by WeChat ID</span></dd></div></dl></section>`);
+  } else {
+    const header = current.isHome ? `<div class="intro-line"><span><span class="dot"></span>PERSONAL ARCHIVE / VISUAL JOURNAL</span><span>The extraordinary in the everyday.</span></div><section class="hero"><img src="${imageURL('cover.png')}" alt="Black-and-white photograph of a hand silhouette and palm lines" fetchpriority="high"><div class="hero-content"><div><span class="hero-kicker">A LIFE THROUGH THE LENS</span><h1>${escapeHTML(profile.name)}<span class="hero-name-en">${escapeHTML(profile.english)}</span></h1><p class="hero-description">${escapeHTML(profile.bio.split(/\.\s/)[0] + (profile.bio.includes('. ') ? '.' : ''))}</p><span class="hero-location">${icon('map-pin')}${escapeHTML(profile.location)}<span> / </span>Street photography</span></div><div class="hero-aside"><p>Quiet moments.<br>Lasting impressions.</p><a href="#/about" class="round-link" aria-label="Read the full biography">${icon('arrow-up-right')}</a></div></div></section><div class="hero-bottom"><span>${icon('camera')} MOMENTS, NOT JUST PHOTOGRAPHS.</span><span>LEICA · PERSONAL COLLECTION</span></div><div class="section-heading"><div><span class="eyebrow">SELECTED MOMENTS</span><h2>Recent photographs<span>Moments worth pausing for</span></h2></div><a href="#/works" class="text-link">All works ${icon('arrow-up-right')}</a></div>` : `<div class="page-heading"><div><span class="eyebrow">${current.category === 'all' ? 'THE VISUAL ARCHIVE' : 'A DIFFERENT PERSPECTIVE'}</span><h1>${current.tag ? 'Moments tagged ' + escapeHTML(current.tag) : current.category === 'all' ? 'The collected moments' : categoryName(current.category)}</h1><p>${({nature:'Open skies, quiet waters, and the world beyond the city.',street:'Human moments within the rhythms of the city.',life:'Small observations from everyday life.',architecture:'Finding order between light, lines, and space.'})[current.category] || 'A conversation with the world, one frame at a time.'}</p></div><span class="page-index">${current.category === 'all' ? '01' : '0' + categories.findIndex(category => category.id === current.category)}</span></div>`;
+    $('#main').innerHTML = `<div class="page-shell">${header}<section aria-label="Photographs">${galleryTools()}<div class="photo-grid" id="photo-grid"></div>${!current.isHome ? '<p class="collection-summary" id="collection-summary"></p>' : ''}</section>${current.isHome ? `<section class="journal-band"><div><span class="band-icon">${icon('sprout')}</span><div><h3>Slow down. Look closer.</h3><p>Photography, everyday life, and the person behind the lens.</p></div></div><a class="text-link" href="#/about">About Jiaqi ${icon('arrow-up-right')}</a></section>` : ''}</div>`;
+    renderGrid();
+  }
+  icons();
+  if (current.isAbout && new URLSearchParams(location.hash.split('?')[1]).get('section') === 'contact') scrollToContact();
+}
+function scrollToContact() {
+  const contact = $('#contact');
+  if (!contact) return;
+  contact.focus({preventScroll:true});
+  contact.scrollIntoView({block:'start',behavior:'instant'});
+}
+function showPhoto(id, keepList = false) {
+  const photo = allPhotos().find(item => item.id === id);
+  if (!photo) return;
+  activePhotoId = id;
+  if (!keepList) detailList = filteredPhotos().map(item => item.id);
+  const index = detailList.indexOf(id);
+  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><img src="${photoURL(photo)}" alt="${escapeHTML(photo.title)}">${detailList.length > 1 ? `<button class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button><button class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : ''}</div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')} &nbsp; ${categoryName(photo.category)}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div><p class="source-label">Personal collection · ${photo.image ? 'Leica_Photo' : 'Cloud photographs'}</p></div></div>`;
+  icons();
+  if (!$('#photo-dialog').open) $('#photo-dialog').showModal();
+}
+function stepPhoto(step) { const index = detailList.indexOf(activePhotoId); showPhoto(detailList[(index + step + detailList.length) % detailList.length],true); }
+function compressPhoto(file) {
+  return new Promise((resolve,reject) => {
+    const image = new Image();
+    const url = URL.createObjectURL(file);
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Unable to read this photo. Please choose another.')); };
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1,2400/Math.max(image.naturalWidth,image.naturalHeight));
+      const canvas = document.createElement('canvas'); canvas.width = Math.round(image.naturalWidth*scale); canvas.height = Math.round(image.naturalHeight*scale);
+      const context = canvas.getContext('2d');
+      if (!context) { reject(new Error('This browser does not support image processing.')); return; }
+      context.fillStyle = '#ffffff'; context.fillRect(0,0,canvas.width,canvas.height); context.drawImage(image,0,0,canvas.width,canvas.height);
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Image processing failed. Please choose the photo again.')),'image/jpeg',.9);
+    };
+    image.src = url;
+  });
+}
+document.addEventListener('click', async event => {
+  const contactLink = event.target.closest('[data-contact]');
+  if (contactLink && location.hash === contactLink.getAttribute('href')) {
+    event.preventDefault();
+    scrollToContact();
+    return;
+  }
+  const close = event.target.closest('.close-dialog');
+  if (close) { close.closest('dialog').close(); return; }
+  const slideStep = event.target.closest('[data-slide-step]');
+  if (slideStep) { const direction = Number(slideStep.dataset.slideStep); slideIndex += direction; renderSlide(direction); }
+  const photoButton = event.target.closest('[data-photo]');
+  if (photoButton) showPhoto(photoButton.dataset.photo);
+  const step = event.target.closest('[data-step]');
+  if (step) stepPhoto(Number(step.dataset.step));
+  const tag = event.target.closest('#photo-dialog .tag');
+  if (tag) $('#photo-dialog').close();
+  if (event.target.closest('#remove-tag')) location.hash = '/works';
+  if (event.target.closest('#clear-filters')) { searchText = ''; if (location.hash === '#/works') render(); else location.hash = '/works'; }
+});
+$('#main').addEventListener('input',event => { if (event.target.id === 'search') { searchText = event.target.value; renderGrid(); } });
+document.querySelectorAll('dialog').forEach(dialog => {
+  dialog.addEventListener('click',event => { if (event.target === dialog) { const bounds = dialog.getBoundingClientRect(); if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close(); } });
+});
+document.addEventListener('keydown',event => {
+  if (event.target.closest('.slideshow') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
+    event.preventDefault();
+    slideIndex += event.key === 'ArrowLeft' ? -1 : 1;
+    renderSlide(event.key === 'ArrowLeft' ? -1 : 1);
+    return;
+  }
+  if (!$('#photo-dialog').open) return;
+  if (event.key === 'Escape') { event.preventDefault(); $('#photo-dialog').close(); }
+  if (['ArrowLeft','ArrowRight'].includes(event.key)) { event.preventDefault(); stepPhoto(event.key === 'ArrowLeft' ? -1 : 1); }
+});
+window.addEventListener('hashchange',() => { searchText = ''; if ($('#photo-dialog').open) $('#photo-dialog').close(); window.scrollTo({top:0,behavior:'instant'}); render(); });
+$('#year').textContent = new Date().getFullYear();
+render();
+cloud.start();
