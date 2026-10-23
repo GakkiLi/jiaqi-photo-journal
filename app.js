@@ -32,7 +32,7 @@ const libraryPhotos = [
 ].map(photo => ({...photo,id:`leica-${photo.image.split('.')[0]}`,title:photo.image.split('.')[0],tags:['Leica','Black and White',...photo.tags],location:'',date:''}));
 const defaultBiography = "I'm Jiaqi Li, a photographer based in Shanghai. My work focuses on black-and-white street photography, urban life, and light and shadow. I photograph with a Leica M9 and a 35mm lens. Working primarily in Shanghai Xinzhuang Industrial Park, I create images defined by strong contrast, geometric composition, and a quiet attention to human moments. Through a minimalist visual language, I explore the relationship between people, architecture, and atmosphere.\n\nAlongside my photographic practice, I'm building a platform to share ongoing projects, photobooks, and curated series. My work is driven by consistency, observation, and storytelling — creating images that are both visually striking and emotionally grounded.";
 let profile = {name:'Jiaqi LI',english:'PHOTOGRAPHER',location:'Shanghai, China',bio:defaultBiography,email:''};
-let searchText = '';
+let searchText = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || '';
 let activePhotoId = null;
 let detailList = [];
 let toastTimer;
@@ -62,18 +62,44 @@ function route() {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
   const params = new URLSearchParams(query);
   const category = path.startsWith('/category/') ? path.split('/')[2] : 'all';
-  return {path,category,tag:params.get('tag') || '',isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',valid:['/','/works','/about','/admin'].includes(path) || categories.some(item => item.id !== 'all' && path === `/category/${item.id}`)};
+  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',valid:['/','/works','/about','/admin'].includes(path) || categories.some(item => item.id !== 'all' && path === `/category/${item.id}`)};
 }
 function categoryName(id) { return categories.find(category => category.id === id)?.name || 'All Works'; }
-function tagLink(tag) { return `#/works?tag=${encodeURIComponent(tag)}`; }
+function worksHash({category=route().category,tag=route().tag,place=route().location,query=searchText}={}) {
+  const path = category === 'all' ? '/works' : `/category/${category}`;
+  const params = new URLSearchParams();
+  if (tag) params.set('tag',tag);
+  if (place) params.set('location',place);
+  if (query) params.set('q',query);
+  return `#${path}${params.size ? `?${params}` : ''}`;
+}
+function tagLink(tag) { return worksHash({category:'all',tag}); }
 function tagMarkup(tags) { return tags.map(tag => `<a class="tag" href="${tagLink(tag)}"># ${escapeHTML(tag)}</a>`).join(''); }
+function filterOptions(key) {
+  const current = route();
+  const matches = matchingPhotos({
+    category:key === 'categories' ? 'all' : current.category,
+    tag:key === 'tags' ? '' : current.tag,
+    place:key === 'locations' ? '' : current.location
+  });
+  const counts = new Map();
+  for (const photo of matches) {
+    const values = key === 'tags' ? new Set(photo.tags) : [photo.location].filter(Boolean);
+    for (const value of values) counts.set(value,(counts.get(value) || 0) + 1);
+  }
+  const selected = key === 'tags' ? current.tag : key === 'locations' ? current.location : '';
+  if (selected && !counts.has(selected)) counts.set(selected,0);
+  return [...counts].sort(([first],[second])=>first.localeCompare(second,undefined,{sensitivity:'base'}));
+}
 function photoCard(photo, index) {
   return `<article class="photo-card"><button class="photo-open" data-photo="${photo.id}" aria-label="View photograph: ${escapeHTML(photo.title)}"><img src="${photoURL(photo)}" alt="${escapeHTML(photo.title)}" loading="${index < 3 ? 'eager' : 'lazy'}" decoding="async"><span class="image-arrow">${icon('arrow-up-right')}</span></button><div class="photo-meta"><h3>${escapeHTML(photo.title)}</h3><span>${escapeHTML(photo.date.replaceAll('-','.'))}</span></div><p class="photo-caption">${icon('map-pin')}${escapeHTML(photo.location || 'Location not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div></article>`;
 }
+function matchingPhotos({category=route().category,tag=route().tag,place=route().location,query=searchText}={}) {
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  return allPhotos().filter(photo => (category === 'all' || photo.category === category) && (!tag || photo.tags.includes(tag)) && (!place || photo.location === place) && (!normalizedQuery || [photo.title,photo.location,...photo.tags].join(' ').toLocaleLowerCase().includes(normalizedQuery)));
+}
 function filteredPhotos() {
-  const current = route();
-  const query = searchText.trim().toLocaleLowerCase();
-  return allPhotos().filter(photo => (current.category === 'all' || photo.category === current.category) && (!current.tag || photo.tags.includes(current.tag)) && (!query || [photo.title,photo.location,...photo.tags].join(' ').toLocaleLowerCase().includes(query)));
+  return matchingPhotos();
 }
 function renderGrid() {
   const photos = filteredPhotos();
@@ -81,12 +107,21 @@ function renderGrid() {
   const shown = home && !searchText ? photos.slice(0,6) : photos;
   $('#photo-grid').innerHTML = shown.length ? shown.map(photoCard).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
   const summary = $('#collection-summary');
-  if (summary) summary.textContent = `${String(photos.length).padStart(2,'0')} photographs · ${route().tag ? '# ' + route().tag : categoryName(route().category)}`;
+  if (summary) {
+    const current = route();
+    const filters = [current.tag ? `# ${current.tag}` : '',current.location].filter(Boolean);
+    summary.textContent = `${String(photos.length).padStart(2,'0')} photographs · ${[categoryName(current.category),...filters].join(' · ')}`;
+  }
   icons();
 }
 function galleryTools() {
   const current = route();
-  return `<div class="gallery-tools"><nav class="categories" aria-label="Photography categories">${categories.map(category => `<a class="category-link ${current.category === category.id && !current.tag ? 'active' : ''}" href="${category.id === 'all' ? '#/works' : '#/category/' + category.id}" ${current.category === category.id && !current.tag ? 'aria-current="page"' : ''}>${category.name}<span>${String(allPhotos().filter(photo => category.id === 'all' || photo.category === category.id).length).padStart(2,'0')}</span></a>`).join('')}</nav><label class="search-box">${icon('search')}<input id="search" type="search" placeholder="Find a moment" aria-label="Search photos, tags or locations" value="${escapeHTML(searchText)}"></label></div>${current.tag ? `<div class="active-filter">Tag<button id="remove-tag"># ${escapeHTML(current.tag)} ${icon('x')}</button></div>` : ''}`;
+  const categoryMatches = matchingPhotos({category:'all'});
+  const categoryCounts = new Map(categories.map(category => [category.id,category.id === 'all' ? categoryMatches.length : categoryMatches.filter(photo=>photo.category===category.id).length]));
+  const tags = filterOptions('tags');
+  const places = filterOptions('locations');
+  const hasFilters = current.tag || current.location;
+  return `<div class="gallery-tools"><nav class="categories" aria-label="Photography categories">${categories.map(category => { const count=categoryCounts.get(category.id) || 0; const active=current.category===category.id; return count ? `<a class="category-link ${active?'active':''}" href="${worksHash({category:category.id})}" ${active?'aria-current="page"':''}>${category.name}<span>${String(count).padStart(2,'0')}</span></a>` : `<span class="category-link unavailable" aria-disabled="true" title="No matching photographs">${category.name}<span>00</span></span>`; }).join('')}</nav><div class="gallery-filters" aria-label="Additional filters"><label class="filter-control"><span>Tag</span><select id="tag-filter" aria-label="Filter by tag"><option value="">All tags</option>${tags.map(([tag,count])=>`<option value="${escapeHTML(tag)}" ${current.tag===tag?'selected':''}>${escapeHTML(tag)} (${count})</option>`).join('')}</select></label><label class="filter-control"><span>Location</span><select id="location-filter" aria-label="Filter by location"><option value="">All locations</option>${places.map(([place,count])=>`<option value="${escapeHTML(place)}" ${current.location===place?'selected':''}>${escapeHTML(place)} (${count})</option>`).join('')}</select></label></div><label class="search-box">${icon('search')}<input id="search" type="search" placeholder="Find a moment" aria-label="Search photos, tags or locations" value="${escapeHTML(searchText)}"></label></div>${hasFilters ? `<div class="active-filter"><span>Filtered by</span>${current.tag ? `<button type="button" data-remove-filter="tag"># ${escapeHTML(current.tag)} ${icon('x')}</button>` : ''}${current.location ? `<button type="button" data-remove-filter="location">${icon('map-pin')}${escapeHTML(current.location)} ${icon('x')}</button>` : ''}<button type="button" class="clear-filter" data-clear-filters>Clear all</button></div>` : ''}`;
 }
 function slideshowPhotos() {
   return [{id:'cover',image:'cover.png',title:'Study of a hand'},...allPhotos()];
@@ -185,7 +220,7 @@ function render() {
   });
   $('.brand-name').innerHTML = `${escapeHTML(profile.name)}<span>PHOTOGRAPHY</span>`;
   $('.footer-name').textContent = profile.name;
-  document.title = `${current.isHome ? profile.name : current.isAbout ? 'About' : current.tag ? '#' + current.tag : current.category === 'all' ? 'Works' : categoryName(current.category)} · ${current.isHome ? 'Photo Journal' : profile.name}`;
+  document.title = `${current.isHome ? profile.name : current.isAbout ? 'About' : current.tag ? '#' + current.tag : current.location ? current.location : current.category === 'all' ? 'Works' : categoryName(current.category)} · ${current.isHome ? 'Photo Journal' : profile.name}`;
   if (current.isAdmin) {
     document.title = 'Manage photographs · Jiaqi LI';
     cloud.renderAdmin();
@@ -257,10 +292,23 @@ document.addEventListener('click', async event => {
   if (step) stepPhoto(Number(step.dataset.step));
   const tag = event.target.closest('#photo-dialog .tag');
   if (tag) $('#photo-dialog').close();
-  if (event.target.closest('#remove-tag')) location.hash = '/works';
-  if (event.target.closest('#clear-filters')) { searchText = ''; if (location.hash === '#/works') render(); else location.hash = '/works'; }
+  const removeFilter = event.target.closest('[data-remove-filter]');
+  if (removeFilter) location.hash = removeFilter.dataset.removeFilter === 'tag' ? worksHash({tag:''}) : worksHash({place:''});
+  if (event.target.closest('#clear-filters,[data-clear-filters]')) { searchText = ''; if (location.hash === '#/works') render(); else location.hash = '/works'; }
 });
-$('#main').addEventListener('input',event => { if (event.target.id === 'search') { searchText = event.target.value; renderGrid(); } });
+$('#main').addEventListener('input',event => {
+  if (event.target.id !== 'search') return;
+  searchText = event.target.value;
+  const selection = [event.target.selectionStart,event.target.selectionEnd];
+  $('#main .gallery-tools').outerHTML = galleryTools();
+  $('#search').focus();
+  $('#search').setSelectionRange(...selection);
+  renderGrid();
+});
+$('#main').addEventListener('change',event => {
+  if (event.target.id === 'tag-filter') location.hash = worksHash({tag:event.target.value});
+  if (event.target.id === 'location-filter') location.hash = worksHash({place:event.target.value});
+});
 document.querySelectorAll('dialog').forEach(dialog => {
   dialog.addEventListener('click',event => { if (event.target === dialog) { const bounds = dialog.getBoundingClientRect(); if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close(); } });
 });
@@ -275,7 +323,7 @@ document.addEventListener('keydown',event => {
   if (event.key === 'Escape') { event.preventDefault(); $('#photo-dialog').close(); }
   if (['ArrowLeft','ArrowRight'].includes(event.key)) { event.preventDefault(); stepPhoto(event.key === 'ArrowLeft' ? -1 : 1); }
 });
-window.addEventListener('hashchange',() => { searchText = ''; if ($('#photo-dialog').open) $('#photo-dialog').close(); window.scrollTo({top:0,behavior:'instant'}); render(); });
+window.addEventListener('hashchange',() => { searchText = route().search; if ($('#photo-dialog').open) $('#photo-dialog').close(); window.scrollTo({top:0,behavior:'instant'}); render(); });
 $('#year').textContent = new Date().getFullYear();
 render();
 cloud.start();

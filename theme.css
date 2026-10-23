@@ -27,3 +27,16 @@
 :root[data-theme="light"] .search-box input::placeholder{color:#666}
 :root[data-theme="light"] .cloud-status,:root[data-theme="light"] #admin-message{color:#805000}
 @media(max-width:700px){:root #theme-toggle{margin-left:auto}}
+:root .gallery-filters{display:flex;align-items:center;gap:8px;flex-shrink:0}
+:root .filter-control{height:36px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--line);color:var(--muted);font-size:10px;white-space:nowrap}
+:root .filter-control select{max-width:128px;padding:0;border:0;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
+:root .filter-control select option{background:var(--paper);color:var(--ink)}
+:root .category-link.unavailable{opacity:.3;cursor:not-allowed}
+:root .filter-control select:focus-visible{outline:2px solid var(--deep);outline-offset:3px}
+:root .active-filter{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+:root .active-filter button{display:inline-flex;align-items:center;gap:5px}
+:root .active-filter button svg{width:13px;height:13px}
+:root .active-filter .clear-filter{padding:5px 8px;border:0;background:transparent;color:var(--muted);font-size:10px}
+:root .active-filter .clear-filter:hover{color:var(--ink)}
+@media(max-width:1200px){:root .gallery-tools{flex-wrap:wrap;justify-content:flex-start}:root .gallery-tools>.search-box{margin-left:auto}}
+@media(max-width:700px){:root .gallery-filters{order:2}:root .gallery-tools>.search-box{order:3;flex:1 1 100%;width:100%;margin-left:0}:root .filter-control select{max-width:108px}}
