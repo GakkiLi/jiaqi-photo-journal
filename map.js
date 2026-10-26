@@ -333,9 +333,23 @@
         for (const group of groupNearbyPlaces(places,50/scale)) {
           const center=group.reduce((sum,place)=>[sum[0]+place.point[0]/group.length,sum[1]+place.point[1]/group.length],[0,0]);
           const radius=Math.max(24,group.length*8)/scale;
-          group.forEach((place,index)=>{
+          const ordered=[...group].sort((first,second)=>
+            Math.atan2(first.point[1]-center[1],first.point[0]-center[0])-Math.atan2(second.point[1]-center[1],second.point[0]-center[0]) || first.name.localeCompare(second.name));
+          const slots=ordered.map((place,index)=>{
             const angle=2*Math.PI*index/group.length-Math.PI/2;
-            place.markerPoint=group.length===1?place.point:[center[0]+Math.cos(angle)*radius,center[1]+Math.sin(angle)*radius];
+            return [center[0]+Math.cos(angle)*radius,center[1]+Math.sin(angle)*radius];
+          });
+          let bestShift=0;
+          let shortestLength=Infinity;
+          for (let shift=0;shift<ordered.length;shift++) {
+            const length=ordered.reduce((sum,place,index)=>{
+              const slot=slots[(index+shift)%slots.length];
+              return sum+Math.hypot(place.point[0]-slot[0],place.point[1]-slot[1]);
+            },0);
+            if (length<shortestLength) { shortestLength=length; bestShift=shift; }
+          }
+          ordered.forEach((place,index)=>{
+            place.markerPoint=group.length===1?place.point:slots[(index+bestShift)%slots.length];
           });
         }
         for (const place of places) {
