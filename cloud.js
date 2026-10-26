@@ -86,7 +86,7 @@ const cloud = (() => {
       <label>Title<input name="title" maxlength="80" required value="${escapeHTML(photo.title)}"></label>
       <label>Category<select name="category">${categories.filter(c=>c.id!=='all').map(c=>`<option value="${c.id}" ${c.id===photo.category?'selected':''}>${c.name}</option>`).join('')}</select></label>
       <label>Tags (comma separated)<input name="tags" maxlength="480" value="${escapeHTML(photo.tags.join(', '))}"></label>
-      <label>Location<input name="location" maxlength="80" value="${escapeHTML(photo.location)}"></label>
+      ${siteLocations.markup(photo,adminRows)}
       <label>Date taken<input name="taken_on" type="date" value="${escapeHTML(photo.date)}"></label>
       <label>Display order (lower comes first)<input name="sort_order" type="number" step="1" min="-2147483648" max="2147483647" required value="${photo.sort_order}"></label>
       <label class="admin-check"><input name="published" type="checkbox" ${photo.published?'checked':''}>Published (visible in the public collection)</label>
@@ -109,12 +109,13 @@ const cloud = (() => {
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep the backup private. Restore/import from backups is not included yet.</p>
         <p>Use Published in the editor to publish or unpublish any work. New uploads start as private drafts; unpublished bundled images are not private files. Keep original photos backed up.</p>
         <p>Import adds metadata for the 25 bundled photographs without overwriting edits. Existing image files remain on Netlify.</p>
-        <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required></label><button class="button button-dark" type="submit">Upload private draft</button></form>
+        <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required></label>${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
         ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(row=>`<article class="admin-item"><img src="${escapeHTML(row.url || imageURL(row.bundled_filename))}" alt="${escapeHTML(row.title)}" loading="lazy"><div><h3>${escapeHTML(row.title)}</h3><p><span>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'}</span> · <span>${escapeHTML(categoryName(row.category))}</span> · <span>Order</span> ${row.sort_order}</p><p class="admin-location">${escapeHTML(row.location)}</p><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button></div></article>`).join('')}</div>`;
     }
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
     setBusy(busy);
     if (globalThis.siteI18n) siteI18n.apply($('#main'));
+    siteLocations.mount($('#main'));
   }
   function setBusy(value) {
     busy = value;
@@ -140,12 +141,19 @@ const cloud = (() => {
   function requireAdmin() {
     if (!isAdmin()) throw new Error('Administrator sign in is required.');
   }
+  async function requireLocationSchema() {
+    const {error}=await client.from('portfolio_photos').select('location_status,location_latitude,location_longitude').limit(0);
+    if (error && ['42703','PGRST204'].includes(error.code)) {
+      throw new Error('Database update required: run supabase-locations.sql in the Supabase SQL Editor, then retry. Nothing has been uploaded or saved.');
+    }
+    fail(error);
+  }
   async function exportMetadata() {
     requireAdmin();
     // Fetch raw database rows: expiring image URLs and UI caches are not backups.
     const records = await rows(client);
     requireAdmin();
-    const fields = ['id','title','category','tags','location','taken_on','bundled_filename','storage_path','published','sort_order','created_at'];
+    const fields = ['id','title','category','tags','location','location_status','location_latitude','location_longitude','taken_on','bundled_filename','storage_path','published','sort_order','created_at'];
     const exportedAt = new Date().toISOString();
     const backup = {
       format:'jiaqi-photo-journal-metadata',
@@ -192,6 +200,7 @@ const cloud = (() => {
   }
   async function upload(values, form) {
     requireAdmin();
+    await requireLocationSchema();
     const file = values.get('file');
     if (!(file instanceof File) || !file.size || file.size>20*1024*1024 ||
       !['image/jpeg','image/png','image/webp','image/avif'].includes(file.type)) throw new Error('Choose a supported photo up to 20 MB.');
@@ -204,7 +213,7 @@ const cloud = (() => {
     const {error:uploadError} = await client.storage.from(bucket).upload(path,blob,{contentType:'image/jpeg',upsert:false,cacheControl:'60'});
     fail(uploadError);
     const {error} = await client.from('portfolio_photos').insert({
-      id,title,category:'street',storage_path:path,published:false,sort_order:0
+      id,title,category:'street',storage_path:path,published:false,sort_order:0,...siteLocations.values(values)
     });
     if (error) {
       // A lost response can mean the insert committed. Do not delete its image blindly.
@@ -218,6 +227,7 @@ const cloud = (() => {
   }
   async function save(values) {
     requireAdmin();
+    await requireLocationSchema();
     const photo = adminRows.find(row=>row.id===selectedId);
     if (!photo) throw new Error('Select a photograph first.');
     const tags = [...new Set(values.get('tags').split(/[,，、;；\n#]+/).map(tag=>tag.trim()).filter(Boolean))];
@@ -226,7 +236,7 @@ const cloud = (() => {
     if (!title || title.length>80 || tags.length>12 || tags.join(',').length>480 ||
       !Number.isInteger(order) || order < -2147483648 || order > 2147483647) throw new Error('Check the title, order and tags (up to 12 tags, 480 characters total).');
     const {data,error} = await client.from('portfolio_photos').update({
-      title,category:values.get('category'),tags,location:values.get('location').trim(),
+      title,category:values.get('category'),tags,...siteLocations.values(values),
       taken_on:values.get('taken_on') || null,sort_order:order,
       published:values.get('published')==='on'
     }).eq('id',photo.id).select('id').single();

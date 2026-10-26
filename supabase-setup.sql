@@ -38,6 +38,26 @@ create table if not exists public.portfolio_photos (
 
 -- Unpublishing hides a bundled work from the collection, not its public file.
 alter table public.portfolio_photos
+  add column if not exists location_status text not null default 'legacy',
+  add column if not exists location_latitude double precision,
+  add column if not exists location_longitude double precision;
+
+alter table public.portfolio_photos
+  drop constraint if exists portfolio_location_coordinates;
+
+alter table public.portfolio_photos
+  add constraint portfolio_location_coordinates check (
+    (location_status in ('legacy','pending') and location_latitude is null and location_longitude is null)
+    or (
+      location_status = 'confirmed'
+      and char_length(btrim(location)) > 0
+      and location_latitude is not null and location_longitude is not null
+      and location_latitude between -90 and 90
+      and location_longitude between -180 and 180
+    )
+  );
+
+alter table public.portfolio_photos
   drop constraint if exists portfolio_bundled_images_are_public;
 
 create index if not exists portfolio_photos_display_order

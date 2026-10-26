@@ -150,6 +150,21 @@
 :root #world-map-dots{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
 :root #world-map{position:relative;z-index:1;display:block;width:100%;height:auto;aspect-ratio:1100/540;overflow:hidden;background:transparent}
 :root .map-marker{cursor:pointer;outline:none;pointer-events:all}
+:root .location-picker{min-width:0;margin:0;padding:16px 0;display:grid;gap:12px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+:root .location-picker legend{padding:0 8px 0 0;font-size:12px}
+:root .location-picker .location-results{display:grid;max-height:220px;overflow:auto}
+:root .location-candidate{padding:12px 8px;background:transparent;color:var(--ink);border:0;border-bottom:1px solid var(--line);text-align:left;overflow-wrap:anywhere;font-size:12px}
+:root .location-candidate:hover,:root .location-candidate:focus-visible{background:var(--line)}
+:root .location-picker .location-status{margin:0;font-size:12px;color:var(--muted)}
+:root .location-preview{display:block;width:100%;height:auto;aspect-ratio:660/320;background:var(--paper);border:1px solid var(--line)}
+:root .location-preview path{fill:var(--muted);stroke:var(--paper);stroke-width:.5}
+:root .location-preview circle{fill:var(--ink);stroke:var(--paper);stroke-width:2}
+:root .location-picker:has(.location-manual[open]) .location-preview{cursor:crosshair}
+:root .location-coordinates{font-size:12px;min-height:16px;color:var(--muted)}
+:root .location-map-link{justify-self:start;font-size:12px;text-decoration:underline;text-underline-offset:3px}
+:root .location-manual summary{cursor:pointer;font-size:12px;margin-bottom:12px}
+:root .location-coordinate-inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}
+:root .location-picker label,:root .location-picker input,:root .location-picker select{min-width:0;max-width:100%}
 :root .map-marker circle.map-marker-hit{fill:transparent;stroke:none}
 :root .map-marker-logo{filter:invert(1) drop-shadow(0 0 2px #000);pointer-events:none}
 :root[data-theme="light"] .map-marker-logo{filter:drop-shadow(0 0 2px #fff)}

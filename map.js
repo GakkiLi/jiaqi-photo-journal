@@ -108,6 +108,48 @@
     }
     return topologyRequest;
   }
+  function validCoordinates(point) {
+    return Array.isArray(point) && point.length===2 && Number.isFinite(point[0]) && Number.isFinite(point[1]) && Math.abs(point[0])<=90 && Math.abs(point[1])<=180;
+  }
+  async function searchLocations(query,signal) {
+    const response=await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=5&lang=en`,{signal});
+    if (!response.ok) throw new Error('Location search unavailable');
+    const result=await response.json();
+    return (result.features || []).flatMap(feature=>{
+      const point=feature.geometry?.coordinates;
+      const coordinates=point && [point[1],point[0]];
+      if (!validCoordinates(coordinates)) return [];
+      const properties=feature.properties || {};
+      const parts=[...new Set([properties.name,properties.city,properties.state,properties.country].filter(Boolean))];
+      return parts.length?[{name:parts[0].slice(0,80),label:parts.join(', '),coordinates}]:[];
+    });
+  }
+  async function locationPreview(svg,onSelect) {
+    const topology=await loadTopology();
+    if (!svg.isConnected) return ()=>{};
+    const land=topojson.merge(topology,topology.objects.countries.geometries.filter(country=>country.id!=='010'));
+    const projection=d3.geoNaturalEarth1().fitExtent([[10,10],[650,310]],land);
+    const root=d3.select(svg);
+    root.append('path').datum(land).attr('d',d3.geoPath(projection));
+    const marker=root.append('circle').attr('r',5).attr('display','none');
+    svg.addEventListener('click',event=>{
+      const point=svg.createSVGPoint();
+      point.x=event.clientX; point.y=event.clientY;
+      const matrix=svg.getScreenCTM();
+      if (!matrix) return;
+      const local=point.matrixTransform(matrix.inverse());
+      const inverted=projection.invert([local.x,local.y]);
+      const coordinates=inverted && [inverted[1],inverted[0]];
+      if (validCoordinates(coordinates)) onSelect(coordinates);
+    });
+    return coordinates=>{
+      marker.attr('display',validCoordinates(coordinates)?null:'none');
+      if (validCoordinates(coordinates)) {
+        const point=projection([coordinates[1],coordinates[0]]);
+        marker.attr('cx',point[0]).attr('cy',point[1]);
+      }
+    };
+  }
   function groupNearbyPlaces(places,minimumDistance) {
     const remaining=new Set(places);
     const groups=[];
@@ -200,7 +242,13 @@
     const locations = new Map();
     for (const photo of photos) {
       const location = photo.location?.trim();
-      if (location) locations.set(location,(locations.get(location) || 0) + 1);
+      if (!location || photo.location_status==='pending') continue;
+      const point=[photo.location_latitude,photo.location_longitude];
+      const existing=locations.get(location) || {count:0,coordinates:null};
+      existing.count++;
+      if (validCoordinates(point)) existing.coordinates=point;
+      if (photo.location_status==='confirmed' && !validCoordinates(point)) continue;
+      locations.set(location,existing);
     }
     empty.hidden = locations.size > 0;
     try {
@@ -234,8 +282,8 @@
       const entries = [...locations];
       const resolved = [];
       for (let index=0; index<entries.length; index+=3) {
-        const batch = await Promise.all(entries.slice(index,index+3).map(async ([name,count])=>{
-          try { return {name,count,coordinates:await geocode(name)}; }
+        const batch = await Promise.all(entries.slice(index,index+3).map(async ([name,place])=>{
+          try { return {name,count:place.count,coordinates:place.coordinates || await geocode(name)}; }
           catch (error) { console.warn('Map location could not be resolved:',name,error); return null; }
         }));
         resolved.push(...batch.filter(Boolean));
@@ -343,5 +391,5 @@
     }
   }
   window.addEventListener('themechange',()=>redrawActiveMap());
-  window.siteMap = {render};
+  window.siteMap = {render,searchLocations,locationPreview,validCoordinates};
 })();
