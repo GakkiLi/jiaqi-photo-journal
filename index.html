@@ -14,13 +14,27 @@
     <link rel="stylesheet" href="theme.css">
     <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/d3-array@3/dist/d3-array.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/d3-geo@3/dist/d3-geo.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/d3-selection@3/dist/d3-selection.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js" defer></script>
+    <script src="i18n.js" defer></script>
+    <script src="map.js" defer></script>
     <script src="cloud.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
     <header class="site-header">
       <a href="#/" class="brand" aria-label="Back to home"><span class="brand-name">Jiaqi LI<span>PHOTOGRAPHY</span></span></a>
-      <nav aria-label="Main navigation"><a href="#/" data-nav="home">Home</a><a href="#/works" data-nav="works">Works</a><a href="#/about" data-nav="about">About</a></nav>
+      <nav aria-label="Main navigation"><a href="#/" data-nav="home">Home</a><a href="#/works" data-nav="works">Works</a><a href="#/about" data-nav="about">About</a><a href="#/map" data-nav="map">Map</a></nav>
+      <div class="language-control">
+        <button id="language-toggle" type="button" aria-label="Change language" title="Change language" aria-expanded="false" aria-controls="language-menu"><i data-lucide="globe" aria-hidden="true"></i></button>
+        <div id="language-menu" class="language-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" aria-checked="true" data-language="en">English</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-language="zh">中文</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-language="fr">Français</button>
+        </div>
+      </div>
       <button id="theme-toggle" type="button" aria-label="Switch to light theme" title="Switch to light theme" aria-pressed="false">
         <svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
         <svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg>

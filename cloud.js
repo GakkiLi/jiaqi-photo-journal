@@ -110,10 +110,11 @@ const cloud = (() => {
         <p>Use Published in the editor to publish or unpublish any work. New uploads start as private drafts; unpublished bundled images are not private files. Keep original photos backed up.</p>
         <p>Import adds metadata for the 25 bundled photographs without overwriting edits. Existing image files remain on Netlify.</p>
         <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required></label><button class="button button-dark" type="submit">Upload private draft</button></form>
-        ${editor()}<h2>Photographs (${adminRows.length})</h2><div class="admin-list">${adminRows.map(row=>`<article class="admin-item"><img src="${escapeHTML(row.url || imageURL(row.bundled_filename))}" alt="${escapeHTML(row.title)}" loading="lazy"><div><h3>${escapeHTML(row.title)}</h3><p>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'} · ${escapeHTML(categoryName(row.category))} · Order ${row.sort_order}</p><p>${escapeHTML(row.location)}</p><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button></div></article>`).join('')}</div>`;
+        ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(row=>`<article class="admin-item"><img src="${escapeHTML(row.url || imageURL(row.bundled_filename))}" alt="${escapeHTML(row.title)}" loading="lazy"><div><h3>${escapeHTML(row.title)}</h3><p><span>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'}</span> · <span>${escapeHTML(categoryName(row.category))}</span> · <span>Order</span> ${row.sort_order}</p><p class="admin-location">${escapeHTML(row.location)}</p><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button></div></article>`).join('')}</div>`;
     }
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
     setBusy(busy);
+    if (globalThis.siteI18n) siteI18n.apply($('#main'));
   }
   function setBusy(value) {
     busy = value;

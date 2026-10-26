@@ -12,10 +12,14 @@
     document.querySelector('meta[name="theme-color"]').content = theme === 'light' ? '#fafaf8' : '#0b0b0b';
     const button = document.querySelector('#theme-toggle');
     if (!button) return;
-    const label = theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme';
+    const sourceLabel = theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme';
+    button.dataset.i18nAriaLabel = sourceLabel;
+    button.dataset.i18nTitle = sourceLabel;
+    const label = window.siteI18n ? siteI18n.t(sourceLabel) : sourceLabel;
     button.setAttribute('aria-label', label);
     button.setAttribute('title', label);
     button.setAttribute('aria-pressed', String(theme === 'light'));
+    window.dispatchEvent(new Event('themechange'));
   }
   apply();
   document.addEventListener('DOMContentLoaded', () => {
@@ -28,7 +32,7 @@
       } catch (error) {
         console.warn('Theme preference could not be saved:', error);
         const toast = document.querySelector('#toast');
-        toast.textContent = 'Theme changed, but this browser could not save your preference.';
+        toast.textContent = window.siteI18n ? siteI18n.t('Theme changed, but this browser could not save your preference.') : 'Theme changed, but this browser could not save your preference.';
         toast.classList.add('visible');
         setTimeout(() => toast.classList.remove('visible'), 5000);
       }

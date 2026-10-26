@@ -62,7 +62,7 @@ function route() {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
   const params = new URLSearchParams(query);
   const category = path.startsWith('/category/') ? path.split('/')[2] : 'all';
-  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',valid:['/','/works','/about','/admin'].includes(path) || categories.some(item => item.id !== 'all' && path === `/category/${item.id}`)};
+  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',isMap:path === '/map',valid:['/','/works','/about','/admin','/map'].includes(path) || categories.some(item => item.id !== 'all' && path === `/category/${item.id}`)};
 }
 function categoryName(id) { return categories.find(category => category.id === id)?.name || 'All Works'; }
 function worksHash({category=route().category,tag=route().tag,place=route().location,query=searchText}={}) {
@@ -110,9 +110,10 @@ function renderGrid() {
   if (summary) {
     const current = route();
     const filters = [current.tag ? `# ${current.tag}` : '',current.location].filter(Boolean);
-    summary.textContent = `${String(photos.length).padStart(2,'0')} photographs · ${[categoryName(current.category),...filters].join(' · ')}`;
+    summary.textContent = `${siteI18n.countPhotos(photos.length)} · ${[categoryName(current.category),...filters].join(' · ')}`;
   }
   icons();
+  siteI18n.apply($('#main'));
 }
 function galleryTools() {
   const current = route();
@@ -214,18 +215,22 @@ async function renderSlide(direction = 0) {
 function render() {
   const current = route();
   document.querySelectorAll('[data-nav]').forEach(link => {
-    const active = link.dataset.nav === (current.isHome ? 'home' : current.isAbout ? 'about' : 'works');
+    const active = link.dataset.nav === (current.isHome ? 'home' : current.isAbout ? 'about' : current.isMap ? 'map' : 'works');
     link.classList.toggle('active', active);
     if (active) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
   });
   $('.brand-name').innerHTML = `${escapeHTML(profile.name)}<span>PHOTOGRAPHY</span>`;
   $('.footer-name').textContent = profile.name;
-  document.title = `${current.isHome ? profile.name : current.isAbout ? 'About' : current.tag ? '#' + current.tag : current.location ? current.location : current.category === 'all' ? 'Works' : categoryName(current.category)} · ${current.isHome ? 'Photo Journal' : profile.name}`;
+  document.title = siteI18n.t(`${current.isHome ? 'Jiaqi LI · Photo Journal' : current.isAbout ? 'About · Jiaqi LI' : current.isMap ? 'Map · Jiaqi LI' : current.tag ? '#' + current.tag + ' · Jiaqi LI' : current.location ? current.location + ' · Jiaqi LI' : current.category === 'all' ? 'Works · Jiaqi LI' : `${categoryName(current.category)} · Jiaqi LI`}`);
   if (current.isAdmin) {
     document.title = 'Manage photographs · Jiaqi LI';
     cloud.renderAdmin();
   } else if (!current.valid) {
     $('#main').innerHTML = `<div class="page-shell empty-state"><span class="eyebrow">404 / NOT FOUND</span><h3>No footprints here yet</h3><a class="button button-dark" href="#/">Back to home${icon('arrow-right')}</a></div>`;
+  } else if (current.isMap) {
+    document.title = siteI18n.t('Map · Jiaqi LI');
+    $('#main').innerHTML = `<div class="page-shell map-shell"><div class="page-heading"><div><span class="eyebrow">LOCATION ARCHIVE</span><h1>Photographic places</h1><p>Explore the places behind the photographs.</p></div><span class="page-index">Map.</span></div><div class="world-map-wrap"><div class="map-controls" role="group" aria-label="Map controls"><button type="button" data-map-zoom="in" aria-label="Zoom in" title="Zoom in">${icon('plus')}</button><button type="button" data-map-zoom="out" aria-label="Zoom out" title="Zoom out">${icon('minus')}</button><button type="button" data-map-zoom="reset" aria-label="Reset map" title="Reset map">${icon('scan')}</button><span id="map-zoom-level" aria-live="polite">100%</span></div><canvas id="world-map-dots" aria-hidden="true"></canvas><svg id="world-map" viewBox="0 0 1100 540" role="group" aria-label="World map with photograph locations"></svg><p id="map-empty" class="map-empty">No location data yet<span>Add a city or region to a published photograph to place it on the map.</span></p></div><nav id="map-place-list" class="map-place-list" aria-label="Map locations"></nav><p class="map-credit">Map data © Natural Earth · Geocoding © OpenStreetMap contributors</p></div>`;
+    siteMap.render($('#world-map'),$('#map-empty'),allPhotos(),worksHash);
   } else if (current.isHome) {
     $('#main').innerHTML = `<div class="portfolio-home"><section class="slideshow" aria-label="Selected photographs" aria-roledescription="carousel" tabindex="0"><div class="slide-stage"><img id="slideshow-image" alt="" fetchpriority="high"></div><div class="slide-bar"><span id="slide-title"></span><div class="slide-controls"><button class="icon-button" data-slide-step="-1" aria-label="Previous slide" title="Previous slide">${icon('arrow-left')}</button><span id="slide-counter" aria-live="polite"></span><button class="icon-button" data-slide-step="1" aria-label="Next slide" title="Next slide">${icon('arrow-right')}</button></div><a href="#/works" class="text-link">Explore the collection ${icon('arrow-up-right')}</a></div></section><section class="home-statement"><span class="eyebrow">${escapeHTML(profile.location)} / ${escapeHTML(profile.english)}</span><h1>${escapeHTML(profile.name)}</h1><p>${escapeHTML(profile.bio.split(/\.\s/)[0] + (profile.bio.includes('. ') ? '.' : ''))}</p><a href="#/about" class="text-link">About the photographer ${icon('arrow-up-right')}</a></section><section class="home-selected" aria-label="Recent photographs"><div class="section-heading"><h2>Selected photographs</h2><a href="#/works" class="text-link">All works ${icon('arrow-up-right')}</a></div><div class="photo-grid" id="photo-grid"></div></section></div>`;
     renderSlide();
@@ -239,6 +244,7 @@ function render() {
     renderGrid();
   }
   icons();
+  siteI18n.apply(document);
   if (current.isAbout && new URLSearchParams(location.hash.split('?')[1]).get('section') === 'contact') scrollToContact();
 }
 function scrollToContact() {
@@ -255,6 +261,7 @@ function showPhoto(id, keepList = false) {
   const index = detailList.indexOf(id);
   $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><img src="${photoURL(photo)}" alt="${escapeHTML(photo.title)}">${detailList.length > 1 ? `<button class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button><button class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : ''}</div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')} &nbsp; ${categoryName(photo.category)}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div><p class="source-label">Personal collection · ${photo.image ? 'Leica_Photo' : 'Cloud photographs'}</p></div></div>`;
   icons();
+  siteI18n.apply($('#photo-dialog'));
   if (!$('#photo-dialog').open) $('#photo-dialog').showModal();
 }
 function stepPhoto(step) { const index = detailList.indexOf(activePhotoId); showPhoto(detailList[(index + step + detailList.length) % detailList.length],true); }
@@ -324,6 +331,10 @@ document.addEventListener('keydown',event => {
   if (['ArrowLeft','ArrowRight'].includes(event.key)) { event.preventDefault(); stepPhoto(event.key === 'ArrowLeft' ? -1 : 1); }
 });
 window.addEventListener('hashchange',() => { searchText = route().search; if ($('#photo-dialog').open) $('#photo-dialog').close(); window.scrollTo({top:0,behavior:'instant'}); render(); });
+window.addEventListener('languagechange',()=>{
+  render();
+  if ($('#photo-dialog').open && activePhotoId) showPhoto(activePhotoId,true);
+});
 $('#year').textContent = new Date().getFullYear();
 render();
 cloud.start();

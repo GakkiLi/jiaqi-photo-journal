@@ -1,0 +1,338 @@
+(() => {
+  const topologyURL = 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json';
+  const cachePrefix = 'jiaqi-map-location:';
+  const cityCoordinates = {
+    'shanghai':[31.2304,121.4737],'xinzhuang':[31.111,121.381],
+    'beijing':[39.9042,116.4074],'hangzhou':[30.2741,120.1551],
+    'suzhou':[31.2989,120.5853],'nanjing':[32.0603,118.7969],
+    'chengdu':[30.5728,104.0668],'guangzhou':[23.1291,113.2644],
+    'shenzhen':[22.5431,114.0579],'hong kong':[22.3193,114.1694],
+    'taipei':[25.033,121.5654],'tokyo':[35.6762,139.6503],
+    'kyoto':[35.0116,135.7681],'osaka':[34.6937,135.5023],
+    'seoul':[37.5665,126.978],'singapore':[1.3521,103.8198],
+    'bangkok':[13.7563,100.5018],'paris':[48.8566,2.3522],
+    'london':[51.5072,-0.1276],'new york':[40.7128,-74.006],
+    'los angeles':[34.0522,-118.2437],'san francisco':[37.7749,-122.4194],
+    'berlin':[52.52,13.405],'rome':[41.9028,12.4964],
+    'barcelona':[41.3874,2.1686],'sydney':[-33.8688,151.2093],
+    'melbourne':[-37.8136,144.9631],'mumbai':[19.076,72.8777],
+    'istanbul':[41.0082,28.9784],'moscow':[55.7558,37.6173]
+  };
+  let renderId = 0;
+  let topologyRequest;
+  let mapResizeObserver;
+  let redrawActiveMap=()=>{};
+
+  function normalize(value) {
+    return value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase();
+  }
+  function cachedCoordinates(location) {
+    try {
+      const value = localStorage.getItem(cachePrefix + normalize(location));
+      return value ? JSON.parse(value) : null;
+    } catch { return null; }
+  }
+  function saveCoordinates(location, coordinates) {
+    try { localStorage.setItem(cachePrefix + normalize(location),JSON.stringify(coordinates)); }
+    catch (error) { console.warn('Map location could not be cached:',error); }
+  }
+  function makeLandMask(land,projection) {
+    const canvas=document.createElement('canvas');
+    canvas.width=1100;
+    canvas.height=540;
+    const context=canvas.getContext('2d',{willReadFrequently:true});
+    const path=d3.geoPath(projection,context);
+    context.beginPath();
+    path(land);
+    context.fillStyle='#fff';
+    context.fill();
+    return context.getImageData(0,0,canvas.width,canvas.height);
+  }
+  function drawDottedMap(canvas,svg,mask,view) {
+    const bounds=svg.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const ratio=Math.min(window.devicePixelRatio || 1,2);
+    canvas.width=Math.ceil(bounds.width*ratio);
+    canvas.height=Math.ceil(bounds.height*ratio);
+    const context=canvas.getContext('2d');
+    context.setTransform(ratio,0,0,ratio,0,0);
+    const light=document.documentElement.dataset.theme==='light';
+    context.fillStyle=light?'#d8d8d4':'#383838';
+    context.fillRect(0,0,bounds.width,bounds.height);
+    const landDots=new Path2D();
+    const seaDots=new Path2D();
+    const spacing=11;
+    const radius=1.35;
+    for (let y=spacing/2;y<bounds.height;y+=spacing) {
+      const mapY=view.y+y/bounds.height*view.height;
+      for (let x=spacing/2;x<bounds.width;x+=spacing) {
+        const mapX=view.x+x/bounds.width*view.width;
+        const inMask=mapX>=0 && mapX<mask.width && mapY>=0 && mapY<mask.height;
+        const offset=(Math.floor(mapY)*mask.width+Math.floor(mapX))*4+3;
+        const dots=inMask && mask.data[offset]>80?landDots:seaDots;
+        dots.moveTo(x+radius,y);
+        dots.arc(x,y,radius,0,Math.PI*2);
+      }
+    }
+    context.fillStyle=light?'#151515':'#f2f2f2';
+    context.fill(landDots);
+    context.fillStyle=light?'#fff':'#0b0b0b';
+    context.fill(seaDots);
+  }
+  async function geocode(location) {
+    const cached = cachedCoordinates(location);
+    if (cached) return cached;
+    const normalized = normalize(location);
+    const match = Object.entries(cityCoordinates).sort(([first],[second])=>second.length-first.length)
+      .find(([city])=>normalized === city || normalized.includes(city));
+    if (match) {
+      const coordinates = match[1];
+      saveCoordinates(location,coordinates);
+      return coordinates;
+    }
+    const response = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(location)}&limit=1&lang=en`,{signal:AbortSignal.timeout(10000)});
+    if (!response.ok) throw new Error(`Geocoding failed (${response.status}).`);
+    const result = await response.json();
+    const point = result.features?.[0]?.geometry?.coordinates;
+    if (!point || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) return null;
+    const coordinates = [point[1],point[0]];
+    saveCoordinates(location,coordinates);
+    return coordinates;
+  }
+  async function loadTopology() {
+    if (!topologyRequest) {
+      topologyRequest = fetch(topologyURL,{signal:AbortSignal.timeout(15000)}).then(response=>{
+        if (!response.ok) throw new Error(`Map data failed to load (${response.status}).`);
+        return response.json();
+      });
+    }
+    return topologyRequest;
+  }
+  function groupNearbyPlaces(places,minimumDistance) {
+    const remaining=new Set(places);
+    const groups=[];
+    while (remaining.size) {
+      const group=[remaining.values().next().value];
+      remaining.delete(group[0]);
+      for (let index=0;index<group.length;index++) {
+        for (const candidate of [...remaining]) {
+          if (group.some(place=>Math.hypot(place.point[0]-candidate.point[0],place.point[1]-candidate.point[1])<minimumDistance)) {
+            group.push(candidate);
+            remaining.delete(candidate);
+          }
+        }
+      }
+      groups.push(group);
+    }
+    return groups;
+  }
+  function installControls(svg) {
+    const controls = svg.parentElement.querySelector('.map-controls');
+    const level = controls.querySelector('#map-zoom-level');
+    const base = {x:0,y:0,width:1100,height:540};
+    let view = {...base};
+    let zoom = 1;
+    let drag = null;
+    let onView=()=>{};
+    function clamp(next) {
+      next.x = Math.min(Math.max(0,next.x),base.width-next.width);
+      next.y = Math.min(Math.max(0,next.y),base.height-next.height);
+      return next;
+    }
+    function applyView() {
+      svg.setAttribute('viewBox',`${view.x} ${view.y} ${view.width} ${view.height}`);
+      level.textContent = `${Math.round(zoom*100)}%`;
+      onView(zoom,view);
+    }
+    function zoomTo(nextZoom,xRatio=.5,yRatio=.5) {
+      zoom = Math.max(1,Math.min(8,nextZoom));
+      const width = base.width/zoom;
+      const height = base.height/zoom;
+      const centerX = view.x + view.width*xRatio;
+      const centerY = view.y + view.height*yRatio;
+      view = clamp({x:centerX-width*xRatio,y:centerY-height*yRatio,width,height});
+      applyView();
+    }
+    function zoomAt(factor,clientX,clientY) {
+      const bounds = svg.getBoundingClientRect();
+      zoomTo(zoom*factor,(clientX-bounds.left)/bounds.width,(clientY-bounds.top)/bounds.height);
+    }
+    controls.querySelectorAll('[data-map-zoom]').forEach(button=>button.addEventListener('click',()=>{
+      if (button.dataset.mapZoom === 'reset') { zoom=1; view={...base}; applyView(); }
+      else zoomTo(zoom*(button.dataset.mapZoom === 'in' ? 1.4 : 1/1.4));
+    }));
+    svg.addEventListener('wheel',event=>{
+      event.preventDefault();
+      zoomAt(event.deltaY<0 ? 1.18 : 1/1.18,event.clientX,event.clientY);
+    },{passive:false});
+    svg.addEventListener('pointerdown',event=>{
+      if (event.target.closest?.('.map-marker')) return;
+      drag={x:event.clientX,y:event.clientY,view:{...view}};
+      svg.setPointerCapture(event.pointerId);
+      svg.classList.add('is-dragging');
+    });
+    svg.addEventListener('pointermove',event=>{
+      if (!drag) return;
+      const bounds=svg.getBoundingClientRect();
+      const dx=event.clientX-drag.x;
+      const dy=event.clientY-drag.y;
+      view=clamp({
+        ...drag.view,
+        x:drag.view.x-dx*drag.view.width/bounds.width,
+        y:drag.view.y-dy*drag.view.height/bounds.height
+      });
+      applyView();
+    });
+    const endDrag=event=>{
+      if (!drag) return;
+      svg.classList.remove('is-dragging');
+      if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
+      drag=null;
+    };
+    svg.addEventListener('pointerup',endDrag);
+    svg.addEventListener('pointercancel',endDrag);
+    return callback=>{onView=callback;onView(zoom,view);};
+  }
+  async function render(svg,empty,photos,locationHref) {
+    const currentRender = ++renderId;
+    mapResizeObserver?.disconnect();
+    redrawActiveMap=()=>{};
+    const locations = new Map();
+    for (const photo of photos) {
+      const location = photo.location?.trim();
+      if (location) locations.set(location,(locations.get(location) || 0) + 1);
+    }
+    empty.hidden = locations.size > 0;
+    try {
+      if (!globalThis.d3 || !globalThis.topojson) throw new Error('Map libraries did not load.');
+      const topology = await loadTopology();
+      if (currentRender !== renderId || !svg.isConnected) return;
+      const geometries = topology.objects.countries.geometries.filter(country=>country.id !== '010');
+      const land = topojson.merge(topology,geometries);
+      const projection = d3.geoNaturalEarth1().fitExtent([[18,20],[1082,520]],land);
+      const root = d3.select(svg);
+      root.selectAll('*').remove();
+      const viewport=root.append('g').attr('class','map-viewport');
+      const canvas=svg.parentElement.querySelector('#world-map-dots');
+      const mask=makeLandMask(land,projection);
+      let markerUpdater=()=>{};
+      let currentZoom=1;
+      let currentView={x:0,y:0,width:1100,height:540};
+      const updateMap=(zoom,view)=>{
+        currentZoom=zoom;
+        currentView=view;
+        drawDottedMap(canvas,svg,mask,view);
+        markerUpdater(zoom,view);
+      };
+      const setMapView=installControls(svg);
+      setMapView(updateMap);
+      redrawActiveMap=()=>updateMap(currentZoom,currentView);
+      mapResizeObserver=new ResizeObserver(redrawActiveMap);
+      mapResizeObserver.observe(svg);
+      if (!locations.size) return;
+
+      const entries = [...locations];
+      const resolved = [];
+      for (let index=0; index<entries.length; index+=3) {
+        const batch = await Promise.all(entries.slice(index,index+3).map(async ([name,count])=>{
+          try { return {name,count,coordinates:await geocode(name)}; }
+          catch (error) { console.warn('Map location could not be resolved:',name,error); return null; }
+        }));
+        resolved.push(...batch.filter(Boolean));
+        if (currentRender !== renderId || !svg.isConnected) return;
+      }
+      const places = resolved.filter(place=>place.coordinates);
+      const placeList=svg.parentElement.parentElement.querySelector('#map-place-list');
+      placeList.replaceChildren(...places.map(place=>{
+        const link=document.createElement('a');
+        link.href=locationHref({place:place.name});
+        link.className='map-place-link';
+        link.setAttribute('aria-label',siteI18n.locationLabel(place.name,place.count));
+        const dot=document.createElement('span');
+        dot.className='map-place-dot';
+        dot.setAttribute('aria-hidden','true');
+        const name=document.createElement('span');
+        name.className='map-place-name';
+        name.textContent=place.name;
+        const count=document.createElement('span');
+        count.textContent=siteI18n.countPhotos(place.count);
+        link.append(dot,name,count);
+        return link;
+      }));
+      empty.hidden = places.length > 0;
+      if (!places.length) {
+        empty.firstChild.textContent = siteI18n.t('Locations could not be placed');
+        empty.querySelector('span').textContent = siteI18n.t('Check that published photo locations contain a city or region name.');
+        return;
+      }
+      for (const place of places) place.point=projection([place.coordinates[1],place.coordinates[0]]);
+      const leaders=viewport.append('g').attr('class','map-leaders');
+      const leaderLines=leaders.selectAll('line').data(places).join('line');
+      const leaderAnchors=leaders.selectAll('circle').data(places).join('circle').attr('class','map-leader-anchor');
+      const markers = viewport.append('g').attr('class','map-markers').selectAll('a')
+        .data(places).join('a')
+        .attr('class','map-marker')
+        .attr('pointer-events','all')
+        .attr('href',place=>locationHref({place:place.name}))
+        .attr('aria-label',place=>siteI18n.locationLabel(place.name,place.count))
+        .attr('transform',place=>`translate(${place.point[0]},${place.point[1]})`);
+      markers.append('circle').attr('class','map-marker-hit').attr('fill','transparent').attr('pointer-events','all');
+      markers.append('circle').attr('class','map-marker-dot');
+      markers.append('text').text(place=>place.name);
+      markerUpdater=(zoom,view)=>{
+        const scale=svg.getBoundingClientRect().width/1100*zoom;
+        for (const group of groupNearbyPlaces(places,50/scale)) {
+          const center=group.reduce((sum,place)=>[sum[0]+place.point[0]/group.length,sum[1]+place.point[1]/group.length],[0,0]);
+          const radius=Math.max(24,group.length*8)/scale;
+          group.forEach((place,index)=>{
+            const angle=2*Math.PI*index/group.length-Math.PI/2;
+            place.markerPoint=group.length===1?place.point:[center[0]+Math.cos(angle)*radius,center[1]+Math.sin(angle)*radius];
+          });
+        }
+        markers.attr('transform',place=>`translate(${place.markerPoint[0]},${place.markerPoint[1]})`);
+        leaderLines
+          .attr('x1',place=>place.point[0]).attr('y1',place=>place.point[1])
+          .attr('x2',place=>place.markerPoint[0]).attr('y2',place=>place.markerPoint[1])
+          .attr('opacity',place=>Math.hypot(place.markerPoint[0]-place.point[0],place.markerPoint[1]-place.point[1])>1?1:0);
+        leaderAnchors
+          .attr('cx',place=>place.point[0]).attr('cy',place=>place.point[1])
+          .attr('r',2.5/scale)
+          .attr('opacity',place=>Math.hypot(place.markerPoint[0]-place.point[0],place.markerPoint[1]-place.point[1])>1?1:0);
+        markers.select('.map-marker-hit').attr('r',18/scale);
+        markers.select('.map-marker-dot').attr('r',7/scale);
+        markers.select('text')
+          .attr('font-size',13/scale)
+          .attr('x',place=>{
+            const left=place.markerPoint[0]-view.x;
+            const right=view.x+view.width-place.markerPoint[0];
+            const halfLabelWidth=place.name.length*4/scale;
+            if (right<halfLabelWidth+10/scale) return -10/scale;
+            if (left<halfLabelWidth+10/scale) return 10/scale;
+            return 0;
+          })
+          .attr('text-anchor',place=>{
+            const left=place.markerPoint[0]-view.x;
+            const right=view.x+view.width-place.markerPoint[0];
+            const halfLabelWidth=place.name.length*4/scale;
+            if (right<halfLabelWidth+10/scale) return 'end';
+            if (left<halfLabelWidth+10/scale) return 'start';
+            return 'middle';
+          })
+          .attr('y',place=>{
+            const top=place.markerPoint[1]-view.y;
+            const bottom=view.y+view.height-place.markerPoint[1];
+            return top<20/scale && bottom>top ? 18/scale : -14/scale;
+          });
+      };
+      setMapView(updateMap);
+      markers.append('title').text(place=>`${place.name} · ${siteI18n.countPhotos(place.count)}`);
+    } catch (error) {
+      if (currentRender !== renderId || !svg.isConnected) return;
+      console.error('World map could not load:',error);
+      svg.innerHTML = `<text class="map-error" x="550" y="270" text-anchor="middle">${siteI18n.t('The world map could not be loaded. Please check your connection and try again.')}</text>`;
+      empty.hidden = true;
+    }
+  }
+  window.addEventListener('themechange',()=>redrawActiveMap());
+  window.siteMap = {render};
+})();

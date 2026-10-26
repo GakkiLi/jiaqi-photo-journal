@@ -8,6 +8,14 @@
 :root .site-header nav a:not(.active){color:#a3a3a3}
 :root .site-header nav a:hover{color:#fff}
 :root .site-header nav a.active:after{background:#fff;bottom:31px;width:100%;height:1px}
+:root .language-control{position:relative;flex:0 0 auto}
+:root #language-toggle{display:grid;place-items:center;width:40px;height:40px;padding:9px;border:0;background:transparent;color:var(--ink)}
+:root #language-toggle:hover{background:#242424}
+:root #language-toggle svg{width:20px;height:20px}
+:root .language-menu{position:absolute;z-index:20;top:calc(100% + 8px);right:0;display:grid;min-width:140px;padding:5px 0;background:#171717;border:1px solid #393939;box-shadow:0 12px 30px #0008}
+:root .language-menu[hidden]{display:none}
+:root .language-menu button{padding:10px 14px;text-align:left;border:0;background:transparent;color:#ddd;font-size:12px}
+:root .language-menu button:hover,:root .language-menu button[aria-checked="true"]{background:#292929;color:#fff}
 :root .icon-button{border:1px solid #444;background:transparent;color:#eee;border-radius:0;width:38px;height:38px}
 :root .icon-button:hover{background:#242424;border-color:#888}
 :root #open-upload{width:30px;height:30px;border:0;margin-left:10px;color:#999}
@@ -135,6 +143,37 @@
 :root .detail-arrow{background:#111c;color:#eee;border-color:#555}
 :root .toast{background:#eee;color:#111;border-radius:0}
 :root .empty-state h3{color:#ddd;font-weight:400}
+:root .map-shell{padding-bottom:60px}
+:root .world-map-wrap{position:relative;min-height:250px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:#d8d8d4}
+:root #world-map-dots{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
+:root #world-map{position:relative;z-index:1;display:block;width:100%;height:auto;aspect-ratio:1100/540;overflow:hidden;background:transparent}
+:root .map-marker{cursor:pointer;outline:none;pointer-events:all}
+:root .map-marker circle.map-marker-hit{fill:transparent;stroke:none}
+:root .map-marker circle.map-marker-dot{fill:var(--paper);stroke:var(--ink);stroke-width:2.5;vector-effect:non-scaling-stroke;transition:r .2s,fill .2s}
+:root .map-marker:hover circle.map-marker-dot,:root .map-marker:focus circle.map-marker-dot{fill:#777}
+:root .map-marker text{fill:var(--ink);stroke:var(--paper);stroke-width:4px;paint-order:stroke;stroke-linejoin:round;font-family:var(--sans);font-weight:500;text-anchor:middle;pointer-events:none;opacity:0;transition:opacity .15s}
+:root .map-marker:hover text,:root .map-marker:focus text{opacity:1}
+:root .map-marker:focus-visible{outline:none}
+:root .map-leaders{pointer-events:none}
+:root .map-leaders line{stroke:var(--muted);stroke-width:1;vector-effect:non-scaling-stroke;opacity:.8}
+:root .map-leader-anchor{fill:var(--ink);stroke:var(--paper);stroke-width:1.5;vector-effect:non-scaling-stroke}
+:root #world-map{cursor:grab;touch-action:none}
+:root #world-map.is-dragging{cursor:grabbing}
+:root .map-controls{position:absolute;z-index:2;top:12px;right:12px;display:grid;gap:5px;padding:6px;background:#0b0b0be8;border:1px solid #444}
+:root .map-controls button{display:grid;place-items:center;width:34px;height:34px;padding:8px;border:1px solid #444;background:transparent;color:#eee}
+:root .map-controls button:hover{background:#292929;border-color:#888}
+:root .map-controls button svg{width:16px;height:16px}
+:root .map-controls span{padding:3px 0;text-align:center;color:#aaa;font-size:9px;font-variant-numeric:tabular-nums}
+:root .map-empty{position:absolute;inset:50% auto auto 50%;width:min(80%,420px);transform:translate(-50%,-50%);display:grid;gap:8px;text-align:center;color:var(--ink);font-size:15px;line-height:1.6;pointer-events:none}
+:root .map-empty span{color:var(--muted);font-size:12px}
+:root .map-empty[hidden]{display:none}
+:root .map-error{fill:var(--muted);font:14px var(--sans)}
+:root .map-credit{margin:12px 0 0;text-align:right;color:var(--muted);font-size:10px}
+:root .map-place-list{display:flex;flex-wrap:wrap;gap:0 22px;padding:10px 0;border-bottom:1px solid var(--line)}
+:root .map-place-link{display:inline-flex;align-items:center;gap:8px;padding:8px 0;color:var(--ink);font-size:11px}
+:root .map-place-link:hover{text-decoration:underline;text-underline-offset:4px}
+:root .map-place-link>span:last-child{color:var(--muted);font-size:10px}
+:root .map-place-dot{width:7px;height:7px;border-radius:50%;background:var(--ink);flex:0 0 auto}
 @keyframes photo-reveal{from{opacity:.35}to{opacity:1}}
 @media(max-width:1000px){:root .site-header nav{gap:30px}:root .home-statement{gap:20px 40px}:root .about-layout{gap:5%}:root .photo-grid{gap:35px 22px}}
 @media(max-width:700px){
@@ -143,6 +182,8 @@
 	:root .brand-name>span{font-size:7px;margin-top:5px}
 	:root #open-upload{margin-left:auto}
 	:root .site-header nav{width:100%;height:38px;order:3;margin:0;gap:30px;justify-content:flex-start;border:0}
+	:root .language-control{margin-left:auto}
+	:root #language-toggle{width:36px;height:36px;padding:8px}
 	:root .site-header nav a{height:38px;padding-top:9px;font-size:10px}
 	:root .site-header nav a.active:after{bottom:0;height:1px}
 	:root .slideshow{padding:20px 5% 0}
@@ -166,6 +207,9 @@
 	:root .page-heading h1{font-size:25px}
 	:root .page-heading p{font-size:11px;line-height:1.9}
 	:root .page-index{font-size:26px}
+	:root .world-map-wrap{min-height:190px}
+	:root .map-empty{font-size:13px;width:88%}
+	:root .map-empty span{font-size:10px}
 	:root .gallery-tools{margin-bottom:25px;padding-bottom:16px;gap:15px}
 	:root .categories{gap:5px}
 	:root .category-link{font-size:9px;padding:7px 9px;gap:5px}

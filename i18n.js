@@ -1,0 +1,248 @@
+(() => {
+  const storageKey = 'jiaqi-photo-language';
+  const translations = {
+    'Change language': {zh:'切换语言',fr:'Changer de langue'},
+    'Main navigation': {zh:'主导航',fr:'Navigation principale'},
+    'Home': {zh:'首页',fr:'Accueil'},
+    'Works': {zh:'作品',fr:'Galerie'},
+    'About': {zh:'关于',fr:'À propos'},
+    'Map': {zh:'地图',fr:'Carte'},
+    'Map · Jiaqi LI': {zh:'地图 · Jiaqi LI',fr:'Carte · Jiaqi LI'},
+    'Map.': {zh:'地图。',fr:'Carte.'},
+    'Switch to light theme': {zh:'切换到浅色主题',fr:'Passer au thème clair'},
+    'Switch to dark theme': {zh:'切换到深色主题',fr:'Passer au thème sombre'},
+    'Back to home': {zh:'返回首页',fr:'Retour à l’accueil'},
+    'Home · Photo Journal': {zh:'首页 · 摄影日记',fr:'Accueil · Journal photo'},
+    'Jiaqi LI · Photo Journal': {zh:'Jiaqi LI · 摄影日记',fr:'Jiaqi LI · Journal photo'},
+    'Works · Jiaqi LI': {zh:'作品 · Jiaqi LI',fr:'Galerie · Jiaqi LI'},
+    'About · Jiaqi LI': {zh:'关于 · Jiaqi LI',fr:'À propos · Jiaqi LI'},
+    'Manage photographs · Jiaqi LI': {zh:'管理照片 · Jiaqi LI',fr:'Gérer les photos · Jiaqi LI'},
+    'PRIVATE WORKSPACE': {zh:'私人管理空间',fr:'ESPACE PRIVÉ'},
+    'Manage photographs': {zh:'管理照片',fr:'Gérer les photos'},
+    'Administrator sign in': {zh:'管理员登录',fr:'Connexion administrateur'},
+    'Sign in': {zh:'登录',fr:'Se connecter'},
+    'Sign out': {zh:'退出登录',fr:'Se déconnecter'},
+    'Refresh list': {zh:'刷新列表',fr:'Actualiser la liste'},
+    'Import missing bundled metadata': {zh:'导入缺少的照片信息',fr:'Importer les métadonnées manquantes'},
+    'Export photo metadata (JSON)': {zh:'导出照片信息（JSON）',fr:'Exporter les métadonnées (JSON)'},
+    'Edit photograph': {zh:'编辑照片',fr:'Modifier la photo'},
+    'Upload a new photograph': {zh:'上传新照片',fr:'Ajouter une photo'},
+    'Photographs': {zh:'张照片',fr:'photos'},
+    'Title': {zh:'标题',fr:'Titre'},
+    'Category': {zh:'分类',fr:'Catégorie'},
+    'Tags (comma separated)': {zh:'标签（用逗号分隔）',fr:'Tags (séparés par des virgules)'},
+    'Location': {zh:'地点',fr:'Lieu'},
+    'Date taken': {zh:'拍摄日期',fr:'Date de prise de vue'},
+    'Display order (lower comes first)': {zh:'显示顺序（数值越小越靠前）',fr:'Ordre d’affichage (le plus petit en premier)'},
+    'Published (visible in the public collection)': {zh:'已发布（在公开作品集中可见）',fr:'Publié (visible dans la galerie publique)'},
+    'Save changes': {zh:'保存更改',fr:'Enregistrer les modifications'},
+    'Cancel': {zh:'取消',fr:'Annuler'},
+    'Delete photograph permanently': {zh:'永久删除照片',fr:'Supprimer définitivement la photo'},
+    'Photo': {zh:'照片',fr:'Photo'},
+    'One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.': {zh:'每次上传一张，最大 20 MB。图片会缩放至 2400 像素并转换为 JPEG，压缩后最大 10 MiB。不会保留 EXIF 信息。',fr:'Une photo à la fois, jusqu’à 20 Mo. Redimensionnée à 2 400 pixels et convertie en JPEG, jusqu’à 10 Mio après compression. Les données EXIF ne sont pas conservées.'},
+    'Upload private draft': {zh:'上传为未公开草稿',fr:'Importer comme brouillon privé'},
+    'Photographs (': {zh:'照片（',fr:'Photos ('},
+    'LOCATION ARCHIVE': {zh:'地点档案',fr:'ARCHIVES DES LIEUX'},
+    'Photographic places': {zh:'影像中的地点',fr:'Lieux photographiés'},
+    'Explore the places behind the photographs.': {zh:'探索照片背后的地点。',fr:'Explorez les lieux derrière les photos.'},
+    'World map with photograph locations': {zh:'标记照片拍摄地点的世界地图',fr:'Carte du monde des lieux photographiés'},
+    'Locations could not be placed': {zh:'无法定位这些地点',fr:'Ces lieux n’ont pas pu être localisés'},
+    'Check that published photo locations contain a city or region name.': {zh:'请确认已发布照片的地点字段包含城市或地区名称。',fr:'Vérifiez que les lieux des photos publiées indiquent une ville ou une région.'},
+    'Locating photographs...': {zh:'正在定位照片…',fr:'Localisation des photos…'},
+    'PHOTOGRAPHER': {zh:'摄影师',fr:'PHOTOGRAPHE'},
+    'Published': {zh:'已发布',fr:'Publié'},
+    'Unpublished (public image file)': {zh:'未发布（图片文件仍公开）',fr:'Non publié (fichier image public)'},
+    'Unpublished / private draft': {zh:'未发布 / 私人草稿',fr:'Non publié / brouillon privé'},
+    'Edit': {zh:'编辑',fr:'Modifier'},
+    'Connecting to Supabase...': {zh:'正在连接 Supabase…',fr:'Connexion à Supabase…'},
+    'Registration is closed. Only the configured administrator can edit.': {zh:'注册已关闭。只有指定管理员可以进行编辑。',fr:'Les inscriptions sont fermées. Seul l’administrateur configuré peut modifier le contenu.'},
+    'This account does not have administrator access.': {zh:'此账号没有管理员权限。',fr:'Ce compte ne dispose pas des droits administrateur.'},
+    'Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep the backup private. Restore/import from backups is not included yet.': {zh:'导出的信息包含已保存的云端照片（包括草稿）和内置默认信息，不包含图片文件或未保存的编辑。请妥善保管备份。目前不支持从备份恢复/导入。',fr:'L’export inclut les photos cloud enregistrées (y compris les brouillons) et les données par défaut, mais pas les fichiers image ni les modifications non enregistrées. Gardez cette sauvegarde privée. La restauration n’est pas encore disponible.'},
+    'Use Published in the editor to publish or unpublish any work. New uploads start as private drafts; unpublished bundled images are not private files. Keep original photos backed up.': {zh:'在编辑器中使用“已发布”来发布或撤下作品。新上传的照片默认是私人草稿；取消发布的内置图片并非私有文件。请备份原始照片。',fr:'Utilisez « Publié » dans l’éditeur pour publier ou retirer une œuvre. Les nouveaux envois sont des brouillons privés ; les images intégrées non publiées ne sont pas privées. Conservez une sauvegarde des originaux.'},
+    'Import adds metadata for the 25 bundled photographs without overwriting edits. Existing image files remain on Netlify.': {zh:'导入会为 25 张内置照片添加信息，不会覆盖已有编辑。现有图片文件仍保存在 Netlify。',fr:'L’import ajoute les métadonnées des 25 photos intégrées sans écraser les modifications. Les fichiers image restent sur Netlify.'},
+    'All Works': {zh:'全部作品',fr:'Toutes les œuvres'},
+    'Nature': {zh:'自然',fr:'Nature'},
+    'Street': {zh:'街头',fr:'Rue'},
+    'Everyday Life': {zh:'日常生活',fr:'Vie quotidienne'},
+    'Architecture': {zh:'建筑',fr:'Architecture'},
+    'No matching photographs': {zh:'没有匹配的照片',fr:'Aucune photo correspondante'},
+    'Photography categories': {zh:'摄影分类',fr:'Catégories photographiques'},
+    'Additional filters': {zh:'其他筛选',fr:'Filtres supplémentaires'},
+    'Tag': {zh:'标签',fr:'Tag'},
+    'All tags': {zh:'所有标签',fr:'Tous les tags'},
+    'Filter by tag': {zh:'按标签筛选',fr:'Filtrer par tag'},
+    'All locations': {zh:'所有地点',fr:'Tous les lieux'},
+    'Filter by location': {zh:'按地点筛选',fr:'Filtrer par lieu'},
+    'Find a moment': {zh:'寻找一个瞬间',fr:'Rechercher un instant'},
+    'Search photos, tags or locations': {zh:'搜索照片、标签或地点',fr:'Rechercher des photos, tags ou lieux'},
+    'Filtered by': {zh:'当前筛选',fr:'Filtré par'},
+    'Clear all': {zh:'清除全部',fr:'Tout effacer'},
+    'No moments found': {zh:'没有找到相关瞬间',fr:'Aucun instant trouvé'},
+    'View all works': {zh:'查看全部作品',fr:'Voir toutes les œuvres'},
+    'View previous photograph': {zh:'查看上一张照片',fr:'Voir la photo précédente'},
+    'View next photograph': {zh:'查看下一张照片',fr:'Voir la photo suivante'},
+    'Previous slide': {zh:'上一张幻灯片',fr:'Diapositive précédente'},
+    'Next slide': {zh:'下一张幻灯片',fr:'Diapositive suivante'},
+    'Previous photograph': {zh:'上一张照片',fr:'Photo précédente'},
+    'Next photograph': {zh:'下一张照片',fr:'Photo suivante'},
+    'Close photograph': {zh:'关闭照片',fr:'Fermer la photo'},
+    'Black-and-white photograph of a bird on a wire against the sky': {zh:'天空背景下，鸟儿停在电线上的黑白照片',fr:'Photographie en noir et blanc d’un oiseau sur un fil devant le ciel'},
+    'Selected photographs': {zh:'精选照片',fr:'Photos choisies'},
+    'THE VISUAL ARCHIVE': {zh:'视觉档案',fr:'ARCHIVES VISUELLES'},
+    'A DIFFERENT PERSPECTIVE': {zh:'另一种视角',fr:'UN AUTRE REGARD'},
+    'The collected moments': {zh:'收集而来的瞬间',fr:'Instants recueillis'},
+    'Open skies, quiet waters, and the world beyond the city.': {zh:'开阔的天空、平静的水面，以及城市之外的世界。',fr:'Ciels ouverts, eaux calmes et monde au-delà de la ville.'},
+    'Human moments within the rhythms of the city.': {zh:'城市节奏中的人间片刻。',fr:'Des instants humains au rythme de la ville.'},
+    'Small observations from everyday life.': {zh:'来自日常生活的细微观察。',fr:'De petites observations du quotidien.'},
+    'Finding order between light, lines, and space.': {zh:'在光线、线条与空间之间寻找秩序。',fr:'Trouver un équilibre entre lumière, lignes et espace.'},
+    'A conversation with the world, one frame at a time.': {zh:'以一帧一帧的影像，与世界对话。',fr:'Un dialogue avec le monde, image après image.'},
+    'BEHIND THE LENS': {zh:'镜头之后',fr:'DERRIÈRE L’OBJECTIF'},
+    'Beyond the frame': {zh:'画面之外',fr:'Au-delà du cadre'},
+    'STAY CURIOUS. KEEP WANDERING.': {zh:'保持好奇，继续漫游。',fr:'RESTEZ CURIEUX. CONTINUEZ À EXPLORER.'},
+    'PHOTO JOURNAL': {zh:'摄影日记',fr:'JOURNAL PHOTO'},
+    'Get in touch': {zh:'联系我',fr:'Me contacter'},
+    "LET'S CONNECT": {zh:'保持联系',fr:'RESTONS EN CONTACT'},
+    'For collaborations, prints, or simply to say hello.': {zh:'欢迎洽谈合作、照片冲印，或只是打个招呼。',fr:'Pour collaborer, commander des tirages ou simplement dire bonjour.'},
+    'Add me by WeChat ID': {zh:'可通过微信号添加我',fr:'Ajoutez-moi avec mon identifiant WeChat'},
+    'Perspectives': {zh:'视角',fr:'Perspectives'},
+    'Tags': {zh:'标签',fr:'Tags'},
+    'Recent photographs': {zh:'近期作品',fr:'Photos récentes'},
+    'Moments worth pausing for': {zh:'值得驻足的瞬间',fr:'Des instants qui méritent une pause'},
+    'All works': {zh:'全部作品',fr:'Toutes les œuvres'},
+    'Explore the collection': {zh:'浏览作品集',fr:'Explorer la collection'},
+    'PERSONAL ARCHIVE / VISUAL JOURNAL': {zh:'个人档案 / 视觉日记',fr:'ARCHIVES PERSONNELLES / JOURNAL VISUEL'},
+    'The extraordinary in the everyday.': {zh:'于日常之中，发现非凡。',fr:'L’extraordinaire au cœur du quotidien.'},
+    'A LIFE THROUGH THE LENS': {zh:'镜头记录生活',fr:'UNE VIE À TRAVERS L’OBJECTIF'},
+    'Quiet moments.': {zh:'静谧片刻。',fr:'Instants silencieux.'},
+    'Lasting impressions.': {zh:'留下长久印象。',fr:'Impressions durables.'},
+    'MOMENTS, NOT JUST PHOTOGRAPHS.': {zh:'记录瞬间，不止于照片。',fr:'DES INSTANTS, BIEN PLUS QUE DES PHOTOS.'},
+    'SELECTED MOMENTS': {zh:'精选瞬间',fr:'INSTANTS CHOISIS'},
+    'Slow down. Look closer.': {zh:'慢下来，再靠近一些。',fr:'Ralentissez. Regardez de plus près.'},
+    'Photography, everyday life, and the person behind the lens.': {zh:'摄影、日常生活，以及镜头背后的人。',fr:'Photographie, vie quotidienne et personne derrière l’objectif.'},
+    'About the photographer': {zh:'关于摄影师',fr:'À propos du photographe'},
+    'About Jiaqi': {zh:'关于 Jiaqi',fr:'À propos de Jiaqi'},
+    'SHANGHAI, CHINA': {zh:'中国上海',fr:'SHANGHAI, CHINE'},
+    'About & contact': {zh:'关于与联系',fr:'À propos et contact'},
+    'No location data yet': {zh:'暂时没有地点信息',fr:'Aucune donnée de localisation pour le moment'},
+    'Add a city or region to a published photograph to place it on the map.': {zh:'为已发布的照片填写城市或地区，即可在地图上标记。',fr:'Ajoutez une ville ou une région à une photo publiée pour la placer sur la carte.'},
+    'Map data © OpenStreetMap contributors': {zh:'地图数据 © OpenStreetMap 贡献者',fr:'Données cartographiques © contributeurs OpenStreetMap'},
+    'Zoom in': {zh:'放大地图',fr:'Zoom avant'},
+    'Zoom out': {zh:'缩小地图',fr:'Zoom arrière'},
+    'Reset map': {zh:'重置地图视图',fr:'Réinitialiser la carte'},
+    'Map controls': {zh:'地图缩放控制',fr:'Commandes de la carte'},
+    'Map locations': {zh:'地图地点',fr:'Lieux sur la carte'},
+    'The world map could not be loaded. Please check your connection and try again.': {zh:'世界地图加载失败，请检查网络后重试。',fr:'La carte du monde n’a pas pu être chargée. Vérifiez votre connexion et réessayez.'},
+    'View photographs from ': {zh:'查看拍摄于 ',fr:'Voir les photos prises à '},
+    'photographs': {zh:'张照片',fr:'photos'},
+    'No footprints here yet': {zh:'这里暂时还没有内容',fr:'Il n’y a encore rien ici'},
+    'Unable to load the next photographs. Please check your connection and try again.': {zh:'无法加载接下来的照片，请检查网络后重试。',fr:'Impossible de charger les photos suivantes. Vérifiez votre connexion et réessayez.'},
+    'Working...': {zh:'处理中…',fr:'Traitement en cours…'},
+    'Cloud connection unavailable. Reload to retry.': {zh:'云端连接不可用，请重新加载后重试。',fr:'Connexion cloud indisponible. Rechargez la page et réessayez.'}
+    ,'Loading published photographs...': {zh:'正在加载已发布的照片…',fr:'Chargement des photos publiées…'}
+    ,'The request failed. Please retry.': {zh:'请求失败，请重试。',fr:'La requête a échoué. Veuillez réessayer.'}
+    ,'Administrator sign in is required.': {zh:'请先以管理员身份登录。',fr:'Connectez-vous en tant qu’administrateur.'}
+    ,'Saved to the cloud. Public changes are visible on the next page load.': {zh:'已保存到云端。公开页面将在下次加载时显示更改。',fr:'Enregistré dans le cloud. Les modifications publiques apparaîtront au prochain chargement.'}
+    ,'Bundled metadata imported. Existing edits were preserved.': {zh:'已导入内置照片信息，现有编辑内容已保留。',fr:'Métadonnées intégrées importées. Les modifications existantes ont été conservées.'}
+    ,'Private draft uploaded. Edit its details and check Published to release it.': {zh:'私人草稿已上传。编辑详情并勾选“已发布”即可公开。',fr:'Brouillon privé importé. Modifiez ses détails et cochez « Publié » pour le rendre public.'}
+    ,'Select a photograph first.': {zh:'请先选择一张照片。',fr:'Sélectionnez d’abord une photo.'}
+    ,'Nothing was saved. Check your permissions.': {zh:'没有保存任何内容，请检查权限。',fr:'Rien n’a été enregistré. Vérifiez vos autorisations.'}
+    ,'Only cloud uploads can be deleted here.': {zh:'这里只能删除上传到云端的照片。',fr:'Seules les photos envoyées dans le cloud peuvent être supprimées ici.'}
+    ,'Photograph deleted.': {zh:'照片已删除。',fr:'Photo supprimée.'}
+    ,'List refreshed.': {zh:'列表已刷新。',fr:'Liste actualisée.'}
+    ,'Signed out.': {zh:'已退出登录。',fr:'Vous êtes déconnecté.'}
+    ,'Supabase library could not load. Check your connection and reload.': {zh:'Supabase 库加载失败，请检查网络并重新加载。',fr:'La bibliothèque Supabase n’a pas pu être chargée. Vérifiez votre connexion et rechargez la page.'}
+    ,'This account is not the administrator.': {zh:'此账号不是配置的管理员。',fr:'Ce compte n’est pas l’administrateur configuré.'}
+    ,'Theme changed, but this browser could not save your preference.': {zh:'主题已更改，但浏览器无法保存此偏好设置。',fr:'Le thème a changé, mais le navigateur n’a pas pu mémoriser votre préférence.'}
+    ,'Shanghai, China': {zh:'上海，中国',fr:'Shanghai, Chine'}
+    ,'Shanghai, China / PHOTOGRAPHER': {zh:'上海，中国 / 摄影师',fr:'Shanghai, Chine / PHOTOGRAPHE'}
+    ,'PHOTOGRAPHER / PHOTO JOURNAL': {zh:'摄影师 / 摄影日记',fr:'PHOTOGRAPHE / JOURNAL PHOTO'}
+    ,"I'm Jiaqi Li, a photographer based in Shanghai.": {zh:'我叫 Jiaqi Li，是一名常驻上海的摄影师。',fr:'Je suis Jiaqi Li, photographe basé à Shanghai.'}
+    ,"I'm Jiaqi Li, a photographer based in Shanghai. My work focuses on black-and-white street photography, urban life, and light and shadow. I photograph with a Leica M9 and a 35mm lens. Working primarily in Shanghai and surrounding cities, I create images defined by strong contrast, geometric composition, and a quiet attention to human moments. Through a minimalist visual language, I explore the relationship between people, architecture, and atmosphere.\n\nAlongside my photographic practice, I'm building a platform to share ongoing projects, photobooks, and curated series. My work is driven by consistency, observation, and storytelling — creating images that are both visually striking and emotionally grounded.": {zh:'我叫 Jiaqi Li，是一名常驻上海的摄影师。我的创作聚焦于黑白街头摄影、城市生活、光线与阴影。我使用 Leica M9 和一支 35mm 镜头进行拍摄，主要活动于上海及周边城市。强烈的对比、几何构图，以及对人间片刻的静默观察，构成了我影像的特点。我以极简的视觉语言，探索人与建筑、氛围之间的关系。\n\n在摄影创作之外，我也在搭建一个分享持续项目、摄影书和精选系列的平台。我的创作以持续观察、专注和叙事为核心，尝试让影像兼具视觉张力与情感温度。',fr:'Je suis Jiaqi Li, photographe basé à Shanghai. Mon travail explore la photographie de rue en noir et blanc, la vie urbaine, la lumière et l’ombre. Je photographie avec un Leica M9 et un objectif de 35 mm, principalement à Shanghai et dans les villes voisines. Les contrastes marqués, les compositions géométriques et une attention discrète aux instants humains caractérisent mes images. À travers un langage visuel minimaliste, j’explore les liens entre les personnes, l’architecture et l’atmosphère.\n\nEn parallèle de ma pratique photographique, je développe une plateforme dédiée au partage de projets en cours, de livres photo et de séries sélectionnées. Mon travail repose sur la régularité, l’observation et la narration, afin de créer des images à la fois visuellement fortes et profondément sensibles.'}
+  };
+  let language = 'en';
+  const sourceTexts = new WeakMap();
+  const sourceAttributes = new WeakMap();
+  try {
+    const stored = localStorage.getItem(storageKey);
+    if (['en','zh','fr'].includes(stored)) language = stored;
+  } catch (error) {
+    console.warn('Language preference could not be read:',error);
+  }
+  function t(value) {
+    if (language === 'en') return value;
+    if (translations[value]?.[language]) return translations[value][language];
+    if (String(value).startsWith('Photographs (')) return `${translations['Photographs ('][language]}${String(value).slice('Photographs ('.length)}`;
+    if (String(value).startsWith('View photographs from ')) return `${language === 'zh' ? '查看拍摄于 ' : 'Voir les photos prises à '}${String(value).slice('View photographs from '.length)}`;
+    return value;
+  }
+  function countPhotos(count) {
+    const total = Number(count);
+    if (language === 'zh') return `${total} 张照片`;
+    if (language === 'fr') return `${total} photo${total === 1 ? '' : 's'}`;
+    return `${total} photograph${total === 1 ? '' : 's'}`;
+  }
+  function locationLabel(location,count) {
+    if (language === 'zh') return `查看 ${location} 的 ${countPhotos(count)}`;
+    if (language === 'fr') return `Voir ${countPhotos(count)} à ${location}`;
+    return `View ${countPhotos(count)} from ${location}`;
+  }
+  function apply(root = document) {
+    document.documentElement.lang = language === 'zh' ? 'zh-CN' : language;
+    const walker = document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest('.photo-card,.photo-caption,.photo-meta,.tags,.detail-info h2,.detail-info>p:not(.source-label),.admin-item h3,.admin-location,.map-marker,.map-place-name')) continue;
+      if (!sourceTexts.has(node)) sourceTexts.set(node,node.nodeValue);
+      const original = sourceTexts.get(node);
+      const leading = original.match(/^\s*/)?.[0] || '';
+      const trailing = original.match(/\s*$/)?.[0] || '';
+      const content = original.trim();
+      const translated = t(content);
+      node.nodeValue = leading + translated + trailing;
+    }
+    if (root instanceof Element || root instanceof Document) {
+      const elements = root instanceof Element ? [root,...root.querySelectorAll('[aria-label],[title],[placeholder]')] : [...root.querySelectorAll('[aria-label],[title],[placeholder]')];
+      for (const element of elements) {
+        let originals=sourceAttributes.get(element);
+        if (!originals) { originals=new Map(); sourceAttributes.set(element,originals); }
+        for (const attribute of ['aria-label','title','placeholder']) {
+          const value = element.getAttribute(attribute);
+          if (!value) continue;
+          const sourceKey=`i18n${attribute.split('-').map(part=>part[0].toUpperCase()+part.slice(1)).join('')}`;
+          const source=element.dataset[sourceKey] || originals.get(attribute) || value;
+          originals.set(attribute,source);
+          element.dataset[sourceKey]=source;
+          element.setAttribute(attribute,t(source));
+        }
+      }
+    }
+    document.querySelectorAll('[data-language]').forEach(button=>button.setAttribute('aria-checked',String(button.dataset.language===language)));
+  }
+  function set(next) {
+    if (!['en','zh','fr'].includes(next) || next === language) return;
+    language = next;
+    try { localStorage.setItem(storageKey,language); }
+    catch (error) { console.warn('Language preference could not be saved:',error); }
+    apply();
+    window.dispatchEvent(new CustomEvent('languagechange',{detail:{language}}));
+  }
+  document.addEventListener('click',event=>{
+    const toggle = event.target.closest('#language-toggle');
+    const option = event.target.closest('[data-language]');
+    const menu = document.querySelector('#language-menu');
+    if (toggle) {
+      menu.hidden = !menu.hidden;
+      toggle.setAttribute('aria-expanded',String(!menu.hidden));
+    } else if (option) {
+      set(option.dataset.language);
+      menu.hidden = true;
+      document.querySelector('#language-toggle').setAttribute('aria-expanded','false');
+    } else if (menu && !menu.hidden && !event.target.closest('.language-control')) {
+      menu.hidden = true;
+      document.querySelector('#language-toggle').setAttribute('aria-expanded','false');
+    }
+  });
+  window.siteI18n = {apply,set,t,countPhotos,locationLabel,get language(){return language;}};
+})();
