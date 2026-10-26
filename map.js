@@ -278,6 +278,7 @@
         .attr('transform',place=>`translate(${place.point[0]},${place.point[1]})`);
       markers.append('circle').attr('class','map-marker-hit').attr('fill','transparent').attr('pointer-events','all');
       markers.append('circle').attr('class','map-marker-dot');
+      markers.append('image').attr('class','map-marker-logo').attr('href','logo.svg').attr('preserveAspectRatio','xMidYMid meet').attr('aria-hidden','true');
       markers.append('text').text(place=>place.name);
       markerUpdater=(zoom,view)=>{
         const scale=svg.getBoundingClientRect().width/1100*zoom;
@@ -289,6 +290,9 @@
             place.markerPoint=group.length===1?place.point:[center[0]+Math.cos(angle)*radius,center[1]+Math.sin(angle)*radius];
           });
         }
+        for (const place of places) {
+          place.showLogo=zoom>=2 && places.every(other=>other===place || Math.hypot(place.markerPoint[0]-other.markerPoint[0],place.markerPoint[1]-other.markerPoint[1])*scale>=40);
+        }
         markers.attr('transform',place=>`translate(${place.markerPoint[0]},${place.markerPoint[1]})`);
         leaderLines
           .attr('x1',place=>place.point[0]).attr('y1',place=>place.point[1])
@@ -298,8 +302,12 @@
           .attr('cx',place=>place.point[0]).attr('cy',place=>place.point[1])
           .attr('r',2.5/scale)
           .attr('opacity',place=>Math.hypot(place.markerPoint[0]-place.point[0],place.markerPoint[1]-place.point[1])>1?1:0);
-        markers.select('.map-marker-hit').attr('r',18/scale);
-        markers.select('.map-marker-dot').attr('r',7/scale);
+        markers.select('.map-marker-hit').attr('r',20/scale);
+        markers.select('.map-marker-dot').attr('r',7/scale).attr('display',place=>place.showLogo?'none':null);
+        markers.select('.map-marker-logo')
+          .attr('display',place=>place.showLogo?null:'none')
+          .attr('x',-16/scale).attr('y',-16/scale)
+          .attr('width',32/scale).attr('height',32/scale);
         markers.select('text')
           .attr('font-size',13/scale)
           .attr('x',place=>{
@@ -321,7 +329,8 @@
           .attr('y',place=>{
             const top=place.markerPoint[1]-view.y;
             const bottom=view.y+view.height-place.markerPoint[1];
-            return top<20/scale && bottom>top ? 18/scale : -14/scale;
+            const offset=place.showLogo?24:14;
+            return top<(offset+6)/scale && bottom>top ? (offset+4)/scale : -offset/scale;
           });
       };
       setMapView(updateMap);

@@ -151,6 +151,8 @@
 :root #world-map{position:relative;z-index:1;display:block;width:100%;height:auto;aspect-ratio:1100/540;overflow:hidden;background:transparent}
 :root .map-marker{cursor:pointer;outline:none;pointer-events:all}
 :root .map-marker circle.map-marker-hit{fill:transparent;stroke:none}
+:root .map-marker-logo{filter:invert(1) drop-shadow(0 0 2px #000);pointer-events:none}
+:root[data-theme="light"] .map-marker-logo{filter:drop-shadow(0 0 2px #fff)}
 :root .map-marker circle.map-marker-dot{fill:var(--paper);stroke:var(--ink);stroke-width:2.5;vector-effect:non-scaling-stroke;transition:r .2s,fill .2s}
 :root .map-marker:hover circle.map-marker-dot,:root .map-marker:focus circle.map-marker-dot{fill:#777}
 :root .map-marker text{fill:var(--ink);stroke:var(--paper);stroke-width:4px;paint-order:stroke;stroke-linejoin:round;font-family:var(--sans);font-weight:500;text-anchor:middle;pointer-events:none;opacity:0;transition:opacity .15s}
