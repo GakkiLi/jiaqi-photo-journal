@@ -11,6 +11,7 @@
 :root[data-theme="light"] .site-header nav a:hover,:root[data-theme="light"] .site-header nav a.active,:root[data-theme="light"] .text-link,:root[data-theme="light"] .tag:hover,:root[data-theme="light"] .contact-list a:hover,:root[data-theme="light"] .search-box input,:root[data-theme="light"] .photo-meta h3,:root[data-theme="light"] .empty-state h3,:root[data-theme="light"] .site-footer>a:last-child{color:var(--ink)}
 :root[data-theme="light"] .site-header nav a.active:after{background:var(--ink)}
 :root[data-theme="light"] .photo-open,:root[data-theme="light"] .about-image img,:root[data-theme="light"] .detail-image,:root[data-theme="light"] .admin-item img{background:#f0f0ed}
+:root:root[data-theme="light"] .photo-open{background:transparent}
 :root[data-theme="light"] .slide-preview{filter:brightness(.9);opacity:.5}
 :root[data-theme="light"] .slide-preview:hover{filter:brightness(1);opacity:.85}
 :root[data-theme="light"] .slide-bar,:root[data-theme="light"] .slide-bar>.text-link,:root[data-theme="light"] #slide-counter,:root[data-theme="light"] .home-statement p,:root[data-theme="light"] .about-copy p,:root[data-theme="light"] .about-info{color:#505050}
