@@ -171,6 +171,12 @@
 :root .location-manual summary{cursor:pointer;font-size:12px;margin-bottom:12px}
 :root .location-coordinate-inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}
 :root .location-picker label,:root .location-picker input,:root .location-picker select{min-width:0;max-width:100%}
+:root .admin-order-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+:root .admin-order-controls .icon-button{flex:0 0 38px}
+:root .admin-order-advanced{min-width:0;border-top:1px solid var(--line);padding-top:12px}
+:root .admin-order-advanced summary{cursor:pointer;font-size:12px}
+:root .admin-order-advanced label{margin-top:12px}
+:root #order-status{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 :root .map-marker circle.map-marker-hit{fill:transparent;stroke:none}
 :root .map-marker-logo{filter:invert(1) drop-shadow(0 0 2px #000);pointer-events:none}
 :root[data-theme="light"] .map-marker-logo{filter:drop-shadow(0 0 2px #fff)}

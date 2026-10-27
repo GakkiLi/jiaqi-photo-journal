@@ -1,9 +1,9 @@
 (() => {
   const key = 'jiaqi-photo-theme';
   const root = document.documentElement;
-  let theme = 'dark';
+  let theme = 'light';
   try {
-    if (localStorage.getItem(key) === 'light') theme = 'light';
+    if (localStorage.getItem(key) === 'dark') theme = 'dark';
   } catch (error) {
     console.warn('Theme preference could not be read:', error);
   }

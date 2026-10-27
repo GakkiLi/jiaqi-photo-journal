@@ -12,6 +12,7 @@ const cloud = (() => {
   let message = '';
   let selectedId = '';
   let loadVersion = 0;
+  let adminSnapshot = '';
 
   const isAdmin = () => user?.id === adminUID;
   const fail = error => { if (error) throw new Error(error.message); };
@@ -94,12 +95,37 @@ const cloud = (() => {
       <label>Tags (comma separated)<input name="tags" maxlength="480" value="${escapeHTML(photo.tags.join(', '))}"></label>
       ${siteLocations.markup(photo,adminRows)}
       <label>Date taken<input name="taken_on" type="date" value="${escapeHTML(photo.date)}"></label>
-      <label>Display order (lower comes first)<input name="sort_order" type="number" step="1" min="-2147483648" max="2147483647" required value="${photo.sort_order}"></label>
+      <details class="admin-order-advanced"><summary>Advanced ordering</summary><label>Display order (lower comes first)<input name="sort_order" type="number" step="1" min="-2147483648" max="2147483647" required value="${photo.sort_order}"></label><input name="expected_sort_order" type="hidden" value="${photo.sort_order}"><p id="order-status" role="status"></p></details>
       <label class="admin-check"><input name="published" type="checkbox" ${photo.published?'checked':''}>Published (visible in the public collection)</label>
       ${photo.bundled_filename ? '<p>Unpublishing removes this work from galleries, search and the collection carousel, but its image file remains accessible by direct URL on Netlify. Permanent deletion is not available here.</p>' : ''}
       <div class="admin-actions"><button class="button button-dark" type="submit">Save changes</button><button class="button button-outline" type="button" data-admin-action="cancel">Cancel</button></div>
       ${!photo.bundled_filename ? '<button class="button button-outline" type="button" data-admin-action="delete">Delete photograph permanently</button>' : ''}
     </form>`;
+  }
+  function adminPhoto(row,index) {
+    const moveButton=(direction,boundary)=>{
+      const label=direction==='up'?'Move up':'Move down';
+      return `<button type="button" class="icon-button" data-admin-action="move-${direction}" data-order-id="${escapeHTML(row.id)}" data-order-boundary="${boundary}" ${boundary?'disabled':''} aria-label="${escapeHTML(siteI18n.t(label)+': '+row.title)}" title="${label}">${icon(direction==='up'?'arrow-up':'arrow-down')}</button>`;
+    };
+    return `<article class="admin-item"><img src="${escapeHTML(photoURL(row,'thumb'))}" data-fallback-src="${escapeHTML(photoURL(row))}" alt="${escapeHTML(row.title)}" loading="lazy" decoding="async"><div><h3>${escapeHTML(row.title)}</h3><p><span>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'}</span> · <span>${escapeHTML(categoryName(row.category))}</span> · <span>Order</span> ${row.sort_order}</p><p class="admin-location">${escapeHTML(row.location)}</p><div class="admin-order-controls"><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button>${moveButton('up',index===0)}${moveButton('down',index===adminRows.length-1)}</div></div></article>`;
+  }
+  function formSnapshot() {
+    return JSON.stringify([...$('#main').querySelectorAll('#cloud-edit input,#cloud-edit select,#cloud-upload input,#cloud-upload select')].map(input=>[
+      input.name || input.className,
+      input.type==='checkbox'?input.checked:input.type==='file'?[...input.files].map(file=>[file.name,file.size,file.lastModified]):input.value
+    ]));
+  }
+  function discardEdits() {
+    return formSnapshot()===adminSnapshot || confirm(siteI18n.t('Discard unsaved changes?'));
+  }
+  function orderConflicts(value) {
+    return adminRows.filter(row=>row.id!==selectedId && row.sort_order===value);
+  }
+  function updateOrderStatus() {
+    const input=$('#cloud-edit [name="sort_order"]');
+    if (!input) return;
+    const conflicts=orderConflicts(Number(input.value));
+    $('#order-status').textContent=conflicts.length?`${siteI18n.t('Order already used by')}: ${conflicts.map(row=>row.title).join(', ')}. ${siteI18n.t('Saving inserts this photo before that position.')}`:'';
   }
   function renderAdmin() {
     const shell = `<div class="page-shell admin-shell"><div class="page-heading"><div><span class="eyebrow">PRIVATE WORKSPACE</span><h1>Manage photographs</h1></div></div>`;
@@ -111,21 +137,24 @@ const cloud = (() => {
     } else if (!isAdmin()) {
       content = '<p>This account does not have administrator access.</p><button class="button button-outline" data-admin-action="logout">Sign out</button>';
     } else {
-      content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button><button class="button button-outline" data-admin-action="optimize">${icon('image-down')}Optimize existing images</button></div>
+      content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button><button class="button button-outline" data-admin-action="optimize">${icon('image-down')}Optimize existing images</button><button class="button button-outline" data-admin-action="normalize-order">${icon('list-ordered')}Normalize photo order</button></div>
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep the backup private. Restore/import from backups is not included yet.</p>
         <p>Use Published in the editor to publish or unpublish any work. New uploads start as private drafts; unpublished bundled images are not private files. Keep original photos backed up.</p>
         <p>Import adds metadata for the 25 bundled photographs without overwriting edits. Existing image files remain on Netlify.</p>
         <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required></label>${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
-        ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(row=>`<article class="admin-item"><img src="${escapeHTML(photoURL(row,'thumb'))}" data-fallback-src="${escapeHTML(photoURL(row))}" alt="${escapeHTML(row.title)}" loading="lazy" decoding="async"><div><h3>${escapeHTML(row.title)}</h3><p><span>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'}</span> · <span>${escapeHTML(categoryName(row.category))}</span> · <span>Order</span> ${row.sort_order}</p><p class="admin-location">${escapeHTML(row.location)}</p><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button></div></article>`).join('')}</div>`;
+        ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(adminPhoto).join('')}</div>`;
     }
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
     setBusy(busy);
     if (globalThis.siteI18n) siteI18n.apply($('#main'));
     siteLocations.mount($('#main'));
+    updateOrderStatus();
+    icons();
+    adminSnapshot=formSnapshot();
   }
   function setBusy(value) {
     busy = value;
-    $('#main').querySelectorAll('.admin-shell button,.admin-shell input,.admin-shell select').forEach(input=>{input.disabled=value;});
+    $('#main').querySelectorAll('.admin-shell button,.admin-shell input,.admin-shell select').forEach(input=>{input.disabled=value || input.dataset.orderBoundary==='true';});
   }
   async function action(operation, rerender = true) {
     if (busy) return;
@@ -146,6 +175,18 @@ const cloud = (() => {
   }
   function requireAdmin() {
     if (!isAdmin()) throw new Error('Administrator sign in is required.');
+  }
+  async function orderRequest(action,parameters={}) {
+    requireAdmin();
+    const {data,error}=await client.rpc('portfolio_order_photos',{p_action:action,...parameters});
+    if (error && ['PGRST202','42883'].includes(error.code)) {
+      throw new Error(siteI18n.t('Database update required: run supabase-ordering.sql in the Supabase SQL Editor, then retry. Nothing has been saved.'));
+    }
+    if (error?.message==='The order changed in another session. Refresh the list before saving.') {
+      throw new Error(siteI18n.t(error.message));
+    }
+    fail(error);
+    return data;
   }
   async function requireLocationSchema() {
     const {error}=await client.from('portfolio_photos').select('location_status,location_latitude,location_longitude').limit(0);
@@ -242,8 +283,7 @@ const cloud = (() => {
       id:photo.id,title:photo.title,category:photo.category,tags:photo.tags,location:photo.location,
       taken_on:photo.date || null,bundled_filename:photo.image,published:true,sort_order:index
     }));
-    const {error} = await client.from('portfolio_photos').upsert(payload,{onConflict:'id',ignoreDuplicates:true});
-    fail(error);
+    await orderRequest('import',{p_photo:{photos:payload}});
     await changed();
     message = 'Bundled metadata imported. Existing edits were preserved.';
   }
@@ -251,6 +291,7 @@ const cloud = (() => {
     requireAdmin();
     await requireLocationSchema();
     await requireImageSchema();
+    await orderRequest('check');
     const file = values.get('file');
     if (!(file instanceof File) || !file.size || file.size>20*1024*1024 ||
       !['image/jpeg','image/png','image/webp','image/avif'].includes(file.type)) throw new Error('Choose a supported photo up to 20 MB.');
@@ -262,10 +303,9 @@ const cloud = (() => {
     const path = id + '.jpg';
     const {error:uploadError} = await client.storage.from(bucket).upload(path,blob,{contentType:'image/jpeg',upsert:false,cacheControl:'60'});
     fail(uploadError);
-    const {error} = await client.from('portfolio_photos').insert({
-      id,title,category:'street',storage_path:path,published:false,sort_order:0,...siteLocations.values(values)
-    });
-    if (error) {
+    try {
+      await orderRequest('append',{p_photo_id:id,p_photo:{title,category:'street',storage_path:path,...siteLocations.values(values)}});
+    } catch (error) {
       // A lost response can mean the insert committed. Do not delete its image blindly.
       throw new Error(`Image uploaded, but metadata was not confirmed: ${error.message}. Refresh the list before retrying. If no draft exists, remove unused object ${path} in Storage.`);
     }
@@ -290,17 +330,14 @@ const cloud = (() => {
     const tags = [...new Set(values.get('tags').split(/[,，、;；\n#]+/).map(tag=>tag.trim()).filter(Boolean))];
     const title = values.get('title').trim();
     const order = Number(values.get('sort_order'));
+    const expectedOrder=Number(values.get('expected_sort_order'));
     if (!title || title.length>80 || tags.length>12 || tags.join(',').length>480 ||
-      !Number.isInteger(order) || order < -2147483648 || order > 2147483647) throw new Error('Check the title, order and tags (up to 12 tags, 480 characters total).');
-    const {data,error} = await client.from('portfolio_photos').update({
+      !Number.isInteger(order) || !Number.isInteger(expectedOrder) || order < -2147483648 || order > 2147483647) throw new Error('Check the title, order and tags (up to 12 tags, 480 characters total).');
+    const data=await orderRequest('save',{p_photo_id:photo.id,p_order:order,p_expected_order:expectedOrder,p_photo:{
       title,category:values.get('category'),tags,...siteLocations.values(values),
-      taken_on:values.get('taken_on') || null,sort_order:order,
+      taken_on:values.get('taken_on') || null,
       published:values.get('published')==='on'
-    }).eq('id',photo.id).select('id').single();
-    if (error?.message?.includes('portfolio_bundled_images_are_public')) {
-      throw new Error('Database update required: run supabase-unpublish.sql in the Supabase SQL Editor, then save again. Your changes have not been saved.');
-    }
-    fail(error);
+    }});
     if (!data) throw new Error('Nothing was saved. Check your permissions.');
     selectedId = '';
     await changed();
@@ -369,6 +406,8 @@ const cloud = (() => {
     event.preventDefault();
     const form = event.target;
     const values = new FormData(form);
+    if (form.id==='cloud-edit' && Number(values.get('sort_order'))!==Number(values.get('expected_sort_order')) && orderConflicts(Number(values.get('sort_order'))).length &&
+      !confirm(siteI18n.t('This order is already used. Insert this photo before that position?'))) return;
     action(async()=>{
       if (!client) throw new Error('Cloud connection unavailable. Reload to retry.');
       if (form.id==='cloud-login') {
@@ -385,6 +424,7 @@ const cloud = (() => {
   document.addEventListener('click',event=>{
     const edit = event.target.closest('[data-edit-id]');
     if (edit && !busy) {
+      if (!discardEdits()) return;
       selectedId = edit.dataset.editId;
       renderAdmin();
       $('#cloud-edit').scrollIntoView({block:'start'});
@@ -393,6 +433,8 @@ const cloud = (() => {
     }
     const button = event.target.closest('[data-admin-action]');
     if (!button || busy) return;
+    if (button.dataset.adminAction!=='export' && !discardEdits()) return;
+    if (button.dataset.adminAction==='normalize-order' && !confirm(siteI18n.t('Renumber photos as 10, 20, 30 while keeping their current sequence?'))) return;
     action(async()=>{
       switch(button.dataset.adminAction) {
         case 'logout': {
@@ -408,8 +450,22 @@ const cloud = (() => {
         case 'delete': await remove(); break;
         case 'export': await exportMetadata(); break;
         case 'optimize': await optimizeExistingImages(); break;
+        case 'normalize-order':
+          await orderRequest('normalize'); await changed(); message=siteI18n.t('Photo order normalized.'); break;
+        case 'move-up':
+        case 'move-down':
+          await orderRequest(button.dataset.adminAction==='move-up'?'up':'down',{p_photo_id:button.dataset.orderId});
+          await changed(); message=siteI18n.t('Photo order updated.'); break;
       }
-    },button.dataset.adminAction !== 'export');
+    },button.dataset.adminAction !== 'export').then(()=>{
+      if (!button.dataset.orderId || !route().isAdmin) return;
+      const target=$('#main').querySelector(`[data-order-id="${CSS.escape(button.dataset.orderId)}"][data-admin-action="${button.dataset.adminAction}"]`);
+      const focus=target?.disabled?target.parentElement.querySelector('button:not(:disabled)'):target;
+      focus?.focus({preventScroll:true});
+    });
+  });
+  document.addEventListener('input',event=>{
+    if (event.target.matches('#cloud-edit [name="sort_order"]')) updateOrderStatus();
   });
   return {photos,renderAdmin,start};
 })();
