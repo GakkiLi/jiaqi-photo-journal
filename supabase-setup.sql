@@ -43,6 +43,13 @@ alter table public.portfolio_photos
   add column if not exists location_longitude double precision;
 
 alter table public.portfolio_photos
+  add column if not exists image_variants boolean not null default false;
+alter table public.portfolio_photos
+  drop constraint if exists portfolio_image_variants_source;
+alter table public.portfolio_photos
+  add constraint portfolio_image_variants_source check (not image_variants or storage_path is not null);
+
+alter table public.portfolio_photos
   drop constraint if exists portfolio_location_coordinates;
 
 alter table public.portfolio_photos
@@ -114,8 +121,13 @@ create policy portfolio_storage_read on storage.objects
       (select auth.uid()) = 'cf2eda19-9dac-4e1e-bd05-89e093147526'::uuid
       or exists (
         select 1 from public.portfolio_photos photo
-        where photo.storage_path = storage.objects.name
-          and photo.published
+        where photo.published and (
+          photo.storage_path = storage.objects.name
+          or (photo.image_variants and storage.objects.name in (
+            regexp_replace(photo.storage_path, '\.jpg$', '-thumb.jpg'),
+            regexp_replace(photo.storage_path, '\.jpg$', '-display.jpg')
+          ))
+        )
       )
     )
   );
@@ -126,7 +138,7 @@ create policy portfolio_storage_insert on storage.objects
   with check (
     bucket_id = 'portfolio-images'
     and (select auth.uid()) = 'cf2eda19-9dac-4e1e-bd05-89e093147526'::uuid
-    and name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$'
+    and name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-thumb|-display)?\.jpg$'
   );
 
 -- Replacements use a new object name instead of overwriting cached files.

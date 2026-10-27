@@ -24,6 +24,10 @@
 :root .portfolio-home{max-width:1800px;margin:0 auto}
 :root .slideshow{padding:24px 5% 0;outline-offset:-5px}
 :root .slide-stage{position:relative;display:grid;place-items:center;isolation:isolate;background:transparent}
+:root .slide-stage[aria-busy="true"]:not([data-index]){min-height:180px}
+:root .slide-stage[aria-busy="true"]::after{content:'';position:absolute;top:12px;right:12px;width:18px;height:18px;border:2px solid var(--muted);border-top-color:var(--ink);border-radius:50%;animation:image-loading .8s linear infinite;z-index:5;pointer-events:none}
+@keyframes image-loading{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){:root .slide-stage[aria-busy="true"]::after{animation:none}}
 :root :is(#slideshow-image,.slide-transition-main){display:block;position:relative;z-index:2;width:auto;height:auto;max-width:72%;max-height:min(70svh,880px);object-fit:contain;box-shadow:0 12px 35px #0003}
 :root .slide-transition-snapshot{position:absolute;inset:0 0 auto;display:grid;place-items:center;width:100%;z-index:3;pointer-events:none}
 :root .slide-preview{position:absolute;top:11%;width:48%;height:78%;padding:0;border:0;background:transparent;cursor:pointer;z-index:1;opacity:.55;filter:brightness(.72);transition:opacity .2s,filter .2s;transform-origin:center}

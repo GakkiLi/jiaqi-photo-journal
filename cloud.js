@@ -45,7 +45,8 @@ const cloud = (() => {
     return result;
   }
   async function withImages(api, records) {
-    const paths = records.filter(row => row.storage_path).map(row => row.storage_path);
+    const originals = new Set(records.filter(row=>row.storage_path).map(row=>row.storage_path));
+    const paths = records.filter(row=>row.storage_path).flatMap(row=>row.image_variants ? [row.storage_path,variantPath(row.storage_path,'thumb'),variantPath(row.storage_path,'display')] : [row.storage_path]);
     const urls = new Map();
     for (let index = 0; index < paths.length; index += 100) {
       const {data,error} = api ? await api.storage.from(bucket).createSignedUrls(paths.slice(index,index+100),300) : {
@@ -54,12 +55,17 @@ const cloud = (() => {
       };
       fail(error);
       for (const item of data) {
-        if (item.error || !item.signedUrl) throw new Error('Unable to load image: ' + item.path);
+        if (item.error || !item.signedUrl) {
+          if (originals.has(item.path)) throw new Error('Unable to load image: ' + item.path);
+          continue;
+        }
         urls.set(item.path,item.signedUrl);
       }
     }
     return records.map(row => ({
       ...row,image:row.bundled_filename || '',url:urls.get(row.storage_path) || '',
+      thumbnail_url:urls.get(variantPath(row.storage_path,'thumb')) || '',
+      display_url:urls.get(variantPath(row.storage_path,'display')) || '',
       date:row.taken_on || '',created:Date.parse(row.created_at)
     }));
   }
@@ -105,12 +111,12 @@ const cloud = (() => {
     } else if (!isAdmin()) {
       content = '<p>This account does not have administrator access.</p><button class="button button-outline" data-admin-action="logout">Sign out</button>';
     } else {
-      content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button></div>
+      content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button><button class="button button-outline" data-admin-action="optimize">${icon('image-down')}Optimize existing images</button></div>
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep the backup private. Restore/import from backups is not included yet.</p>
         <p>Use Published in the editor to publish or unpublish any work. New uploads start as private drafts; unpublished bundled images are not private files. Keep original photos backed up.</p>
         <p>Import adds metadata for the 25 bundled photographs without overwriting edits. Existing image files remain on Netlify.</p>
         <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required></label>${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
-        ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(row=>`<article class="admin-item"><img src="${escapeHTML(row.url || imageURL(row.bundled_filename))}" alt="${escapeHTML(row.title)}" loading="lazy"><div><h3>${escapeHTML(row.title)}</h3><p><span>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'}</span> · <span>${escapeHTML(categoryName(row.category))}</span> · <span>Order</span> ${row.sort_order}</p><p class="admin-location">${escapeHTML(row.location)}</p><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button></div></article>`).join('')}</div>`;
+        ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(row=>`<article class="admin-item"><img src="${escapeHTML(photoURL(row,'thumb'))}" data-fallback-src="${escapeHTML(photoURL(row))}" alt="${escapeHTML(row.title)}" loading="lazy" decoding="async"><div><h3>${escapeHTML(row.title)}</h3><p><span>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'}</span> · <span>${escapeHTML(categoryName(row.category))}</span> · <span>Order</span> ${row.sort_order}</p><p class="admin-location">${escapeHTML(row.location)}</p><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button></div></article>`).join('')}</div>`;
     }
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
     setBusy(busy);
@@ -148,12 +154,55 @@ const cloud = (() => {
     }
     fail(error);
   }
+  function variantPath(path,variant) {
+    return path ? path.replace(/\.jpg$/,`-${variant}.jpg`) : '';
+  }
+  async function requireImageSchema() {
+    const {error}=await client.from('portfolio_photos').select('image_variants').limit(0);
+    if (error && ['42703','PGRST204'].includes(error.code)) {
+      throw new Error('Database update required: run supabase-image-variants.sql in the Supabase SQL Editor, then retry. No images have been changed.');
+    }
+    fail(error);
+  }
+  async function storeVariants(photo,source) {
+    for (const [variant,maxDimension,quality] of [['thumb',640,.78],['display',1600,.84]]) {
+      const blob=await compressPhoto(source,{maxDimension,quality});
+      const {error}=await client.storage.from(bucket).upload(variantPath(photo.storage_path,variant),blob,{contentType:'image/jpeg',upsert:false,cacheControl:'31536000'});
+      const status=String(error?.statusCode || error?.status || '');
+      const duplicate=status==='409' || status==='400' && /already exists/i.test(error?.message || '');
+      if (error && !duplicate) fail(error);
+    }
+    const {error}=await client.from('portfolio_photos').update({image_variants:true}).eq('id',photo.id).select('id').single();
+    fail(error);
+  }
+  async function optimizeExistingImages() {
+    requireAdmin();
+    await requireImageSchema();
+    const pending=(await rows(client)).filter(photo=>photo.storage_path && !photo.image_variants);
+    if (!pending.length) { message=siteI18n.t('All cloud images are already optimized.'); return; }
+    if (!confirm(`${siteI18n.t('Generate lightweight image copies without changing originals?')} (${pending.length})`)) return;
+    let completed=0;
+    const failures=[];
+    for (const photo of pending) {
+      const target=$('#admin-message');
+      if (target) target.textContent=`${siteI18n.t('Optimizing images')} ${completed+failures.length+1} / ${pending.length}`;
+      try {
+        requireAdmin();
+        const {data,error}=await client.storage.from(bucket).download(photo.storage_path);
+        fail(error);
+        await storeVariants(photo,data);
+        completed++;
+      } catch (error) { failures.push(`${photo.title}: ${error.message}`); }
+    }
+    await refresh(true);
+    message=`${siteI18n.t('Images optimized')}: ${completed} / ${pending.length}.${failures.length ? ` ${siteI18n.t('Retry failed images')}: ${failures.join('; ')}` : ''}`;
+  }
   async function exportMetadata() {
     requireAdmin();
     // Fetch raw database rows: expiring image URLs and UI caches are not backups.
     const records = await rows(client);
     requireAdmin();
-    const fields = ['id','title','category','tags','location','location_status','location_latitude','location_longitude','taken_on','bundled_filename','storage_path','published','sort_order','created_at'];
+    const fields = ['id','title','category','tags','location','location_status','location_latitude','location_longitude','taken_on','bundled_filename','storage_path','image_variants','published','sort_order','created_at'];
     const exportedAt = new Date().toISOString();
     const backup = {
       format:'jiaqi-photo-journal-metadata',
@@ -201,6 +250,7 @@ const cloud = (() => {
   async function upload(values, form) {
     requireAdmin();
     await requireLocationSchema();
+    await requireImageSchema();
     const file = values.get('file');
     if (!(file instanceof File) || !file.size || file.size>20*1024*1024 ||
       !['image/jpeg','image/png','image/webp','image/avif'].includes(file.type)) throw new Error('Choose a supported photo up to 20 MB.');
@@ -219,11 +269,18 @@ const cloud = (() => {
       // A lost response can mean the insert committed. Do not delete its image blindly.
       throw new Error(`Image uploaded, but metadata was not confirmed: ${error.message}. Refresh the list before retrying. If no draft exists, remove unused object ${path} in Storage.`);
     }
+    let optimizationFailed=false;
+    try { await storeVariants({id,storage_path:path},blob); }
+    catch (error) {
+      optimizationFailed=true;
+      console.warn('Draft saved; image optimization can be retried:',error);
+    }
     // Reset only after both storage and metadata have been saved.
     form.reset();
     selectedId = id;
     await changed();
     message = 'Private draft uploaded. Edit its details and check Published to release it.';
+    if (optimizationFailed) message+=' '+siteI18n.t('Preview generation failed. Use Optimize existing images to retry.');
   }
   async function save(values) {
     requireAdmin();
@@ -257,7 +314,7 @@ const cloud = (() => {
     const {error} = await client.from('portfolio_photos').delete().eq('id',photo.id).select('id').single();
     fail(error);
     selectedId = '';
-    const cleanup = await client.storage.from(bucket).remove([photo.storage_path]);
+    const cleanup = await client.storage.from(bucket).remove([photo.storage_path,variantPath(photo.storage_path,'thumb'),variantPath(photo.storage_path,'display')]);
     await changed();
     if (cleanup.error) throw new Error(`Photo removed from the gallery, but file cleanup failed: ${cleanup.error.message}. Delete unused object ${photo.storage_path} in Storage.`);
     message = 'Photograph deleted.';
@@ -350,6 +407,7 @@ const cloud = (() => {
         case 'cancel': selectedId=''; break;
         case 'delete': await remove(); break;
         case 'export': await exportMetadata(); break;
+        case 'optimize': await optimizeExistingImages(); break;
       }
     },button.dataset.adminAction !== 'export');
   });

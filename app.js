@@ -39,24 +39,66 @@ let toastTimer;
 let slideIndex = 0;
 let slideRequest = 0;
 const slidePreloads = new Map();
-function preloadSlide(url) {
-  if (slidePreloads.has(url)) return slidePreloads.get(url);
+function preloadSlide(url, priority = 'low') {
+  if (slidePreloads.has(url)) {
+    const cached = slidePreloads.get(url);
+    if (priority === 'high') cached.image.fetchPriority = 'high';
+    return cached.promise;
+  }
   const image = new Image();
-  image.src = url;
-  const pending = image.decode().catch(error => {
-    slidePreloads.delete(url);
+  image.decoding = 'async';
+  image.fetchPriority = priority;
+  let cancel;
+  let settled = false;
+  const pending = new Promise((resolve,reject) => {
+    const timer = setTimeout(()=>cancel(),15000);
+    cancel = ()=>{
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      image.removeAttribute('src');
+      reject(new Error('Photograph loading timed out or was cancelled.'));
+    };
+    image.src = url;
+    image.decode().then(()=>{ settled = true; clearTimeout(timer); resolve(image); },error=>{
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+  }).catch(error => {
+    if (slidePreloads.get(url)?.promise === pending) slidePreloads.delete(url);
     throw error;
   });
-  slidePreloads.set(url,pending);
-  if (slidePreloads.size > 9) slidePreloads.delete(slidePreloads.keys().next().value);
+  slidePreloads.set(url,{promise:pending,image,cancel});
+  if (slidePreloads.size > 6) {
+    const oldest = slidePreloads.keys().next().value;
+    slidePreloads.get(oldest).cancel();
+    slidePreloads.delete(oldest);
+  }
   return pending;
 }
 function icons() { if (globalThis.lucide) lucide.createIcons(); }
 function notify(message) { $('#toast').textContent = message; $('#toast').classList.add('visible'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('visible'), 3500); }
 function allPhotos() { return cloud.photos(); }
-function photoURL(photo) {
+function photoURL(photo, variant = 'original') {
+  if (variant !== 'original') {
+    const url = variant === 'thumb' ? photo.thumbnail_url : photo.display_url;
+    if (url) return url;
+    if (!photo.url && photo.image && libraryPhotos.some(item=>item.image === photo.image)) {
+      return `Leica_Photo/optimized/${encodeURIComponent(photo.image)}-${variant}.jpg`;
+    }
+  }
   if (photo.url) return photo.url;
   return imageURL(photo.image);
+}
+async function preloadPhoto(photo, variant, priority = 'low') {
+  const url = photoURL(photo,variant);
+  try { return await preloadSlide(url,priority); }
+  catch (error) {
+    const fallback = photoURL(photo);
+    if (priority !== 'high' || url === fallback) throw error;
+    return preloadSlide(fallback,priority);
+  }
 }
 function route() {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
@@ -92,7 +134,7 @@ function filterOptions(key) {
   return [...counts].sort(([first],[second])=>first.localeCompare(second,undefined,{sensitivity:'base'}));
 }
 function photoCard(photo, index) {
-  return `<article class="photo-card"><button class="photo-open" data-photo="${photo.id}" aria-label="View photograph: ${escapeHTML(photo.title)}"><img src="${photoURL(photo)}" alt="${escapeHTML(photo.title)}" loading="${index < 3 ? 'eager' : 'lazy'}" decoding="async"><span class="image-arrow">${icon('arrow-up-right')}</span></button><div class="photo-meta"><h3>${escapeHTML(photo.title)}</h3><span>${escapeHTML(photo.date.replaceAll('-','.'))}</span></div><p class="photo-caption">${icon('map-pin')}${escapeHTML(photo.location || 'Location not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div></article>`;
+  return `<article class="photo-card"><button class="photo-open" data-photo="${photo.id}" aria-label="View photograph: ${escapeHTML(photo.title)}"><img src="${photoURL(photo,'thumb')}" data-fallback-src="${escapeHTML(photoURL(photo))}" alt="${escapeHTML(photo.title)}" loading="lazy" fetchpriority="low" decoding="async"><span class="image-arrow">${icon('arrow-up-right')}</span></button><div class="photo-meta"><h3>${escapeHTML(photo.title)}</h3><span>${escapeHTML(photo.date.replaceAll('-','.'))}</span></div><p class="photo-caption">${icon('map-pin')}${escapeHTML(photo.location || 'Location not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div></article>`;
 }
 function matchingPhotos({category=route().category,tag=route().tag,place=route().location,query=searchText}={}) {
   const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -125,30 +167,26 @@ function galleryTools() {
   return `<div class="gallery-tools"><nav class="categories" aria-label="Photography categories">${categories.map(category => { const count=categoryCounts.get(category.id) || 0; const active=current.category===category.id; return count ? `<a class="category-link ${active?'active':''}" href="${worksHash({category:category.id})}" ${active?'aria-current="page"':''}>${category.name}<span>${String(count).padStart(2,'0')}</span></a>` : `<span class="category-link unavailable" aria-disabled="true" title="No matching photographs">${category.name}<span>00</span></span>`; }).join('')}</nav><div class="gallery-filters" aria-label="Additional filters"><label class="filter-control"><span>Tag</span><select id="tag-filter" aria-label="Filter by tag"><option value="">All tags</option>${tags.map(([tag,count])=>`<option value="${escapeHTML(tag)}" ${current.tag===tag?'selected':''}>${escapeHTML(tag)} (${count})</option>`).join('')}</select></label><label class="filter-control"><span>Location</span><select id="location-filter" aria-label="Filter by location"><option value="">All locations</option>${places.map(([place,count])=>`<option value="${escapeHTML(place)}" ${current.location===place?'selected':''}>${escapeHTML(place)} (${count})</option>`).join('')}</select></label></div><label class="search-box">${icon('search')}<input id="search" type="search" placeholder="Find a moment" aria-label="Search photos, tags or locations" value="${escapeHTML(searchText)}"></label></div>${hasFilters ? `<div class="active-filter"><span>Filtered by</span>${current.tag ? `<button type="button" data-remove-filter="tag"># ${escapeHTML(current.tag)} ${icon('x')}</button>` : ''}${current.location ? `<button type="button" data-remove-filter="location">${icon('map-pin')}${escapeHTML(current.location)} ${icon('x')}</button>` : ''}<button type="button" class="clear-filter" data-clear-filters>Clear all</button></div>` : ''}`;
 }
 function slideshowPhotos() {
-  return [{id:'cover',image:'cover.png',title:'Study of a hand'},...allPhotos()];
+  return allPhotos();
 }
 async function renderSlide(direction = 0) {
   const photos = slideshowPhotos();
-  slideIndex = (slideIndex + photos.length) % photos.length;
-  const index = slideIndex;
   const request = ++slideRequest;
   const image = $('#slideshow-image');
   if (!image) return;
+  image.closest('.slideshow').hidden = photos.length === 0;
+  if (!photos.length) { slideIndex = 0; return; }
+  slideIndex = (slideIndex + photos.length) % photos.length;
+  const index = slideIndex;
   const stage = image.parentElement;
   if (!stage.querySelector('.slide-preview')) {
     stage.insertAdjacentHTML('afterbegin', `<button class="slide-preview slide-preview-prev" data-slide-step="-1" aria-label="View previous photograph"><img alt="" decoding="async"></button><button class="slide-preview slide-preview-next" data-slide-step="1" aria-label="View next photograph"><img alt="" decoding="async"></button>`);
   }
   stage.setAttribute('aria-busy','true');
-  const offsets = [0,-1,1];
   try {
-    const prepared = await Promise.all(offsets.map(async offset => {
-      const photo = photos[(index + offset + photos.length) % photos.length];
-      const nextImage = new Image();
-      nextImage.alt = offset === 0 ? photo.title : '';
-      nextImage.src = photoURL(photo);
-      await nextImage.decode();
-      return {photo,image:nextImage};
-    }));
+    const photo = photos[index];
+    const nextImage = (await preloadPhoto(photo,'display','high')).cloneNode();
+    nextImage.alt = photo.title;
     // A later click or a page re-render supersedes this entire three-image set.
     if (request !== slideRequest || !stage.isConnected) return;
     stage.querySelector('.slide-transition-snapshot')?.remove();
@@ -167,16 +205,23 @@ async function renderSlide(direction = 0) {
       snapshot.querySelector('#slideshow-image').classList.add('slide-transition-main');
       snapshot.querySelectorAll('[id]').forEach(element=>element.removeAttribute('id'));
     }
-    prepared[0].image.id = 'slideshow-image';
-    image.replaceWith(prepared[0].image);
-    for (const [position,selector] of [[1,'.slide-preview-prev'],[2,'.slide-preview-next']]) {
+    nextImage.id = 'slideshow-image';
+    image.replaceWith(nextImage);
+    for (const [offset,selector] of [[-1,'.slide-preview-prev'],[1,'.slide-preview-next']]) {
       const button = stage.querySelector(selector);
-      button.hidden = photos.length < 2;
-      button.querySelector('img').replaceWith(prepared[position].image);
-      button.title = `${position === 1 ? 'Previous' : 'Next'}: ${prepared[position].photo.title}`;
+      const neighbor = photos[(index + offset + photos.length) % photos.length];
+      button.hidden = true;
+      button.title = `${offset === -1 ? 'Previous' : 'Next'}: ${neighbor.title}`;
+      if (photos.length > 1) preloadPhoto(neighbor,'thumb').then(loaded=>{
+        if (request !== slideRequest || !stage.isConnected) return;
+        const preview = loaded.cloneNode();
+        preview.alt = '';
+        button.querySelector('img').replaceWith(preview);
+        button.hidden = false;
+      }).catch(error=>console.warn('Adjacent photograph preview failed:',error));
     }
     stage.dataset.index = String(index);
-    $('#slide-title').textContent = prepared[0].photo.title;
+    $('#slide-title').textContent = photo.title;
     $('#slide-counter').textContent = `${String(index+1).padStart(2,'0')} / ${String(photos.length).padStart(2,'0')}`;
     if (snapshot) {
       const options = {duration:480,easing:'cubic-bezier(.22,1,.36,1)'};
@@ -199,13 +244,8 @@ async function renderSlide(direction = 0) {
         ()=>snapshot.remove()
       );
     }
-    for (const offset of [-2,2]) {
-      const url = photoURL(photos[(index + offset + photos.length) % photos.length]);
-      preloadSlide(url).catch(error=>console.warn('Adjacent photograph preload failed:',url,error));
-    }
   } catch (error) {
     if (request !== slideRequest || !stage.isConnected) return;
-    slideIndex = Number(stage.dataset.index || 0);
     console.error('Carousel photographs could not load:',error);
     notify('Unable to load the next photographs. Please check your connection and try again.');
   } finally {
@@ -265,19 +305,19 @@ function showPhoto(id, keepList = false) {
   if (!$('#photo-dialog').open) $('#photo-dialog').showModal();
 }
 function stepPhoto(step) { const index = detailList.indexOf(activePhotoId); showPhoto(detailList[(index + step + detailList.length) % detailList.length],true); }
-function compressPhoto(file) {
+function compressPhoto(file, {maxDimension = 2400, quality = .9} = {}) {
   return new Promise((resolve,reject) => {
     const image = new Image();
     const url = URL.createObjectURL(file);
     image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Unable to read this photo. Please choose another.')); };
     image.onload = () => {
       URL.revokeObjectURL(url);
-      const scale = Math.min(1,2400/Math.max(image.naturalWidth,image.naturalHeight));
+      const scale = Math.min(1,maxDimension/Math.max(image.naturalWidth,image.naturalHeight));
       const canvas = document.createElement('canvas'); canvas.width = Math.round(image.naturalWidth*scale); canvas.height = Math.round(image.naturalHeight*scale);
       const context = canvas.getContext('2d');
       if (!context) { reject(new Error('This browser does not support image processing.')); return; }
       context.fillStyle = '#ffffff'; context.fillRect(0,0,canvas.width,canvas.height); context.drawImage(image,0,0,canvas.width,canvas.height);
-      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Image processing failed. Please choose the photo again.')),'image/jpeg',.9);
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Image processing failed. Please choose the photo again.')),'image/jpeg',quality);
     };
     image.src = url;
   });
@@ -336,5 +376,12 @@ window.addEventListener('languagechange',()=>{
   if ($('#photo-dialog').open && activePhotoId) showPhoto(activePhotoId,true);
 });
 $('#year').textContent = new Date().getFullYear();
+document.addEventListener('error',event=>{
+  const image = event.target;
+  if (!(image instanceof HTMLImageElement) || !image.dataset.fallbackSrc) return;
+  const fallback = image.dataset.fallbackSrc;
+  delete image.dataset.fallbackSrc;
+  if (image.getAttribute('src') !== fallback) image.src = fallback;
+},true);
 render();
 cloud.start();
