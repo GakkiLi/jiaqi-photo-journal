@@ -70,7 +70,8 @@ function preloadSlide(url, priority = 'low') {
     throw error;
   });
   slidePreloads.set(url,{promise:pending,image,cancel});
-  if (slidePreloads.size > 6) {
+  // Keep room for the current display image plus thumb/display pairs for immediate neighbors.
+  if (slidePreloads.size > 8) {
     const oldest = slidePreloads.keys().next().value;
     slidePreloads.get(oldest).cancel();
     slidePreloads.delete(oldest);
@@ -193,17 +194,14 @@ async function renderSlide(direction = 0) {
     stage.getAnimations({subtree:true}).forEach(animation=>animation.cancel());
     const animate = direction !== 0 && image.complete && image.naturalWidth > 0 &&
       !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Snapshot only the outgoing main image so side previews stay out of the paint-heavy transition.
     let snapshot;
-    const previousHeight = stage.getBoundingClientRect().height;
     if (animate) {
-      snapshot = stage.cloneNode(true);
-      snapshot.className = 'slide-transition-snapshot';
-      snapshot.removeAttribute('aria-busy');
+      snapshot = image.cloneNode(true);
+      snapshot.removeAttribute('id');
+      snapshot.className = 'slide-transition-snapshot slide-transition-main';
+      snapshot.alt = '';
       snapshot.setAttribute('aria-hidden','true');
-      snapshot.inert = true;
-      snapshot.style.height = `${previousHeight}px`;
-      snapshot.querySelector('#slideshow-image').classList.add('slide-transition-main');
-      snapshot.querySelectorAll('[id]').forEach(element=>element.removeAttribute('id'));
     }
     nextImage.id = 'slideshow-image';
     image.replaceWith(nextImage);
@@ -212,13 +210,17 @@ async function renderSlide(direction = 0) {
       const neighbor = photos[(index + offset + photos.length) % photos.length];
       button.hidden = true;
       button.title = `${offset === -1 ? 'Previous' : 'Next'}: ${neighbor.title}`;
-      if (photos.length > 1) preloadPhoto(neighbor,'thumb').then(loaded=>{
-        if (request !== slideRequest || !stage.isConnected) return;
-        const preview = loaded.cloneNode();
-        preview.alt = '';
-        button.querySelector('img').replaceWith(preview);
-        button.hidden = false;
-      }).catch(error=>console.warn('Adjacent photograph preview failed:',error));
+      if (photos.length > 1) {
+        preloadPhoto(neighbor,'thumb').then(loaded=>{
+          if (request !== slideRequest || !stage.isConnected) return;
+          const preview = loaded.cloneNode();
+          preview.alt = '';
+          button.querySelector('img').replaceWith(preview);
+          button.hidden = false;
+        }).catch(error=>console.warn('Adjacent photograph preview failed:',error));
+        // Warm the neighbor display copy so the next click rarely waits on network/decode.
+        preloadPhoto(neighbor,'display').catch(()=>{});
+      }
     }
     stage.dataset.index = String(index);
     $('#slide-title').textContent = photo.title;
@@ -226,20 +228,16 @@ async function renderSlide(direction = 0) {
     if (snapshot) {
       const options = {duration:480,easing:'cubic-bezier(.22,1,.36,1)'};
       const distance = Math.min(stage.clientWidth*.07,80) * Math.sign(direction);
-      const animations = [...stage.children].map(element=>element.animate([
+      const incoming = nextImage.animate([
         {opacity:0,translate:`${distance}px 0`},
-        {opacity:getComputedStyle(element).opacity,translate:'0px 0'}
-      ],options));
+        {opacity:1,translate:'0px 0'}
+      ],options);
       stage.append(snapshot);
-      animations.push(snapshot.animate([
+      const outgoing = snapshot.animate([
         {opacity:1,translate:'0px 0'},
         {opacity:0,translate:`${-distance}px 0`}
-      ],options));
-      const height = stage.getBoundingClientRect().height;
-      if (Math.abs(height-previousHeight)>1) animations.push(stage.animate([
-        {height:`${previousHeight}px`},{height:`${height}px`}
-      ],options));
-      Promise.all(animations.map(animation=>animation.finished)).then(
+      ],options);
+      Promise.all([incoming.finished,outgoing.finished]).then(
         ()=>snapshot.remove(),
         ()=>snapshot.remove()
       );

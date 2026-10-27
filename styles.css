@@ -29,7 +29,7 @@
 @keyframes image-loading{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){:root .slide-stage[aria-busy="true"]::after{animation:none}}
 :root :is(#slideshow-image,.slide-transition-main){display:block;position:relative;z-index:2;width:min(72%,105svh,1320px);height:100%;min-height:0;max-width:100%;max-height:100%;object-fit:contain;box-shadow:none}
-:root .slide-transition-snapshot{position:absolute;inset:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;width:100%;z-index:3;pointer-events:none}
+:root .slide-transition-snapshot{position:absolute;inset:0;z-index:3;margin:auto;pointer-events:none}
 :root .slide-preview{position:absolute;top:11%;width:48%;height:78%;padding:0;border:0;background:transparent;cursor:pointer;z-index:1;opacity:.55;filter:brightness(.72);transition:opacity .2s,filter .2s;transform-origin:center}
 :root .slide-preview-prev{left:0;transform:perspective(1000px) rotateY(14deg) scale(.94)}
 :root .slide-preview-next{right:0;transform:perspective(1000px) rotateY(-14deg) scale(.94)}
