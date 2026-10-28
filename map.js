@@ -175,6 +175,10 @@
     let view = {...base};
     let zoom = 1;
     let drag = null;
+    let pendingMarkerMove = null;
+    let pendingMarkerEnd = null;
+    let suppressMarkerClick = false;
+    let suppressClickTimer = null;
     let onView=()=>{};
     function clamp(next) {
       next.x = Math.min(Math.max(0,next.x),base.width-next.width);
@@ -208,29 +212,82 @@
       zoomAt(event.deltaY<0 ? 1.18 : 1/1.18,event.clientX,event.clientY);
     },{passive:false});
     svg.addEventListener('pointerdown',event=>{
-      if (event.target.closest?.('.map-marker')) return;
-      drag={x:event.clientX,y:event.clientY,view:{...view}};
-      svg.setPointerCapture(event.pointerId);
-      svg.classList.add('is-dragging');
+      if (event.button!==0 || !event.isPrimary || drag) return;
+      const fromMarker=Boolean(event.target.closest?.('.map-marker'));
+      drag={pointerId:event.pointerId,x:event.clientX,y:event.clientY,view:{...view},fromMarker,started:!fromMarker};
+      const moveDrag=moveEvent=>{
+        if (!drag?.started || moveEvent.pointerId!==drag.pointerId) return;
+        const bounds=svg.getBoundingClientRect();
+        const dx=moveEvent.clientX-drag.x;
+        const dy=moveEvent.clientY-drag.y;
+        view=clamp({
+          ...drag.view,
+          x:drag.view.x-dx*drag.view.width/bounds.width,
+          y:drag.view.y-dy*drag.view.height/bounds.height
+        });
+        applyView();
+      };
+      drag.move=moveDrag;
+      if (!fromMarker) {
+        svg.setPointerCapture(event.pointerId);
+        svg.classList.add('is-dragging');
+        return;
+      }
+      const clearPending=()=>{
+        if (pendingMarkerMove) window.removeEventListener('pointermove',pendingMarkerMove);
+        if (pendingMarkerEnd) {
+          window.removeEventListener('pointerup',pendingMarkerEnd);
+          window.removeEventListener('pointercancel',pendingMarkerEnd);
+        }
+        pendingMarkerMove=null;
+        pendingMarkerEnd=null;
+      };
+      pendingMarkerMove=moveEvent=>{
+        if (!drag || moveEvent.pointerId!==drag.pointerId) return;
+        if (Math.hypot(moveEvent.clientX-drag.x,moveEvent.clientY-drag.y)<6) return;
+        clearPending();
+        drag.started=true;
+        svg.setPointerCapture(moveEvent.pointerId);
+        svg.classList.add('is-dragging');
+        moveEvent.preventDefault();
+        moveDrag(moveEvent);
+      };
+      pendingMarkerEnd=endEvent=>{
+        if (!drag || endEvent.pointerId!==drag.pointerId) return;
+        clearPending();
+        if (!drag.started) drag=null;
+      };
+      window.addEventListener('pointermove',pendingMarkerMove,{passive:false});
+      window.addEventListener('pointerup',pendingMarkerEnd);
+      window.addEventListener('pointercancel',pendingMarkerEnd);
     });
-    svg.addEventListener('pointermove',event=>{
-      if (!drag) return;
-      const bounds=svg.getBoundingClientRect();
-      const dx=event.clientX-drag.x;
-      const dy=event.clientY-drag.y;
-      view=clamp({
-        ...drag.view,
-        x:drag.view.x-dx*drag.view.width/bounds.width,
-        y:drag.view.y-dy*drag.view.height/bounds.height
-      });
-      applyView();
-    });
+    svg.addEventListener('pointermove',event=>drag?.move(event));
     const endDrag=event=>{
-      if (!drag) return;
+      if (!drag || event.pointerId!==drag.pointerId) return;
+      if (pendingMarkerMove) window.removeEventListener('pointermove',pendingMarkerMove);
+      if (pendingMarkerEnd) {
+        window.removeEventListener('pointerup',pendingMarkerEnd);
+        window.removeEventListener('pointercancel',pendingMarkerEnd);
+      }
+      pendingMarkerMove=null;
+      pendingMarkerEnd=null;
+      if (!drag.started) { drag=null; return; }
+      if (drag.fromMarker) {
+        suppressMarkerClick=true;
+        clearTimeout(suppressClickTimer);
+        suppressClickTimer=setTimeout(()=>{suppressMarkerClick=false;},0);
+      }
       svg.classList.remove('is-dragging');
       if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
       drag=null;
     };
+    svg.addEventListener('click',event=>{
+      if (!suppressMarkerClick) return;
+      suppressMarkerClick=false;
+      clearTimeout(suppressClickTimer);
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },true);
     svg.addEventListener('pointerup',endDrag);
     svg.addEventListener('pointercancel',endDrag);
     return callback=>{onView=callback;onView(zoom,view);};
