@@ -30,21 +30,30 @@
   function normalize(value) {
     return value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase();
   }
+  function countryNameKey(value) {
+    return normalize(value.normalize('NFKC')).replace(/[\u200B-\u200D\uFEFF]/g,'')
+      .replace(/[\u2018\u2019]/g,"'").replace(/[-\u2010-\u2015\u2212]/g,' ').replace(/\s+/g,' ').trim();
+  }
   function countryKey(location) {
     if (!countryNames) {
       countryNames=new Map();
       for (const language of ['en','zh-CN','fr']) {
         const names=new Intl.DisplayNames([language],{type:'region'});
-        for (const code of countryCodes) countryNames.set(normalize(names.of(code)),code);
+        for (const code of countryCodes) countryNames.set(countryNameKey(names.of(code)),code);
       }
       for (const [name,code] of Object.entries({
         'united states of america':'US','usa':'US','uk':'GB','great britain':'GB',
-        'republic of korea':'KR',"people's republic of china":'CN'
-      })) countryNames.set(name,code);
+        'south korea':'KR','republic of korea':'KR','korea (south)':'KR','korea, republic of':'KR',
+        '韩国':'KR','韓國':'KR','南韩':'KR','南韓':'KR','대한민국':'KR','한국':'KR',
+        "people's republic of china":'CN'
+      })) countryNames.set(countryNameKey(name),code);
     }
     const parts=location.split(/[,，]/).map(part=>part.trim()).filter(Boolean);
-    const suffix=normalize(parts.at(-1) || '');
-    return countryNames.get(suffix) || (parts.length===1?presetCountries[suffix]:'') || '';
+    for (let length=parts.length;length>0;length--) {
+      const code=countryNames.get(countryNameKey(parts.slice(-length).join(', ')));
+      if (code) return code;
+    }
+    return (parts.length===1?presetCountries[countryNameKey(parts[0])]:'') || '';
   }
   function renderPlaceList(container,places,locationHref) {
     const language=siteI18n.language==='zh'?'zh-CN':siteI18n.language;

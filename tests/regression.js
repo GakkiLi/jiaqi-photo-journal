@@ -11,9 +11,20 @@
       {id:'test-draft',title:'Private draft',category:'life',tags:[],location:'',taken_on:null,bundled_filename:'L1000014.jpg',published:false,sort_order:30}
     ].map(record=>({...record,edit_version:1}));
     state.records=records;
-    if (options.countryPlaces || options.countryEdgeCases) {
+    if (options.legacyKoreaName) {
+      const originalRegionName=Intl.DisplayNames.prototype.of;
+      Intl.DisplayNames.prototype.of=function(code){
+        return code==='KR' && this.resolvedOptions().locale.startsWith('en')?'Korea, South':originalRegionName.call(this,code);
+      };
+    }
+    if (options.countryPlaces || options.countryEdgeCases || options.koreanAliases) {
       const base=records[0];
-      state.placeSpecs=options.countryEdgeCases?[
+      state.placeSpecs=options.koreanAliases?[
+        ['Seoul, South Korea',1],['Busan, Republic of Korea',1],['Incheon, Korea (South)',1],
+        ['Daegu, Korea, Republic of',1],['Daejeon, South\u00a0Korea',1],['Gwangju, South-Korea',1],
+        ['Jeju，韩国',1],['Suwon, 韓國',1],['Ulsan, 대한민국',1],['Sejong, 한국',1],
+        ['Pyongyang, North Korea',1],['Custom studio',1]
+      ]:options.countryEdgeCases?[
         ['Shanghai',1],['Compiègne',1],['Hangzhou，浙江，中国',1],
         ['Busan, Republic of Korea',1],['A very long district <img src=x onerror=alert(1)>, France',1],
         ['Studio, District',1],['My studio',1]
@@ -662,6 +673,22 @@
         assert(document.querySelector('[data-country="unspecified"] h2').textContent===unknown,'Unknown-country heading was not localized.');
         assert(document.querySelector('.map-place-list').textContent.includes('Hangzhou，浙江，中国'),'Place metadata was translated or rewritten.');
       }
+    })],
+    ['Country groups recognize Korean aliases independently of browser region names',()=>fixture({koreanAliases:true,legacyKoreaName:true},async({view,document,state})=>{
+      view.location.hash='/map';
+      await waitFor(()=>document.querySelectorAll('.map-place-link').length===12,'Korean country aliases');
+      const korea=document.querySelector('[data-country="KR"]');
+      assert(korea?.querySelectorAll('.map-place-link').length===10,'A Korean name variant was not recognized.');
+      assert(korea.querySelector('.map-country-total').textContent==='10 photographs','Korean alias count is incorrect.');
+      assert(document.querySelector('[data-country="KP"] .map-place-name').textContent==='Pyongyang, North Korea','North Korea was grouped with South Korea.');
+      assert(document.querySelector('[data-country="unspecified"] .map-place-name').textContent==='Custom studio','A Korean location remained unclassified.');
+      for (const link of document.querySelectorAll('.map-place-link')) {
+        const name=link.querySelector('.map-place-name').textContent;
+        assert(state.placeSpecs.some(([original])=>original===name),'Country matching rewrote a location.');
+        assert(new URLSearchParams(new URL(link.href).hash.split('?')[1]).get('location')===name,'Country normalization changed a filter URL.');
+      }
+      view.siteI18n.set('zh');
+      await waitFor(()=>document.querySelector('[data-country="KR"] h2')?.textContent==='韩国','localized Korean group');
     })],
     ['Country groups keep mobile rows readable and unchanged refresh preserves map zoom',()=>fixture({countryPlaces:true},async({view,document,state})=>{
       view.location.hash='/map';
