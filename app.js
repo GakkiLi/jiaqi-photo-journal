@@ -339,6 +339,7 @@ function render() {
     $('#main').innerHTML = `<div class="page-shell">${header}<section aria-label="Photographs">${galleryTools()}${current.isCollection?collectionViewTools():''}<div class="photo-grid" id="photo-grid"></div>${!current.isHome ? '<p class="collection-summary" id="collection-summary"></p>' : ''}</section>${current.isHome ? `<section class="journal-band"><div><span class="band-icon">${icon('sprout')}</span><div><h3>Slow down. Look closer.</h3><p>Photography, everyday life, and the person behind the lens.</p></div></div><a class="text-link" href="#/about">About Jiaqi ${icon('arrow-up-right')}</a></section>` : ''}</div>`;
     renderGrid();
   }
+  globalThis.sitePWA?.mount(document);
   icons();
   siteI18n.apply(document);
   if (current.isAbout && new URLSearchParams(location.hash.split('?')[1]).get('section') === 'contact') scrollToContact();

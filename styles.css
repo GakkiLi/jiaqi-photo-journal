@@ -115,6 +115,9 @@
 :root .contact-id{min-width:0;overflow-wrap:anywhere}
 :root .contact-copy{width:30px;height:30px;border:0;flex-shrink:0}
 :root .contact-copy svg{width:15px;height:15px}
+:root .pwa-admin-link{display:inline-flex;align-items:center;gap:8px;margin-top:28px;min-height:44px;font-size:11px;color:var(--muted)}
+:root .pwa-admin-link svg{width:15px;height:15px}
+:root #pwa-network-status[hidden]{display:none}
 @media(max-width:700px){:root .contact-copy{width:44px;height:44px}}
 :root .cloud-status:empty{display:none}
 :root .cloud-status{padding:14px 5%;border-bottom:1px solid var(--line);font-size:12px;color:#f0c99c;line-height:1.8}

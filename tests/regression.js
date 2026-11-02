@@ -4,6 +4,11 @@
     const options = JSON.parse(script.dataset.fixture);
     const state = {reads:0,signReads:0,writes:0,fixtureWrites:0,confirmations:0,accept:false,topologyReads:0,violations:[],objects:new Map(),operations:[]};
     globalThis.regressionState = state;
+    const nativeMatchMedia=globalThis.matchMedia.bind(globalThis);
+    globalThis.matchMedia=query=>query==='(display-mode: standalone)'?
+      {matches:Boolean(options.standalone),addEventListener:()=>{}}:nativeMatchMedia(query);
+    Object.defineProperty(navigator,'standalone',{value:Boolean(options.standalone),configurable:true});
+    Object.defineProperty(navigator,'onLine',{get:()=>!state.offline,configurable:true});
     state.errors=[];
     globalThis.addEventListener('error',event=>{if (event.error) state.errors.push(event.error.message);});
     globalThis.addEventListener('unhandledrejection',event=>state.errors.push(String(event.reason?.message || event.reason)));
@@ -740,6 +745,111 @@
       assert(document.querySelectorAll('[data-photo]').length===7,'Undated works were hidden.');
       assert(document.querySelector('.photo-month-heading>span').textContent==='7 photographs','Undated count is incorrect.');
     })],
+    ['PWA manifest and avatar icons support a scoped standalone application',()=>fixture({},async({document})=>{
+      const response=await fetch(new URL('manifest.webmanifest',root));
+      const manifest=await response.json();
+      assert(manifest.display==='standalone' && new URL(manifest.scope,root).href===root.href,'PWA scope or display mode is incorrect.');
+      assert(new URL(manifest.start_url,root).hash==='#/','PWA does not start at Home.');
+      assert(manifest.shortcuts.some(shortcut=>new URL(shortcut.url,root).hash==='#/admin'),'Administrator shortcut is missing.');
+      assert(document.querySelector('link[rel="manifest"]'),'Page does not expose the application manifest.');
+      const icons=[...manifest.icons,{src:document.querySelector('link[rel="apple-touch-icon"]').getAttribute('href'),sizes:'180x180'}];
+      for (const icon of icons) {
+        const response=await fetch(new URL(icon.src,root));
+        assert(response.ok,'Application icon is missing.');
+        const image=await createImageBitmap(await response.blob());
+        const [width,height]=icon.sizes.split('x').map(Number);
+        assert(image.width===width && image.height===height,'Application icon has the wrong dimensions.');
+        const canvas=document.createElement('canvas');
+        canvas.width=width;canvas.height=height;
+        const context=canvas.getContext('2d');
+        context.drawImage(image,0,0);
+        const pixels=context.getImageData(0,0,width,height).data;
+        let painted=0;
+        for (let offset=0;offset<pixels.length;offset+=4) {
+          assert(pixels[offset+3]===255,'Application icon has a transparent background.');
+          if (pixels[offset]<240) {
+            painted++;
+            if (icon.purpose==='maskable') {
+              const point=offset/4;
+              assert(Math.hypot(point%width-width/2,Math.floor(point/width)-height/2)<=width*.4+1,'Maskable icon content exceeds the safe circle.');
+            }
+          }
+        }
+        assert(painted>0,'Application avatar icon is blank.');
+        image.close();
+      }
+    })],
+    ['PWA installed mode exposes administration without adding a public tab or bypassing sign-in',()=>fixture({standalone:true},async({view,document})=>{
+      view.location.hash='/about';
+      await waitFor(()=>document.querySelector('.pwa-admin-link'),'installed application administration');
+      assert(document.querySelectorAll('[data-nav]').length===4,'PWA added a public navigation tab.');
+      view.siteI18n.set('zh');
+      assert(document.querySelector('.pwa-admin-link').textContent==='照片管理','Installed management link was not localized.');
+      view.location.hash=document.querySelector('.pwa-admin-link').getAttribute('href');
+      await waitFor(()=>document.querySelector('#cloud-login'),'administrator sign-in');
+      assert(!document.querySelector('#cloud-upload'),'Installing the app bypassed authentication.');
+    })],
+    ['PWA offline status preserves unsaved forms and disappears after reconnecting',()=>fixture({admin:true},async({view,document,state})=>{
+      view.location.hash='/about';
+      await waitFor(()=>document.querySelector('#contact'));
+      assert(!document.querySelector('.pwa-admin-link'),'Browser mode exposed an installed-only link.');
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#cloud-upload'));
+      const input=document.querySelector('#cloud-upload [name="title"]');
+      input.value='Unsaved offline input';
+      state.offline=true;
+      view.dispatchEvent(new view.Event('offline'));
+      const banner=document.querySelector('#pwa-network-status');
+      assert(!banner.hidden && banner.textContent.includes('offline'),'Offline status is missing.');
+      view.siteI18n.set('zh');
+      assert(banner.textContent.includes('当前离线'),'Offline status is not localized.');
+      assert(document.querySelector('#cloud-upload [name="title"]')===input && input.value==='Unsaved offline input','Offline status discarded unsaved edits.');
+      state.offline=false;
+      view.dispatchEvent(new view.Event('online'));
+      assert(banner.hidden && input.value==='Unsaved offline input','Reconnection discarded input or left stale offline status.');
+    })],
+    ['PWA worker uses network-only navigation and never handles APIs, uploads or private image caches',async()=>{
+      const worker=new Worker(new URL('tests/pwa-worker.js',root));
+      const pending=new Map();
+      let sequence=0;
+      const ready=new Promise((resolve,reject)=>{
+        worker.onerror=event=>reject(new Error(event.message));
+        worker.onmessage=event=>{
+          if (event.data.ready) resolve();
+          const task=pending.get(event.data.id);
+          if (task) {pending.delete(event.data.id);event.data.error?task.reject(new Error(event.data.error)):task.resolve(event.data);}
+        };
+      });
+      const request=value=>new Promise((resolve,reject)=>{
+        const id=++sequence;
+        pending.set(id,{resolve,reject});
+        worker.postMessage({id,...value});
+      });
+      try {
+        await ready;
+        const lifecycle=await request({type:'lifecycle'});
+        assert(lifecycle.skip===1 && lifecycle.claim===1 && lifecycle.cacheAccess===0,'Worker lifecycle accessed caches or failed activation.');
+        const online=await request({request:{method:'GET',mode:'navigate',url:new URL('index.html',root).href}});
+        assert(online.handled && online.body==='network response' && online.requests[0].cache==='no-store','Navigation is not network-only.');
+        const offline=await request({offline:true,request:{method:'GET',mode:'navigate',url:new URL('index.html#/admin',root).href}});
+        assert(offline.status===503 && offline.headers['cache-control']==='no-store','Offline navigation is cached or pretends success.');
+        assert(offline.body.includes('Jiaqi LI') && !/<script|<form|password|portfolio_photos/i.test(offline.body),'Offline page contains scripts, forms or private data.');
+        const firstRetry=new DOMParser().parseFromString(offline.body,'text/html').querySelector('a').href;
+        const repeated=await request({offline:true,request:{method:'GET',mode:'navigate',url:firstRetry}});
+        const secondRetry=new DOMParser().parseFromString(repeated.body,'text/html').querySelector('a').href;
+        assert(new URL(firstRetry).searchParams.has('pwa-retry') && firstRetry!==secondRetry,'Offline retry can get stuck on the same document URL.');
+        for (const item of [
+          {method:'POST',mode:'cors',url:'https://ejvwbttrqakzgzjshlqq.supabase.co/storage/v1/object/portfolio-images/draft.jpg'},
+          {method:'GET',mode:'cors',url:'https://ejvwbttrqakzgzjshlqq.supabase.co/rest/v1/portfolio_photos'},
+          {method:'GET',mode:'cors',url:'https://ejvwbttrqakzgzjshlqq.supabase.co/storage/v1/object/sign/private-draft.jpg'},
+          {method:'GET',mode:'no-cors',url:new URL('Leica_Photo/L1000209.jpg',root).href},
+          {method:'GET',mode:'navigate',url:'https://example.com/'}
+        ]) {
+          const result=await request({request:item,offline:true});
+          assert(!result.handled && result.requests.length===0 && result.cacheAccess===0,'Worker intercepted a non-navigation request or accessed cache storage.');
+        }
+      } finally {worker.terminate();}
+    }],
     ['Site metadata is valid and does not invent hash-route sitemap pages',()=>fixture({},async({document})=>{
       const canonical=document.querySelector('link[rel="canonical"]').href;
       assert(canonical==='https://lijiaqi.art/','Unexpected canonical URL.');

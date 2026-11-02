@@ -2,6 +2,57 @@
 
 Open `index.html` in a modern browser. No Node.js installation or build step is required.
 
+## Install as an Application
+
+This is an online-first PWA, not a native installation package or an offline
+photo library. It keeps the four existing pages and opens Home in a standalone
+window where supported. The owner confirmed the existing `logo.svg` portrait
+as the application avatar; the original SVG is unchanged. PNGs in `icons/`
+provide 180px iOS, 192/512px standard, and a padded 512px maskable icon.
+
+Deploy `manifest.webmanifest`, `pwa.js`, `sw.js`, `_headers`, the entire `icons/`
+directory, and the updated frontend together. No new SQL migration is required
+for PWA support. Use the stable HTTPS origin `https://lijiaqi.art/`; installations
+and sign-in storage are origin-specific. Files opened with `file://` and ordinary
+phone HTTP addresses cannot register this worker. Loopback HTTP can be used for
+local development, but a phone cannot access this computer via its own localhost.
+
+- iPhone/iPad: open the deployed site in Safari, then use Share > Add to Home
+	Screen (and Open as Web App if the system offers that option).
+- Android: open it in a supporting browser and use Install app or Add to Home
+	screen. Windows Edge/Chrome can offer Install this site as an app.
+- Browser menus, installation eligibility, and appearance vary by OS/version.
+	Real phone installation still needs owner-performed verification; local tests
+	cannot install an icon on the owner's device or certify an app-store package.
+- The installed app exposes a small Administration link under About's contacts,
+	and supported shortcut menus include Admin. `#/admin` still requires the
+	configured administrator login; installation never grants permissions. Normal
+	browser mode does not add an Admin navigation tab. Sessions may persist where
+	the browser allows it; sign in again if needed and sign out on shared devices.
+- The worker forwards only same-origin GET navigations to the network with
+	`cache: no-store`. It never reads/writes Cache Storage and does not intercept
+	APIs, upload POSTs, photos, private drafts, or credentials. Ordinary browser
+	resource caching and existing Auth session persistence still behave normally.
+- Failed navigation shows a standalone, script-free offline message with no
+	photographs, login form, or private metadata. Its Retry link uses a fresh query
+	token so repeated retries actually request the network. New offline pages use
+	the device's English/Chinese/French locale; in an already-open page the offline
+	banner follows the interface language and disappears on reconnection.
+- No offline auto-reload, background sync, automatic upload retry, or automatic
+	draft publishing is added. Keep the app foregrounded during uploads. An update
+	activates the network-only worker without reloading the current editor; new
+	frontend files apply on a subsequent navigation/reload.
+
+After deployment, check the manifest and all four icon URLs return successfully,
+`sw.js` is same-origin with the security/cache headers, and the browser reports an
+active worker. Install on the intended phone, inspect the portrait icon, open
+About > Administration, and use a disposable photo to test online administration.
+Test disconnect/reconnect separately. To replace the avatar later, regenerate
+the four PNGs as well as changing the source; installed icons may need OS/browser
+refresh or reinstallation. This version has no service-worker data caches to
+clear. Local native-worker tests verified activation, an empty cache store,
+script-free offline 503 responses, fresh retry URLs, and a restored network 200.
+
 ## Reliability and Verification
 
 - Unsaved upload/edit forms are preserved when switching languages. Leaving administration asks before discarding changes; navigation is blocked during an active operation. Reloading or closing a dirty/busy page requests the browser's native warning. This is not autosave, and browsers may suppress unload warnings, particularly on mobile.
@@ -19,7 +70,7 @@ Run the browser regression checks without installing Node:
 
 1. From this folder, run `py -m http.server 8765 --bind 127.0.0.1` (or any static HTTP server on an available port).
 2. Open `http://127.0.0.1:8765/tests/regression.html` in a foreground tab and select **Run checks**.
-3. Expect 43/43 checks to pass. Authentication, cloud records, uploaded files, and clipboard writes are isolated in-memory fixtures. Simulated writes are enabled only in explicit writable cases; unexpected cloud requests are rejected. Deliberate failures log errors as part of the test. These checks do not sign in, upload, publish, delete real data, or change the system clipboard. Append `?case=Monthly%20view` to run only checks whose names contain that value; no matching cases is reported as a failure, not a pass. `?case=Land-only` checks transparent ocean pixels, theme colors, responsive dimensions, Canvas/SVG alignment, and zoom for the map. `?case=Country%20groups` checks grouped totals, shortened display labels, full identities/links, localization, unknown countries, safe text, mobile alignment, and Korean aliases. `?case=Location%20selection` verifies country-preserving 80-character values and form selection. `?case=Map%20interaction`, `?case=Home%20interaction`, and `?case=Contact%20interaction` cover linked highlights, opening carousel photos, and clipboard success/failure/pending behavior. Uncaught script errors also fail the checks; unfocused iframe keyboard tests explicitly dispatch focus events when browser automation cannot focus the document.
+3. Expect 47/47 checks to pass. Authentication, cloud records, uploaded files, and clipboard writes are isolated in-memory fixtures. Simulated writes are enabled only in explicit writable cases; unexpected cloud requests are rejected. Deliberate failures log errors as part of the test. These checks do not sign in, upload, publish, delete real data, or change the system clipboard. Append `?case=Monthly%20view` to run only checks whose names contain that value; no matching cases is reported as a failure, not a pass. `?case=Land-only` checks transparent ocean pixels, theme colors, responsive dimensions, Canvas/SVG alignment, and zoom for the map. `?case=Country%20groups` checks grouped totals, shortened display labels, full identities/links, localization, unknown countries, safe text, mobile alignment, and Korean aliases. `?case=Location%20selection` verifies country-preserving 80-character values and form selection. `?case=Map%20interaction`, `?case=Home%20interaction`, and `?case=Contact%20interaction` cover linked highlights, opening carousel photos, and clipboard success/failure/pending behavior. `?case=PWA` checks manifest/icon contracts, installed-mode login gating, offline editor preservation, and the actual worker script's network-only behavior in an isolated worker harness; iframe fixtures never register a service worker. Uncaught script errors also fail the checks; unfocused iframe keyboard tests explicitly dispatch focus events when browser automation cannot focus the document.
 4. On the local basic HTTP server, **Run database checks** downloads the pinned PGlite 0.3.14 PostgreSQL/WASM runtime and executes the real setup, ordering, and conflict scripts in a temporary in-memory database. Expect 11/11 database checks. It creates local stand-ins for Supabase auth/storage tables and tests transactions and metadata RLS, not the live Auth/Storage services. The instance is closed afterwards. This optional development check requires internet access and an environment allowing the runtime's scripts/WASM; it is disabled outside loopback hosts and is not intended for deployment CSP testing.
 
 The browser suite covers editor conflicts, missing migrations, successful upload/publish/unpublish/delete, failed original/preview uploads, uncertain commits, failed storage cleanup, image fault isolation, search focus/composition during refresh, map zoom retention, and the existing navigation/accessibility/loading behavior. Carousel behavior uses a small in-memory JPEG to avoid dependence on full-size file loading; inspect real-image layout separately. The database suite checks actual SQL rejection of old clients/stale versions, rollback, private drafts, non-admin denial, version-neutral ordering/optimization, deletion, and repeated migration. Neither suite replaces owner-performed live permission tests. Test pages are excluded from indexing, not access-controlled.

@@ -1,6 +1,8 @@
 (() => {
   const storageKey = 'jiaqi-photo-language';
   const translations = {
+    'Administration': {zh:'照片管理',fr:'Administration'},
+    'You are offline. Reconnect before saving changes.': {zh:'当前离线，请恢复网络后再保存修改。',fr:'Vous êtes hors ligne. Reconnectez-vous avant d’enregistrer les modifications.'},
     'Copy WeChat ID': {zh:'复制微信号',fr:'Copier l’identifiant WeChat'},
     'Copy Rednote ID': {zh:'复制小红书号',fr:'Copier l’identifiant Rednote'},
     'Account copied': {zh:'账号已复制',fr:'Identifiant copié'},
