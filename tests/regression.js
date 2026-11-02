@@ -4,6 +4,25 @@
     const options = JSON.parse(script.dataset.fixture);
     const state = {reads:0,signReads:0,writes:0,fixtureWrites:0,confirmations:0,accept:false,topologyReads:0,violations:[],objects:new Map(),operations:[]};
     globalThis.regressionState = state;
+    state.errors=[];
+    globalThis.addEventListener('error',event=>{if (event.error) state.errors.push(event.error.message);});
+    globalThis.addEventListener('unhandledrejection',event=>state.errors.push(String(event.reason?.message || event.reason)));
+    state.copies=[];
+    state.clipboardCalls=0;
+    state.fallbackSelections=[];
+    Object.defineProperty(navigator,'clipboard',{value:options.clipboard==='missing'?undefined:{writeText:async value=>{
+      state.clipboardCalls++;
+      if (options.clipboard==='reject') throw new Error('Fixture clipboard denied');
+      if (options.clipboard==='pending') await new Promise(resolve=>{state.completeCopy=resolve;});
+      state.copies.push(value);
+    }},configurable:true});
+    document.execCommand=command=>{
+      if (command!=='copy') throw new Error('Unexpected fixture command');
+      const selected=getSelection().toString();
+      state.fallbackSelections.push(selected);
+      if (options.legacyCopyResult) state.copies.push(selected);
+      return Boolean(options.legacyCopyResult);
+    };
     document.addEventListener('securitypolicyviolation',event=>state.violations.push(event.violatedDirective));
     const records = [
       {id:'test-first',title:'Shanghai street',category:'street',tags:['Leica'],location:'Shanghai',location_status:'confirmed',location_latitude:31.2304,location_longitude:121.4737,taken_on:'2026-01-02',bundled_filename:'L1000209.jpg',published:true,sort_order:10},
@@ -43,6 +62,11 @@
       records.push({...base,id:'country-draft',location:'Private city, France',published:false,sort_order:9000});
       records.push({...base,id:'country-pending',location:'Pending city, Japan',location_status:'pending',
         location_latitude:null,location_longitude:null,sort_order:9010});
+      const displayNames=options.koreanAliases?
+        ['Seoul','Busan','Incheon','Daegu','Daejeon','Gwangju','Jeju','Suwon','Ulsan','Sejong','Pyongyang','Custom studio']:
+        options.countryEdgeCases?['Shanghai','Compiègne','Hangzhou, 浙江','Busan','A very long district <img src=x onerror=alert(1)>','Studio, District','My studio']:
+        ['Dongying, Shandong Province','Shanghai','Hangzhou, Zhejiang','Kyoto, Kyoto Prefecture','Arashiyama, Kyoto, Kyoto Prefecture','Seoul','Compiègne, Hauts-de-France','Osaka, Osaka Prefecture','Dunhuang, Gansu Province','Wuzhen, Jiaxing, Zhejiang',"Marseille, Provence-Alpes-Côte d'Azur","Nice, Provence-Alpes-Côte d'Azur",'Wuxi, Jiangsu Province','Hiroshima, Hiroshima Prefecture','Xinchang, Shaoxing, Zhejiang','Yandangshan, Wenzhou, Zhejiang'];
+      state.countryDisplayNames=new Map(state.placeSpecs.map(([name],index)=>[name,displayNames[index]]));
     }
     if (options.timeline) {
       const base=records[0];
@@ -67,14 +91,19 @@
     const imageSource=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
     globalThis.Image=function(...dimensions){
       const image=new NativeImage(...dimensions);
+      let source='';
       Object.defineProperty(image,'src',{
         get:()=>imageSource.get.call(image),
-        set:value=>imageSource.set.call(image,String(value).startsWith('Leica_Photo/')?fixtureImage:value)
+        set:value=>{source=String(value);imageSource.set.call(image,source.startsWith('Leica_Photo/')?fixtureImage:value);}
       });
-      image.decode=()=>image.complete && image.naturalWidth?Promise.resolve():new Promise((resolve,reject)=>{
-        image.addEventListener('load',resolve,{once:true});
-        image.addEventListener('error',reject,{once:true});
-      });
+      image.decode=()=>{
+        const loaded=image.complete && image.naturalWidth?Promise.resolve():new Promise((resolve,reject)=>{
+          image.addEventListener('load',resolve,{once:true});
+          image.addEventListener('error',reject,{once:true});
+        });
+        return options.delayDisplay && source.includes('L1000011.jpg-display.jpg')?
+          loaded.then(()=>new Promise(resolve=>{state.releaseDisplay=resolve;})):loaded;
+      };
       return image;
     };
     globalThis.Image.prototype=NativeImage.prototype;
@@ -106,7 +135,17 @@
         state.topology={type:'Topology',objects:{countries:{type:'GeometryCollection',geometries:[{type:'Polygon',id:'001',arcs:[[0]]}]}},arcs:[[[-15,-20],[-15,45],[55,45],[55,-20],[-15,-20]]]};
         return Response.json(state.topology);
       }
-      if (url.hostname === 'photon.komoot.io') return Response.json({features:[]});
+      if (url.hostname === 'photon.komoot.io') {
+        const properties=options.locationSearch?[
+          {name:'Kyoto',city:'Kyoto',state:'Kyoto Prefecture',country:'Japan'},
+          {name:'Canal promenade and old town photographs',city:'An extremely long metropolitan district and surrounding town',state:'Provence-Alpes-Côte d\'Azur',country:'France'},
+          {name:'An exceptionally detailed place name '.repeat(6),city:'Busan',state:'Region',country:'Republic of Korea'},
+          {name:'An emoji place 😀 '.repeat(12),city:'Tokyo',country:'Japan'},
+          {name:'Town',city:'City',country:'Invalid country name '.repeat(8)}
+        ]:[];
+        state.searchFeatures=properties;
+        return Response.json({features:properties.map(properties=>({type:'Feature',properties,geometry:{type:'Point',coordinates:[135.77,35.01]}}))});
+      }
       if (url.origin !== new URL(document.baseURI).origin) throw new Error('Unexpected external test request.');
       return nativeFetch(input,init);
     };
@@ -230,6 +269,7 @@
       await check({view,document,state:view.regressionState});
       assert(view.regressionState.writes===0,'A test attempted a cloud mutation.');
       assert(view.regressionState.violations.length===0,'Content Security Policy blocked a resource.');
+      assert(view.regressionState.errors.length===0,'Uncaught application error: '+view.regressionState.errors.join('; '));
     } finally {
       frame.contentDocument?.querySelector('#main')?.replaceChildren();
       frame.remove();
@@ -529,6 +569,93 @@
       await waitFor(()=>stage.dataset.index==='1');
       assert(document.querySelector('#slide-counter').textContent==='02 / 02','Swipe navigated twice.');
     })],
+    ['Home interaction opens the displayed photo and preserves viewer order and localization',()=>fixture({},async({view,document,state})=>{
+      await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first' && !document.querySelector('.slide-open').disabled,'home photo button');
+      document.querySelector('.slide-open').click();
+      assert(document.querySelector('#photo-dialog').open && document.querySelector('.detail-info h2').textContent==='Shanghai street','Home main image did not open its photograph.');
+      document.querySelector('[data-step="1"]').click();
+      assert(document.querySelector('.detail-info h2').textContent==='Second photo','Home viewer did not use carousel order.');
+      state.records[0].title='Updated first photo';
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>document.querySelector('#cloud-status').textContent==='' && document.querySelector('#photo-dialog').dataset.sequence==='carousel','refreshed home viewer');
+      assert(document.querySelector('.detail-info h2').textContent==='Second photo','Refresh changed the open photograph.');
+      document.querySelector('#photo-dialog').dispatchEvent(new view.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      assert(!document.querySelector('#photo-dialog').open,'Escape did not close the home viewer.');
+      view.siteI18n.set('zh');
+      await waitFor(()=>!document.querySelector('.slide-open').disabled,'localized home photo button');
+      assert(document.querySelector('.slide-open').getAttribute('aria-label').startsWith('查看照片: '),'Home button label was not localized.');
+    })],
+    ['Home interaction keeps the visible photo clickable until the next image finishes loading',()=>fixture({delayDisplay:true},async({document,state})=>{
+      await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first' && state.releaseDisplay,'delayed neighbor display');
+      const button=document.querySelector('.slide-open');
+      document.querySelector('.slide-controls [data-slide-step="1"]').click();
+      assert(button.dataset.homePhoto==='test-first','Loading changed the button before the picture.');
+      button.click();
+      assert(document.querySelector('.detail-info h2').textContent==='Shanghai street','Click during loading opened the wrong photo.');
+      document.querySelector('.close-dialog').click();
+      state.releaseDisplay();
+      await waitFor(()=>button.dataset.homePhoto==='test-second','incoming photograph');
+      button.click();
+      assert(document.querySelector('.detail-info h2').textContent==='Second photo','Click after loading did not open the new photo.');
+    })],
+    ['Home interaction excludes unavailable originals from carousel viewing without hiding their cards',()=>fixture({brokenImage:true},async({document})=>{
+      await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','single available carousel photo');
+      document.querySelector('.slide-open').click();
+      assert(document.querySelector('.detail-info .eyebrow').textContent.includes('01 / 01'),'Unavailable original was added to carousel viewer order.');
+      assert(!document.querySelector('.detail-arrow'),'Single-photo carousel viewer has unnecessary arrows.');
+      document.querySelector('.close-dialog').click();
+      document.querySelector('[data-photo="test-second"]').click();
+      assert(document.querySelector('#photo-detail .photo-unavailable'),'Unavailable home grid card could not open its metadata.');
+      assert(document.querySelector('.detail-info .eyebrow').textContent.includes('02 / 02'),'Grid card did not restore collection order.');
+    })],
+    ['Contact interaction copies exact account IDs with localized accessible feedback',()=>fixture({},async({view,document,state})=>{
+      view.location.hash='/about';
+      await waitFor(()=>document.querySelectorAll('[data-copy-account]').length===2,'contact copy buttons');
+      view.frameElement.style.width='320px';
+      for (const [language,message,label] of [['en','Account copied','Copy WeChat ID'],['zh','账号已复制','复制微信号'],['fr','Identifiant copié','Copier l’identifiant WeChat']]) {
+        view.siteI18n.set(language);
+        assert(document.querySelector('[data-copy-account="lijiaqi_1130"]').getAttribute('aria-label')===label,'Copy button label was not localized.');
+        for (const account of ['lijiaqi_1130','5344047068']) {
+          const button=document.querySelector(`[data-copy-account="${account}"]`);
+          const previous=state.copies.length;
+          button.click();
+          await waitFor(()=>state.copies.length===previous+1 && document.querySelector('#toast').textContent===message,'copy feedback');
+          assert(state.copies.at(-1)===account,'Copy included extra contact text.');
+          assert(button.getBoundingClientRect().height===44,'Mobile copy target is too small.');
+          assert(button.querySelector('svg[data-lucide="copy"]'),'Copy icon did not render.');
+        }
+      }
+      assert(document.querySelectorAll('.contact-list>div').length===4,'Copy controls changed the contacts.');
+      assert(document.documentElement.scrollWidth<=view.innerWidth,'Copy controls overflow the mobile layout.');
+    })],
+    ['Contact interaction falls back to copying only the selected account',()=>fixture({clipboard:'missing',legacyCopyResult:true},async({view,document,state})=>{
+      view.location.hash='/about';
+      await waitFor(()=>document.querySelector('[data-copy-account="5344047068"]'));
+      document.querySelector('[data-copy-account="5344047068"]').click();
+      await waitFor(()=>document.querySelector('#toast').textContent==='Account copied','legacy copy feedback');
+      assert(state.copies[0]==='5344047068' && state.fallbackSelections[0]==='5344047068','Fallback copied the hint or button label.');
+    })],
+    ['Contact interaction reports denied clipboard access without false success',()=>fixture({clipboard:'reject'},async({view,document,state})=>{
+      view.location.hash='/about';
+      await waitFor(()=>document.querySelector('[data-copy-account="lijiaqi_1130"]'));
+      const button=document.querySelector('[data-copy-account="lijiaqi_1130"]');
+      button.click();
+      await waitFor(()=>document.querySelector('#toast').textContent.includes('Copy unavailable'),'denied clipboard feedback');
+      assert(state.copies.length===0,'Denied clipboard access was reported as a copy.');
+      assert(view.getSelection().toString()==='lijiaqi_1130','Account was not selected for manual copying.');
+      assert(!button.disabled,'Failure left the copy button disabled.');
+    })],
+    ['Contact interaction blocks duplicate copies while the clipboard is pending',()=>fixture({clipboard:'pending'},async({view,document,state})=>{
+      view.location.hash='/about';
+      await waitFor(()=>document.querySelector('[data-copy-account="5344047068"]'));
+      const button=document.querySelector('[data-copy-account="5344047068"]');
+      button.click();button.click();
+      await waitFor(()=>state.completeCopy,'pending clipboard operation');
+      assert(state.clipboardCalls===1 && button.disabled,'Duplicate copy operations were started.');
+      state.completeCopy();
+      await waitFor(()=>!button.disabled && state.copies.length===1,'completed clipboard operation');
+      assert(document.querySelector('#toast').textContent==='Account copied','Pending copy did not finish successfully.');
+    })],
     ['Monthly view groups capture dates without changing curated order or the four tabs',()=>fixture({timeline:true},async({view,document})=>{
       const original=['month-jan-late','month-dec','month-undated','month-jan-early','month-feb','month-invalid','month-jan-same'];
       const ids=()=>[...document.querySelectorAll('[data-photo]')].map(button=>button.dataset.photo);
@@ -625,6 +752,41 @@
       const urls=[...sitemap.getElementsByTagNameNS('*','loc')].map(element=>element.textContent.trim());
       assert(urls.length===1 && urls[0]===canonical,'Sitemap includes unsupported routes.');
     })],
+    ['Location selection preserves full country names in bounded Unicode-safe save values',()=>fixture({locationSearch:true},async({view,state})=>{
+      const candidates=await view.siteMap.searchLocations('Kyoto',new view.AbortController().signal);
+      assert(candidates.length===4,'Invalid oversized country metadata was not rejected.');
+      assert(candidates[0].label==='Kyoto, Kyoto Prefecture, Japan' && candidates[0].value===candidates[0].label,'Short location labels were changed.');
+      for (let index=0;index<candidates.length;index++) {
+        const candidate=candidates[index];
+        const properties=state.searchFeatures[index];
+        assert(candidate.value.length<=80 && candidate.value.endsWith(', '+properties.country),'Compaction truncated a country or exceeded the limit.');
+        assert(candidate.label.includes(properties.name.trim()),'Search candidate no longer shows the full original place name.');
+        assert(candidate.coordinates[0]===35.01 && candidate.coordinates[1]===135.77,'Compaction changed the chosen coordinates.');
+        for (const character of candidate.value) {
+          const point=character.codePointAt(0);
+          assert(!(point>=0xD800 && point<=0xDFFF),'Compaction split a Unicode character.');
+        }
+      }
+      assert(candidates[1].value.startsWith(state.searchFeatures[1].name),'Optional region text was preserved instead of the place name.');
+      assert(candidates[2].value.includes('...') && candidates[2].value.endsWith('Republic of Korea'),'An oversized place name lost its full country.');
+    })],
+    ['Location selection uses the compact value rather than truncating the displayed search label',()=>fixture({admin:true,locationSearch:true},async({view,document})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#cloud-upload'),'location upload form');
+      const picker=document.querySelector('#cloud-upload .location-picker');
+      const input=picker.querySelector('[name="location"]');
+      input.value='Canal promenade';
+      input.dispatchEvent(new view.Event('input',{bubbles:true}));
+      picker.querySelector('.location-search').click();
+      await waitFor(()=>picker.querySelectorAll('.location-candidate').length===4,'long location candidates');
+      const candidate=picker.querySelectorAll('.location-candidate')[1];
+      assert(candidate.textContent.length>80,'Test did not exercise an oversized candidate.');
+      candidate.click();
+      assert(input.value.length<=80 && input.value.endsWith(', France'),'Picker still truncates the original label and drops the country.');
+      assert(picker.querySelector('[name="location_status"]').value==='confirmed','Selected coordinates were not confirmed.');
+      const values=view.siteLocations.values(new view.FormData(document.querySelector('#cloud-upload')));
+      assert(values.location===input.value && values.location_latitude===35.01 && values.location_longitude===135.77,'Saved form values differ from the selected candidate.');
+    })],
     ['Country groups keep all sixteen exact location links, totals and alphabetical rows',()=>fixture({countryPlaces:true},async({view,document,state})=>{
       view.location.hash='/map';
       await waitFor(()=>document.querySelectorAll('.map-place-link').length===16,'country location links');
@@ -640,9 +802,11 @@
         assert(JSON.stringify(names)===JSON.stringify(sorted),'Locations are not alphabetized within '+code);
       }
       for (const link of document.querySelectorAll('.map-place-link')) {
-        const name=link.querySelector('.map-place-name').textContent;
+        const name=link.dataset.mapPlace;
         const expected=state.placeSpecs.find(([location])=>location===name);
         assert(expected,'A location name was rewritten.');
+        assert(link.querySelector('.map-place-name').textContent===state.countryDisplayNames.get(name),'Country suffix was not removed only from the visible label.');
+        assert(link.getAttribute('title')===name,'Full location is not available on hover.');
         assert(link.querySelector('.map-place-count').textContent===`${expected[1]} photograph${expected[1]===1?'':'s'}`,'Location count is incorrect.');
         const params=new URLSearchParams(new URL(link.href).hash.split('?')[1]);
         assert(params.get('location')===name,'A country group changed an exact location URL.');
@@ -650,7 +814,7 @@
       assert(!document.querySelector('.map-place-list').textContent.includes('Private city'),'Draft location was exposed.');
       assert(!document.querySelector('.map-place-list').textContent.includes('Pending city'),'Pending location was exposed.');
       const link=document.querySelector('[data-country="FR"] .map-place-link');
-      const location=link.querySelector('.map-place-name').textContent;
+      const location=link.dataset.mapPlace;
       view.location.hash=link.getAttribute('href');
       await waitFor(()=>document.querySelector('#photo-grid'),'location-filtered works');
       assert(document.querySelector('#location-filter').value===location,'Location navigation did not restore the exact filter.');
@@ -671,7 +835,8 @@
         await waitFor(()=>document.querySelector('[data-country="CN"] h2')?.textContent===china,'localized country heading');
         assert(document.querySelector('[data-country="KR"] h2').textContent===korea,'Korean country heading was not localized.');
         assert(document.querySelector('[data-country="unspecified"] h2').textContent===unknown,'Unknown-country heading was not localized.');
-        assert(document.querySelector('.map-place-list').textContent.includes('Hangzhou，浙江，中国'),'Place metadata was translated or rewritten.');
+        const place=document.querySelector('.map-place-link[data-map-place="Hangzhou，浙江，中国"]');
+        assert(place.querySelector('.map-place-name').textContent==='Hangzhou, 浙江' && place.getAttribute('title')==='Hangzhou，浙江，中国','Display shortening changed the full Chinese location.');
       }
     })],
     ['Country groups recognize Korean aliases independently of browser region names',()=>fixture({koreanAliases:true,legacyKoreaName:true},async({view,document,state})=>{
@@ -680,11 +845,12 @@
       const korea=document.querySelector('[data-country="KR"]');
       assert(korea?.querySelectorAll('.map-place-link').length===10,'A Korean name variant was not recognized.');
       assert(korea.querySelector('.map-country-total').textContent==='10 photographs','Korean alias count is incorrect.');
-      assert(document.querySelector('[data-country="KP"] .map-place-name').textContent==='Pyongyang, North Korea','North Korea was grouped with South Korea.');
+      assert(document.querySelector('[data-country="KP"] .map-place-link').dataset.mapPlace==='Pyongyang, North Korea','North Korea was grouped with South Korea.');
       assert(document.querySelector('[data-country="unspecified"] .map-place-name').textContent==='Custom studio','A Korean location remained unclassified.');
       for (const link of document.querySelectorAll('.map-place-link')) {
-        const name=link.querySelector('.map-place-name').textContent;
+        const name=link.dataset.mapPlace;
         assert(state.placeSpecs.some(([original])=>original===name),'Country matching rewrote a location.');
+        assert(link.querySelector('.map-place-name').textContent===state.countryDisplayNames.get(name),'Korean suffix display is incorrect.');
         assert(new URLSearchParams(new URL(link.href).hash.split('?')[1]).get('location')===name,'Country normalization changed a filter URL.');
       }
       view.siteI18n.set('zh');
@@ -711,6 +877,50 @@
       assert(document.querySelector('#map-place-list')===list,'Unchanged refresh rebuilt the country list.');
       assert(svg.getAttribute('viewBox')===bounds,'Unchanged country data reset zoom.');
     })],
+    ['Map interaction links pointer and keyboard highlights without changing navigation or zoom',()=>fixture({countryPlaces:true},async({view,document,state})=>{
+      view.location.hash='/map';
+      await waitFor(()=>document.querySelectorAll('.map-marker').length===16,'linked map markers');
+      const list=document.querySelector('.map-place-link');
+      const marker=[...document.querySelectorAll('.map-marker')].find(node=>node.dataset.mapPlace===list.dataset.mapPlace);
+      const other=[...document.querySelectorAll('.map-marker')].find(node=>node!==marker);
+      const enter=node=>node.dispatchEvent(new view.PointerEvent('pointerenter',{pointerType:'mouse'}));
+      const leave=node=>node.dispatchEvent(new view.PointerEvent('pointerleave',{pointerType:'mouse'}));
+      const href=list.getAttribute('href');
+      const svg=document.querySelector('#world-map');
+      const bounds=svg.getAttribute('viewBox');
+      enter(list);
+      assert(marker.classList.contains('is-linked') && list.classList.contains('is-linked'),'List hover did not highlight its marker.');
+      assert(!other.classList.contains('is-linked'),'Hover highlighted unrelated markers.');
+      leave(list);
+      assert(!marker.classList.contains('is-linked'),'List pointer exit left a stale highlight.');
+      enter(marker);
+      assert(list.classList.contains('is-linked'),'Marker hover did not highlight its list row.');
+      leave(marker);
+      const focus=node=>{
+        node.focus();
+        if (!document.hasFocus()) node.dispatchEvent(new view.FocusEvent('focus'));
+      };
+      const blur=node=>{
+        node.blur();
+        if (!document.hasFocus()) node.dispatchEvent(new view.FocusEvent('blur'));
+      };
+      focus(list);
+      assert(marker.classList.contains('is-linked'),'List keyboard focus did not highlight its marker.');
+      blur(list);
+      focus(marker);
+      assert(list.classList.contains('is-linked'),'Marker keyboard focus did not highlight its list row.');
+      blur(marker);
+      list.dispatchEvent(new view.PointerEvent('pointerenter',{pointerType:'touch'}));
+      assert(!marker.classList.contains('is-linked'),'A touch hover left a sticky highlight.');
+      assert(list.getAttribute('href')===href && marker.getAttribute('href')===href,'Highlighting changed exact location links.');
+      assert(svg.getAttribute('viewBox')===bounds && view.location.hash==='#/map','Highlighting changed map navigation or zoom.');
+      const previous=state.reads;
+      enter(list);
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.reads>previous && document.querySelector('#cloud-status').textContent==='');
+      assert(document.querySelector('.map-place-link')===list && marker.classList.contains('is-linked'),'Unchanged refresh discarded the linked highlight.');
+      leave(list);
+    })],
     ['Land-only map keeps oceans transparent, theme colors correct and dimensions stable',()=>fixture({cachedMapBackground:true},async({view,document,state})=>{
       view.location.hash='/map';
       await waitFor(()=>document.querySelector('.map-marker'));
@@ -725,6 +935,9 @@
       const mask=maskContext.getImageData(0,0,1100,540).data;
       const pixels=(expected,phase)=>{
         const bounds=svg.getBoundingClientRect();
+        const displayed=canvas.getBoundingClientRect();
+        assert(Math.abs(displayed.width-bounds.width)<1 && Math.abs(displayed.height-bounds.height)<1 &&
+          Math.abs(displayed.top-bounds.top)<1 && Math.abs(displayed.left-bounds.left)<1,'Canvas and marker layers do not share the same display dimensions and origin.');
         const ratio=Math.min(view.devicePixelRatio || 1,2);
         const image=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
         const viewport=svg.viewBox.baseVal;

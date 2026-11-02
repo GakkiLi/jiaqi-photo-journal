@@ -37,6 +37,13 @@
 :root .slide-preview:hover{opacity:.85;filter:brightness(.9)}
 :root .slide-preview:focus-visible{outline:1px solid var(--ink);outline-offset:4px}
 :root .slide-preview[hidden]{display:none}
+:root .slide-open{display:grid;place-items:center;position:relative;z-index:2;width:min(72%,105svh,1320px);height:100%;min-height:0;padding:0;border:0;background:transparent;color:var(--ink);cursor:zoom-in}
+:root .slide-open>#slideshow-image{width:100%;height:100%;object-fit:contain}
+:root .slide-zoom-hint{position:absolute;right:8px;bottom:8px;display:grid;place-items:center;width:30px;height:30px;border:1px solid var(--line);background:var(--paper);color:var(--ink);opacity:0;pointer-events:none;transition:opacity .15s}
+:root .slide-zoom-hint svg{width:16px;height:16px}
+:root .slide-open:hover .slide-zoom-hint,:root .slide-open:focus-visible .slide-zoom-hint{opacity:1}
+@media(hover:none){:root .slide-open:not(:disabled) .slide-zoom-hint{opacity:1}}
+@media(max-width:700px){:root .slide-open{width:min(78%,97.5svh)}}
 :root .slide-bar{min-height:68px;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:20px;font-size:10px;color:#949494}
 :root .slide-controls{align-self:start;margin-top:18px}
 :root #slide-title{min-width:0;overflow-wrap:anywhere}
@@ -104,6 +111,11 @@
 :root .contact-list a:focus-visible{outline:1px solid var(--ink);outline-offset:5px}
 :root .contact-list dd svg{width:13px;height:13px;vertical-align:middle}
 :root .contact-hint{display:block;color:var(--muted);font-size:11px;margin-top:5px}
+:root .contact-account{display:flex;align-items:center;gap:8px;min-width:0}
+:root .contact-id{min-width:0;overflow-wrap:anywhere}
+:root .contact-copy{width:30px;height:30px;border:0;flex-shrink:0}
+:root .contact-copy svg{width:15px;height:15px}
+@media(max-width:700px){:root .contact-copy{width:44px;height:44px}}
 :root .cloud-status:empty{display:none}
 :root .cloud-status{padding:14px 5%;border-bottom:1px solid var(--line);font-size:12px;color:#f0c99c;line-height:1.8}
 :root .admin-shell{padding-bottom:65px}
@@ -153,7 +165,7 @@
 :root .empty-state h3{color:#ddd;font-weight:400}
 :root .map-shell{padding-bottom:60px}
 :root .world-map-wrap{position:relative;min-height:250px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:transparent}
-:root #world-map-dots{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
+:root #world-map-dots{position:absolute;inset:0 auto auto 0;display:block;width:100%;height:auto;aspect-ratio:1100/540;pointer-events:none}
 :root #world-map{position:relative;z-index:1;display:block;width:100%;height:auto;aspect-ratio:1100/540;overflow:hidden;background:transparent}
 :root .map-marker{cursor:pointer;outline:none;pointer-events:all}
 :root .location-picker{min-width:0;margin:0;padding:16px 0;display:grid;gap:12px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
@@ -213,6 +225,10 @@
 :root .map-place-link>span:last-child{color:var(--muted);font-size:10px}
 :root .map-place-count{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
 :root .map-place-dot{width:7px;height:7px;border-radius:50%;background:var(--ink);margin-top:5px}
+:root .map-place-link.is-linked{background:var(--line);text-decoration:underline;text-underline-offset:4px}
+:root .map-marker.is-linked circle.map-marker-dot{fill:var(--ink)}
+:root .map-marker.is-linked text{opacity:1}
+:root .map-marker.is-linked .map-marker-logo{opacity:1;outline:1px solid var(--ink)}
 @keyframes photo-reveal{from{opacity:.35}to{opacity:1}}
 @media(max-width:1000px){:root .site-header nav{gap:30px}:root .home-statement{gap:20px 40px}:root .about-layout{gap:5%}:root .photo-grid{gap:35px 22px}}
 @media(max-width:700px){

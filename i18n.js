@@ -1,6 +1,11 @@
 (() => {
   const storageKey = 'jiaqi-photo-language';
   const translations = {
+    'Copy WeChat ID': {zh:'复制微信号',fr:'Copier l’identifiant WeChat'},
+    'Copy Rednote ID': {zh:'复制小红书号',fr:'Copier l’identifiant Rednote'},
+    'Account copied': {zh:'账号已复制',fr:'Identifiant copié'},
+    'Copy unavailable. Please copy the account manually.': {zh:'无法自动复制，请手动复制账号。',fr:'Copie indisponible. Copiez l’identifiant manuellement.'},
+    'View photograph': {zh:'查看照片',fr:'Voir la photographie'},
     'Country not specified': {zh:'未注明国家',fr:'Pays non renseigné'},
     'Collection view': {zh:'作品展示方式',fr:'Affichage de la collection'},
     'Default order': {zh:'默认顺序',fr:'Ordre par défaut'},
@@ -237,6 +242,7 @@
   function t(value) {
     if (language === 'en') return value;
     if (translations[value]?.[language]) return translations[value][language];
+    if (String(value).startsWith('View photograph: ')) return `${t('View photograph')}: ${String(value).slice('View photograph: '.length)}`;
     if (String(value).startsWith('Photographs (')) return `${translations['Photographs ('][language]}${String(value).slice('Photographs ('.length)}`;
     if (String(value).startsWith('View photographs from ')) return `${language === 'zh' ? '查看拍摄于 ' : 'Voir les photos prises à '}${String(value).slice('View photographs from '.length)}`;
     return value;

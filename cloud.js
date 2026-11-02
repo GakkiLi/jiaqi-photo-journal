@@ -94,7 +94,7 @@ const cloud = (() => {
       const openPhoto = $('#photo-dialog').open ? activePhotoId : null;
       refreshPublicView(changed);
       if (openPhoto && !allPhotos().some(photo => photo.id === openPhoto)) $('#photo-dialog').close();
-      else if (openPhoto && changed) showPhoto(openPhoto);
+      else if (openPhoto && changed) showPhoto(openPhoto,false,$('#photo-dialog').dataset.sequence==='carousel');
     }
     if (includeAdmin && isAdmin()) {
       const administrator = user.id;

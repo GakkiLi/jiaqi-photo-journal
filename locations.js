@@ -95,7 +95,7 @@
             const button=document.createElement('button');
             button.type='button'; button.className='location-candidate';
             button.textContent=place.label;
-            button.addEventListener('click',()=>select(place.coordinates,place.label.slice(0,80)));
+            button.addEventListener('click',()=>select(place.coordinates,place.value));
             return button;
           }));
           say(candidates.length?'Select a location to confirm':'No matching location. The photo can still be saved.');
