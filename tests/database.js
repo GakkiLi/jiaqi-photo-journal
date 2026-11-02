@@ -1,0 +1,145 @@
+(() => {
+  const button=document.querySelector('#run-database-tests');
+  const status=document.querySelector('#database-status');
+  const results=document.querySelector('#database-results');
+  if (!['127.0.0.1','localhost','[::1]'].includes(location.hostname)) {
+    button.disabled=true;
+    status.textContent='Database checks are available on a local HTTP server only.';
+    return;
+  }
+  const assert=(condition,message)=>{if (!condition) throw new Error(message);};
+  button.addEventListener('click',async()=>{
+    button.disabled=true;
+    results.replaceChildren();
+    delete status.dataset.result;
+    let database;
+    let passed=0;
+    const check=async(name,operation)=>{
+      status.textContent=`Running: ${name}`;
+      const item=document.createElement('li');
+      results.append(item);
+      try { await operation();passed++;item.textContent=`PASS: ${name}`; }
+      catch(error) {item.textContent=`FAIL: ${name}: ${error.message}`;throw error;}
+    };
+    try {
+      status.textContent='Loading isolated PostgreSQL...';
+      const {PGlite}=await import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.3.14/dist/index.js');
+      database=new PGlite();
+      await database.waitReady;
+      const sources=await Promise.all(['supabase-setup.sql','supabase-ordering.sql','supabase-edit-conflicts.sql'].map(async filename=>{
+        const response=await fetch(new URL('../'+filename,location.href),{cache:'no-store'});
+        if (!response.ok) throw new Error('Cannot read '+filename);
+        return response.text();
+      }));
+      const administrator=async()=>database.exec(`
+        reset role;
+        set role authenticated;
+        select set_config('request.jwt.claim.sub','cf2eda19-9dac-4e1e-bd05-89e093147526',false);
+      `);
+      const rpc=async(action,photo=null,expectedOrder=null,order=null,id='conflict-test')=>database.query(
+        'select public.portfolio_order_photos($1,$2,$3,$4::jsonb,$5) as result',
+        [action,id,order,photo?JSON.stringify(photo):null,expectedOrder]
+      );
+      const rows=async()=>(await database.query('select * from public.portfolio_photos order by id')).rows;
+      const reject=async(operation,fragment)=>{
+        let rejected=false;
+        try { await operation(); }
+        catch(error) {rejected=error.message.includes(fragment);}
+        assert(rejected,'Expected rejection: '+fragment);
+      };
+      const payload={title:'New title',category:'street',tags:['Leica'],location:'',location_status:'pending',
+        location_latitude:null,location_longitude:null,taken_on:null,published:true,expected_edit_version:1};
+      await check('Setup and conflict migration execute with administrator-only RPC version 2',async()=>{
+        await database.exec(`
+          create role anon;
+          create role authenticated;
+          create schema auth;
+          create table auth.users(id uuid primary key);
+          insert into auth.users values ('cf2eda19-9dac-4e1e-bd05-89e093147526');
+          create function auth.uid() returns uuid language sql stable as
+            $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+          grant usage on schema auth to anon,authenticated;
+          grant execute on function auth.uid() to anon,authenticated;
+          create schema storage;
+          create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+          create table storage.objects(id uuid,name text,bucket_id text);
+        `);
+        for (const source of sources) await database.exec(source);
+        await administrator();
+        assert((await rpc('check')).rows[0].result.version===2,'Incorrect RPC version.');
+      });
+      await check('Appends create private drafts with unique order and version 1',async()=>{
+        await rpc('append',{title:'Original',category:'street',storage_path:'00000000-0000-0000-0000-000000000001.jpg'});
+        await rpc('append',{title:'Second',category:'street',storage_path:'00000000-0000-0000-0000-000000000002.jpg'},null,null,'second-test');
+        const records=await rows();
+        assert(records.length===2 && records.every(photo=>!photo.published && photo.edit_version===1),'Append was not private.');
+        assert(new Set(records.map(photo=>photo.sort_order)).size===2,'Duplicate display order.');
+      });
+      await check('Saving and publishing increment the content version',async()=>{
+        await rpc('save',payload,10,10);
+        const photo=(await rows())[0];
+        assert(photo.title==='New title' && photo.published && photo.edit_version===2,'Save failed.');
+      });
+      await check('Stale editor versions cannot overwrite new metadata',async()=>{
+        const before=JSON.stringify(await rows());
+        await reject(()=>rpc('save',{...payload,title:'Stale',published:false},10,10),'changed in another session');
+        assert(JSON.stringify(await rows())===before,'Stale save changed data.');
+      });
+      await check('Old clients without version tokens are rejected',async()=>{
+        const {expected_edit_version,...old}=payload;
+        await reject(()=>rpc('save',old,10,10),'editor is out of date');
+      });
+      await check('Stale order and invalid metadata roll back without renumbering',async()=>{
+        const before=JSON.stringify(await rows());
+        await reject(()=>rpc('save',{...payload,expected_edit_version:2},99,20),'order changed');
+        await reject(()=>rpc('save',{...payload,title:'',expected_edit_version:2},10,20),'check constraint');
+        assert(JSON.stringify(await rows())===before,'Invalid save changed data or order.');
+      });
+      await check('Reordering and preview flags preserve content versions',async()=>{
+        await rpc('down');
+        await rpc('normalize');
+        await database.query('update public.portfolio_photos set image_variants=true, edit_version=999 where id=$1',['conflict-test']);
+        const photo=(await rows())[0];
+        assert(photo.sort_order===20 && photo.edit_version===2 && photo.published,'Non-content update changed the version.');
+      });
+      await check('A newer unpublish cannot be undone by an older editor',async()=>{
+        await rpc('save',{...payload,published:false,expected_edit_version:2},20,20);
+        await reject(()=>rpc('save',{...payload,expected_edit_version:2},20,20),'changed in another session');
+        const photo=(await rows())[0];
+        assert(!photo.published && photo.edit_version===3,'A stale editor republished the photo.');
+      });
+      await check('Non-administrators see only published metadata and cannot write',async()=>{
+        await rpc('save',{...payload,title:'Public second'},10,10,'second-test');
+        await database.exec("select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000099',false)");
+        const visible=await rows();
+        assert(visible.length===1 && visible[0].id==='second-test','RLS exposed private metadata.');
+        await reject(()=>rpc('check'),'Administrator sign in');
+        const updated=await database.query("update public.portfolio_photos set title='Forbidden' returning id");
+        assert(updated.rows.length===0,'Non-admin update passed RLS.');
+        await database.exec('reset role; set role anon;');
+        await reject(()=>rpc('check'),'permission denied');
+        await administrator();
+      });
+      await check('Administrator deletion removes metadata',async()=>{
+        await database.query('delete from public.portfolio_photos where id=$1',['conflict-test']);
+        assert(!(await rows()).some(photo=>photo.id==='conflict-test'),'Deletion failed.');
+      });
+      await check('Repeating the conflict migration preserves existing records and versions',async()=>{
+        const before=JSON.stringify(await rows());
+        await database.exec('reset role');
+        await database.exec(sources[2]);
+        await administrator();
+        assert(JSON.stringify(await rows())===before,'Migration changed existing metadata.');
+        assert((await rpc('check')).rows[0].result.version===2,'Migration downgraded the RPC.');
+      });
+      status.textContent=`${passed}/${passed} database checks passed`;
+      status.dataset.result='pass';
+    } catch(error) {
+      status.textContent=`Database checks stopped after ${passed} passes: ${error.message}`;
+      status.dataset.result='fail';
+    } finally {
+      if (database) await database.close();
+      button.disabled=false;
+    }
+  });
+})();

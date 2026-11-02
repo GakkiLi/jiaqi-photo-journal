@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Portfolio Regression Checks</title>
     <script src="regression.js" defer></script>
+    <script src="database.js" defer></script>
   </head>
   <body>
     <h1>Portfolio Regression Checks</h1>
@@ -12,5 +13,10 @@
     <button id="run-tests" type="button">Run checks</button>
     <p id="test-status" role="status">Ready</p>
     <ol id="test-results"></ol>
+    <h2>Isolated PostgreSQL Checks</h2>
+    <p>Local HTTP preview only. Downloads PGlite 0.3.14 and runs migrations in memory, without connecting to Supabase.</p>
+    <button id="run-database-tests" type="button">Run database checks</button>
+    <p id="database-status" role="status">Ready</p>
+    <ol id="database-results"></ol>
   </body>
 </html>

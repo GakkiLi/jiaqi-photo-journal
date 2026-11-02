@@ -2,14 +2,49 @@
   const script = document.currentScript;
   if (script?.dataset.fixture) {
     const options = JSON.parse(script.dataset.fixture);
-    const state = {reads:0,writes:0,confirmations:0,accept:false,topologyReads:0,violations:[]};
+    const state = {reads:0,signReads:0,writes:0,fixtureWrites:0,confirmations:0,accept:false,topologyReads:0,violations:[],objects:new Map(),operations:[]};
     globalThis.regressionState = state;
     document.addEventListener('securitypolicyviolation',event=>state.violations.push(event.violatedDirective));
     const records = [
       {id:'test-first',title:'Shanghai street',category:'street',tags:['Leica'],location:'Shanghai',location_status:'confirmed',location_latitude:31.2304,location_longitude:121.4737,taken_on:'2026-01-02',bundled_filename:'L1000209.jpg',published:true,sort_order:10},
       {id:'test-second',title:'Second photo',category:'nature',tags:['Nature'],location:'',taken_on:null,bundled_filename:'L1000011.jpg',published:true,sort_order:20},
       {id:'test-draft',title:'Private draft',category:'life',tags:[],location:'',taken_on:null,bundled_filename:'L1000014.jpg',published:false,sort_order:30}
-    ];
+    ].map(record=>({...record,edit_version:1}));
+    state.records=records;
+    if (options.timeline) {
+      const base=records[0];
+      records.splice(0,records.length,...[
+        {id:'month-jan-late',title:'January late',taken_on:'2026-01-25',sort_order:10},
+        {id:'month-dec',title:'December',category:'nature',tags:['Nature'],location:'Paris',taken_on:'2025-12-31',sort_order:20},
+        {id:'month-undated',title:'Undated work',category:'nature',taken_on:null,sort_order:30},
+        {id:'month-jan-early',title:'January early',taken_on:'2026-01-02',sort_order:40},
+        {id:'month-feb',title:'February',category:'nature',taken_on:'2026-02-01',sort_order:50},
+        {id:'month-invalid',title:'Invalid legacy date',taken_on:'2026-02-31',sort_order:60},
+        {id:'month-jan-same',title:'January same day',taken_on:'2026-01-25',sort_order:70},
+        {id:'month-draft',title:'Private future draft',taken_on:'2027-01-01',published:false,sort_order:80}
+      ].map(photo=>({...base,...photo})));
+      if (options.undated) records.forEach(photo=>{photo.taken_on=null;photo.created_at='2026-10-01T00:00:00Z';});
+    }
+    if (options.brokenImage) Object.assign(records[1],{bundled_filename:null,storage_path:'00000000-0000-0000-0000-000000000001.jpg'});
+    const canvas=document.createElement('canvas');
+    canvas.width=32;canvas.height=24;
+    canvas.getContext('2d').fillRect(0,0,32,24);
+    const fixtureImage=canvas.toDataURL('image/jpeg');
+    const NativeImage=globalThis.Image;
+    const imageSource=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
+    globalThis.Image=function(...dimensions){
+      const image=new NativeImage(...dimensions);
+      Object.defineProperty(image,'src',{
+        get:()=>imageSource.get.call(image),
+        set:value=>imageSource.set.call(image,String(value).startsWith('Leica_Photo/')?fixtureImage:value)
+      });
+      image.decode=()=>image.complete && image.naturalWidth?Promise.resolve():new Promise((resolve,reject)=>{
+        image.addEventListener('load',resolve,{once:true});
+        image.addEventListener('error',reject,{once:true});
+      });
+      return image;
+    };
+    globalThis.Image.prototype=NativeImage.prototype;
     const storage = new Map();
     Object.defineProperty(globalThis,'localStorage',{value:{getItem:key=>storage.get(key) ?? null,setItem:(key,value)=>storage.set(key,String(value))}});
     globalThis.confirm = ()=>{state.confirmations++;return state.accept;};
@@ -18,6 +53,12 @@
       const url = new URL(input instanceof Request ? input.url : input,location.href);
       const method = init?.method || (input instanceof Request ? input.method : 'GET');
       if (url.hostname.endsWith('.supabase.co')) {
+        if (method==='POST' && url.pathname==='/storage/v1/object/sign/portfolio-images') {
+          state.signReads++;
+          if (options.signBatchFailure) return Response.json({message:'Fixture signing outage'},{status:503});
+          const paths=JSON.parse(init.body).paths;
+          return Response.json(paths.map(path=>({path,error:'Fixture missing object',signedURL:null})));
+        }
         if (method !== 'GET' || url.pathname !== '/rest/v1/portfolio_photos') {
           state.writes++;
           throw new Error('Real cloud operations are forbidden in regression tests.');
@@ -36,6 +77,11 @@
       return nativeFetch(input,init);
     };
     const forbid = ()=>{state.writes++;throw new Error('Mutations are forbidden in regression tests.');};
+    const write = operation=>{
+      if (!options.mutable || !options.admin) return forbid();
+      state.fixtureWrites++;
+      state.operations.push(operation);
+    };
     globalThis.supabase = {createClient:()=>({
       auth:{
         getSession:async()=>{
@@ -44,14 +90,65 @@
         },
         onAuthStateChange:()=>{},signInWithPassword:forbid,signOut:forbid
       },
-      from:()=>({select:()=>({
+      from:()=>({select:fields=>({
         order(){return this;},
+        limit:async()=>options.oldSchema && fields==='edit_version'?{error:{code:'42703'}}:{error:null},
         range:async()=>{
           if (state.blockAdminReads) await new Promise(resolve=>{state.releaseAdminRead=resolve;});
-          return options.adminFailure?{data:null,error:{message:'Fixture admin outage'}}:{data:records,error:null};
+          return options.adminFailure?{data:null,error:{message:'Fixture admin outage'}}:{data:structuredClone(records),error:null};
         }
-      }),update:forbid,delete:forbid,insert:forbid}),
-      rpc:forbid,storage:{from:()=>({upload:forbid,remove:forbid})}
+      }),
+      update:patch=>({eq:(field,id)=>({select:()=>({single:async()=>{
+        write({type:'update',id});
+        const record=records.find(photo=>photo.id===id);
+        Object.assign(record,patch);
+        return {data:{id},error:null};
+      }})})}),
+      delete:()=>({eq:(field,id)=>({select:()=>({single:async()=>{
+        write({type:'delete',id});
+        const index=records.findIndex(photo=>photo.id===id);
+        if (index<0) return {error:{message:'Fixture record no longer exists'}};
+        records.splice(index,1);
+        return {data:{id},error:null};
+      }})})}),insert:forbid}),
+      rpc:async(name,parameters)=>{
+        if (name!=='portfolio_order_photos') return forbid();
+        if (parameters.p_action==='check') return {data:{version:options.oldSchema?1:2},error:null};
+        if (!options.mutable || !options.admin) return forbid();
+        if (parameters.p_action==='append') {
+          write({type:'append',id:parameters.p_photo_id});
+          records.push({...structuredClone(parameters.p_photo),id:parameters.p_photo_id,tags:[],published:false,image_variants:false,
+            sort_order:Math.max(...records.map(photo=>photo.sort_order),0)+10,edit_version:1});
+          return options.uncertainInsert?{error:{message:'Fixture response lost after commit'}}:{data:{id:parameters.p_photo_id},error:null};
+        }
+        if (parameters.p_action!=='save') return forbid();
+        const record=records.find(photo=>photo.id===parameters.p_photo_id);
+        const payload=parameters.p_photo;
+        if (payload.expected_edit_version!==record.edit_version) {
+          return {error:{message:'This photograph changed in another session. Refresh the list before saving.'}};
+        }
+        if (parameters.p_expected_order!==record.sort_order) {
+          return {error:{message:'The order changed in another session. Refresh the list before saving.'}};
+        }
+        const {expected_edit_version,...saved}=payload;
+        Object.assign(record,structuredClone(saved),{edit_version:record.edit_version+1});
+        write({type:'save',id:record.id});
+        return {data:{id:record.id},error:null};
+      },storage:{from:()=>({
+        createSignedUrls:async paths=>({data:paths.map(path=>({path,error:'Fixture missing object',signedUrl:null})),error:null}),
+        upload:async(path,blob)=>{
+          write({type:'upload',path});
+          if (options.uploadFailure || options.previewFailure && path.endsWith('-display.jpg')) return {error:{message:'Fixture upload failed'}};
+          state.objects.set(path,blob);
+          return {error:null};
+        },
+        remove:async paths=>{
+          write({type:'remove',paths});
+          if (options.cleanupFailure) return {error:{message:'Fixture cleanup failed'}};
+          paths.forEach(path=>state.objects.delete(path));
+          return {error:null};
+        }
+      })}
     })};
     return;
   }
@@ -61,10 +158,10 @@
   const status = document.querySelector('#test-status');
   const results = document.querySelector('#test-results');
   const assert = (condition,message)=>{if (!condition) throw new Error(message);};
-  const waitFor = async predicate=>{
+  const waitFor = async (predicate,label='fixture')=>{
     const deadline = Date.now()+15000;
     while (!predicate()) {
-      if (Date.now()>deadline) throw new Error('Timed out waiting for fixture.');
+      if (Date.now()>deadline) throw new Error('Timed out waiting for '+label+'.');
       await new Promise(resolve=>setTimeout(resolve,30));
     }
   };
@@ -98,6 +195,19 @@
       frame.contentDocument?.querySelector('#main')?.replaceChildren();
       frame.remove();
     }
+  }
+  async function submitUpload(view,document,title='Upload fixture') {
+    view.location.hash='/admin';
+    await waitFor(()=>document.querySelector('#cloud-upload'));
+    const canvas=document.createElement('canvas');
+    canvas.width=64;canvas.height=48;
+    canvas.getContext('2d').fillRect(0,0,64,48);
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg'));
+    const transfer=new view.DataTransfer();
+    transfer.items.add(new view.File([blob],'fixture.jpg',{type:'image/jpeg'}));
+    document.querySelector('#cloud-upload [name="file"]').files=transfer.files;
+    document.querySelector('#cloud-upload [name="title"]').value=title;
+    document.querySelector('#cloud-upload').requestSubmit();
   }
   const cases = [
     ['Unsaved forms survive language changes and cancelled navigation',()=>fixture({admin:true},async({view,document,state})=>{
@@ -149,6 +259,105 @@
       view.location.hash='/works';
       await waitFor(()=>document.querySelector('#photo-grid'));
     })],
+    ['Stale photo versions cannot overwrite a newer title or publication state',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('[data-edit-id="test-first"]'));
+      document.querySelector('[data-edit-id="test-first"]').click();
+      document.querySelector('#cloud-edit [name="title"]').value='Old editor input';
+      state.records[0].title='Saved in another window';
+      state.records[0].published=false;
+      state.records[0].edit_version=2;
+      const previous=state.reads;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.reads>previous && document.querySelector('#cloud-status').textContent==='');
+      assert(document.querySelector('[name="expected_edit_version"]').value==='1','Background reads changed the editor version.');
+      document.querySelector('#cloud-edit').requestSubmit();
+      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('another session'));
+      assert(state.fixtureWrites===0,'Stale save changed the database fixture.');
+      assert(state.records[0].title==='Saved in another window' && !state.records[0].published,'New content was overwritten.');
+      assert(document.querySelector('#cloud-edit [name="title"]').value==='Old editor input','Conflict discarded unsaved input.');
+    })],
+    ['Current photo versions can save metadata and publication state',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('[data-edit-id="test-first"]'));
+      document.querySelector('[data-edit-id="test-first"]').click();
+      document.querySelector('#cloud-edit [name="title"]').value='A valid saved title';
+      document.querySelector('#cloud-edit [name="published"]').checked=false;
+      document.querySelector('#cloud-edit').requestSubmit();
+      await waitFor(()=>state.fixtureWrites===1 && !document.querySelector('#cloud-edit'));
+      assert(state.records[0].title==='A valid saved title' && !state.records[0].published,'Save did not update metadata.');
+      assert(state.records[0].edit_version===2,'Saved version did not increment.');
+    })],
+    ['Missing migration stops editing without any writes',()=>fixture({admin:true,mutable:true,oldSchema:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('[data-edit-id="test-first"]'));
+      document.querySelector('[data-edit-id="test-first"]').click();
+      document.querySelector('#cloud-edit [name="title"]').value='Do not save';
+      document.querySelector('#cloud-edit').requestSubmit();
+      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('supabase-edit-conflicts.sql'));
+      assert(state.fixtureWrites===0,'Unmigrated database received a write.');
+      assert(document.querySelector('#cloud-edit [name="title"]').value==='Do not save','Migration error discarded input.');
+    })],
+    ['Upload, publish, unpublish and delete operate on fixture data only',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
+      await submitUpload(view,document);
+      await waitFor(()=>document.querySelector('#cloud-edit') && !document.querySelector('#cloud-edit [name="title"]').disabled);
+      const photo=state.records.find(record=>record.title==='Upload fixture');
+      assert(photo && !photo.published,'Upload was not a private draft.');
+      assert(state.objects.size===3 && photo.image_variants,'Image copies were not generated.');
+      document.querySelector('#cloud-edit [name="published"]').checked=true;
+      document.querySelector('#cloud-edit').requestSubmit();
+      await waitFor(()=>photo.published && !document.querySelector('#cloud-edit'));
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector(`[data-photo="${photo.id}"]`));
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector(`[data-edit-id="${photo.id}"]`));
+      document.querySelector(`[data-edit-id="${photo.id}"]`).click();
+      document.querySelector('#cloud-edit [name="published"]').checked=false;
+      document.querySelector('#cloud-edit').requestSubmit();
+      await waitFor(()=>!photo.published && !document.querySelector('#cloud-edit'));
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('#photo-grid'));
+      assert(!document.querySelector(`[data-photo="${photo.id}"]`),'Unpublished upload remained public.');
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector(`[data-edit-id="${photo.id}"]`));
+      document.querySelector(`[data-edit-id="${photo.id}"]`).click();
+      state.accept=true;
+      document.querySelector('[data-admin-action="delete"]').click();
+      await waitFor(()=>!state.records.some(record=>record.id===photo.id) && state.objects.size===0);
+      assert(state.operations.some(operation=>operation.type==='remove' && operation.paths.length===3),'Deletion did not clean up all image copies.');
+    })],
+    ['Preview failure preserves the uploaded private original',()=>fixture({admin:true,mutable:true,previewFailure:true},async({view,document,state})=>{
+      await submitUpload(view,document,'Partial previews');
+      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('Preview generation failed'));
+      const photo=state.records.find(record=>record.title==='Partial previews');
+      assert(photo && !photo.published && !photo.image_variants,'Preview failure lost or published the draft.');
+      assert(state.objects.has(photo.storage_path),'Preview failure deleted the original.');
+      assert(!state.operations.some(operation=>operation.type==='remove'),'Preview failure performed destructive cleanup.');
+    })],
+    ['Uncertain insert responses never delete a potentially committed original',()=>fixture({admin:true,mutable:true,uncertainInsert:true},async({view,document,state})=>{
+      await submitUpload(view,document,'Uncertain draft');
+      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('metadata was not confirmed'));
+      const photo=state.records.find(record=>record.title==='Uncertain draft');
+      assert(photo && state.objects.has(photo.storage_path),'Uncertain response lost a committed image.');
+      assert(!state.operations.some(operation=>operation.type==='remove'),'Uncertain insert automatically deleted storage.');
+      assert(document.querySelector('#cloud-upload [name="file"]').files.length===1,'Uncertain response cleared the selected file.');
+    })],
+    ['Failed original uploads do not create metadata',()=>fixture({admin:true,mutable:true,uploadFailure:true},async({view,document,state})=>{
+      await submitUpload(view,document,'Rejected upload');
+      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('Fixture upload failed'));
+      assert(!state.records.some(record=>record.title==='Rejected upload'),'Failed upload inserted metadata.');
+      assert(!state.operations.some(operation=>operation.type==='append'),'Failed upload called append.');
+    })],
+    ['Storage cleanup failure does not restore deleted metadata',()=>fixture({admin:true,mutable:true,brokenImage:true,cleanupFailure:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('[data-edit-id="test-second"]'));
+      document.querySelector('[data-edit-id="test-second"]').click();
+      state.accept=true;
+      document.querySelector('[data-admin-action="delete"]').click();
+      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('file cleanup failed'));
+      assert(!state.records.some(record=>record.id==='test-second'),'Cleanup failure restored the record.');
+      assert(state.operations.findIndex(operation=>operation.type==='delete')<state.operations.findIndex(operation=>operation.type==='remove'),'Files were deleted before access was removed.');
+    })],
     ['Clean admin navigation does not prompt; dirty unload is protected',()=>fixture({admin:true},async({view,document,state})=>{
       view.location.hash='/admin';
       await waitFor(()=>document.querySelector('#cloud-upload'));
@@ -175,6 +384,33 @@
       await waitFor(()=>document.querySelectorAll('[data-photo]').length===2);
       assert(!document.querySelector('[data-photo="test-draft"]'),'A draft was exposed.');
     })],
+    ['A missing original leaves healthy images visible and the broken record editable',()=>fixture({admin:true,brokenImage:true},async({view,document})=>{
+      await waitFor(()=>document.querySelector('[data-photo="test-second"] .photo-unavailable'));
+      assert(document.querySelector('[data-photo="test-first"] img'),'A healthy image disappeared.');
+      view.frameElement.style.width='320px';
+      const missing=document.querySelector('[data-photo="test-second"] .photo-unavailable');
+      assert(missing.getBoundingClientRect().bottom<=missing.closest('button').getBoundingClientRect().bottom+1,'Placeholder exceeds the mobile image slot.');
+      await waitFor(()=>document.querySelector('#slide-counter').textContent==='01 / 01');
+      document.querySelector('[data-photo="test-second"]').click();
+      assert(document.querySelector('#photo-detail .photo-unavailable'),'Viewer did not explain the missing image.');
+      document.querySelector('.close-dialog').click();
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('[data-edit-id="test-second"]'));
+      document.querySelector('[data-edit-id="test-second"]').click();
+      assert(document.querySelector('#cloud-edit [name="title"]').value==='Second photo','Broken record cannot be edited.');
+      assert(document.querySelector('.admin-item .photo-unavailable'),'Admin did not mark the missing image.');
+    })],
+    ['Signing outages do not block metadata refresh or keep withdrawn works visible',()=>fixture({brokenImage:true,signBatchFailure:true},async({view,document,state})=>{
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('[data-photo="test-second"] .photo-unavailable'));
+      assert(document.querySelector('[data-photo="test-first"] img'),'Signing outage hid a healthy image.');
+      assert(document.querySelector('#cloud-status button'),'Signing outage has no retry.');
+      state.records[0].published=false;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>!document.querySelector('[data-photo="test-first"]'));
+      assert(document.querySelector('[data-photo="test-second"] .photo-unavailable'),'Failed image metadata was lost.');
+      assert(!document.querySelector('[data-photo="test-draft"]'),'A draft was exposed.');
+    })],
     ['Search keeps the input node and waits for composition to finish',()=>fixture({},async({view,document})=>{
       view.location.hash='/works?tag=Leica';
       await waitFor(()=>document.querySelector('#search'));
@@ -191,6 +427,40 @@
       assert(document.activeElement===input,'Search lost focus.');
       assert(document.querySelectorAll('.active-filter').length===1,'Active filters were duplicated.');
       assert(document.querySelectorAll('[data-photo]').length===1,'Search returned the wrong photos.');
+    })],
+    ['Refresh preserves search focus, selection, and ongoing composition when metadata changes',()=>fixture({},async({view,document,state})=>{
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('#search'));
+      const input=document.querySelector('#search');
+      input.value='Shanghai';
+      input.dispatchEvent(new view.InputEvent('input',{bubbles:true}));
+      input.focus();input.setSelectionRange(2,5);
+      state.records[0].title='Shanghai updated';
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>document.querySelector('.photo-meta h3').textContent==='Shanghai updated');
+      assert(document.querySelector('#search')===input,'Refresh replaced the search input.');
+      assert(document.activeElement===input,'Refresh lost search focus.');
+      assert(input.selectionStart===2 && input.selectionEnd===5,'Refresh lost the selection.');
+      input.value='Composing text';
+      input.dispatchEvent(new view.InputEvent('input',{bubbles:true,isComposing:true}));
+      state.records[0].title='Shanghai updated again';
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>document.querySelector('.photo-meta h3').textContent==='Shanghai updated again');
+      assert(input.value==='Composing text' && document.activeElement===input,'Refresh disrupted composition.');
+      input.dispatchEvent(new view.CompositionEvent('compositionend',{bubbles:true}));
+      assert(document.querySelectorAll('[data-photo]').length===0,'Composition result was not applied.');
+    })],
+    ['Unchanged metadata refresh preserves the zoomed map',()=>fixture({},async({view,document,state})=>{
+      view.location.hash='/map';
+      await waitFor(()=>document.querySelector('.map-marker'));
+      document.querySelector('[data-map-zoom="in"]').click();
+      const svg=document.querySelector('#world-map');
+      const bounds=svg.getAttribute('viewBox');
+      const previous=state.reads;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.reads>previous && document.querySelector('#cloud-status').textContent==='');
+      assert(document.querySelector('#world-map')===svg,'Refresh recreated the map.');
+      assert(svg.getAttribute('viewBox')===bounds,'Refresh reset the map zoom.');
     })],
     ['Language menu supports arrow keys and Escape with focus restoration',()=>fixture({},async({view,document})=>{
       const toggle=document.querySelector('#language-toggle');
@@ -220,6 +490,90 @@
       await waitFor(()=>stage.dataset.index==='1');
       assert(document.querySelector('#slide-counter').textContent==='02 / 02','Swipe navigated twice.');
     })],
+    ['Monthly view groups capture dates without changing curated order or the four tabs',()=>fixture({timeline:true},async({view,document})=>{
+      const original=['month-jan-late','month-dec','month-undated','month-jan-early','month-feb','month-invalid','month-jan-same'];
+      const ids=()=>[...document.querySelectorAll('[data-photo]')].map(button=>button.dataset.photo);
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('[data-collection-view="months"]'));
+      assert(JSON.stringify(ids())===JSON.stringify(original),'Default order changed.');
+      assert(document.querySelectorAll('[data-nav]').length===4,'A fifth navigation tab was added.');
+      document.querySelector('[data-collection-view="months"]').click();
+      await waitFor(()=>document.querySelectorAll('.photo-month').length===4);
+      assert(JSON.stringify([...document.querySelectorAll('.photo-month')].map(group=>group.dataset.month))===JSON.stringify(['2026-02','2026-01','2025-12','unspecified']),'Months are not newest-first with undated last.');
+      assert(JSON.stringify(ids())===JSON.stringify(['month-feb','month-jan-late','month-jan-same','month-jan-early','month-dec','month-undated','month-invalid']),'Date or same-day order is incorrect.');
+      document.querySelector('[data-photo="month-feb"]').click();
+      document.querySelector('[data-step="1"]').click();
+      assert(document.querySelector('.detail-info h2').textContent==='January late','Viewer order differs from monthly order.');
+      document.querySelector('.close-dialog').click();
+      document.querySelector('[data-collection-view="default"]').click();
+      await waitFor(()=>!document.querySelector('.photo-month'));
+      assert(JSON.stringify(ids())===JSON.stringify(original),'Timeline sorting mutated curated order.');
+      view.location.hash='/?view=months';
+      await waitFor(()=>document.querySelector('.slideshow'));
+      assert(!document.querySelector('.collection-view'),'Home gained a collection view control.');
+      assert(JSON.stringify(ids())===JSON.stringify(original.slice(0,6)),'Home order was changed by timeline state.');
+    })],
+    ['Oldest-first monthly links and localized month labels preserve exact calendar months',()=>fixture({timeline:true},async({view,document})=>{
+      view.location.hash='/works?view=months&order=oldest';
+      await waitFor(()=>document.querySelectorAll('.photo-month').length===4);
+      assert(document.querySelector('.photo-month').dataset.month==='2025-12','Direct URL did not restore oldest-first.');
+      const ids=[...document.querySelectorAll('[data-photo]')].map(button=>button.dataset.photo);
+      assert(JSON.stringify(ids)===JSON.stringify(['month-dec','month-jan-early','month-jan-late','month-jan-same','month-feb','month-undated','month-invalid']),'Oldest-first or undated order is incorrect.');
+      for (const [language,label,undated] of [['en','February 2026','Date not specified'],['zh','2026年2月','未注明日期'],['fr','février 2026','Date non renseignée']]) {
+        view.siteI18n.set(language);
+        assert(document.querySelector('[data-month="2026-02"] h2').textContent===label,'Month label was shifted or not localized.');
+        assert(document.querySelector('[data-month="unspecified"] h2').textContent===undated,'Undated label was not localized.');
+        assert(document.querySelector('[data-month="2026-02"] time').getAttribute('datetime')==='2026-02','Machine-readable month is missing.');
+      }
+      assert(!document.querySelector('[data-photo="month-draft"]'),'A future draft appeared in the timeline.');
+      document.querySelector('#date-order').value='newest';
+      document.querySelector('#date-order').dispatchEvent(new view.Event('change',{bubbles:true}));
+      await waitFor(()=>document.querySelector('.photo-month').dataset.month==='2026-02');
+    })],
+    ['Timeline mode survives category, tag, location, search and clear-filter actions',()=>fixture({timeline:true},async({view,document})=>{
+      view.location.hash='/works?view=months';
+      await waitFor(()=>document.querySelector('.photo-month'),'initial monthly view');
+      view.location.hash=document.querySelector('.categories a[href^="#/category/street"]').getAttribute('href');
+      await waitFor(()=>document.querySelector('.category-link.active')?.getAttribute('href').startsWith('#/category/street'),'timeline category rendering');
+      assert(view.location.hash.includes('view=months'),'Category change discarded the view.');
+      const tag=document.querySelector('#tag-filter');
+      tag.value='Leica';tag.dispatchEvent(new view.Event('change',{bubbles:true}));
+      await waitFor(()=>!tag.isConnected && document.querySelector('#tag-filter').value==='Leica','timeline tag rendering');
+      const place=document.querySelector('#location-filter');
+      place.value='Shanghai';place.dispatchEvent(new view.Event('change',{bubbles:true}));
+      await waitFor(()=>!place.isConnected && document.querySelector('#location-filter').value==='Shanghai','timeline location rendering');
+      const input=document.querySelector('#search');
+      input.value='January early';input.dispatchEvent(new view.InputEvent('input',{bubbles:true}));
+      assert(document.querySelectorAll('[data-photo]').length===1 && document.querySelector('.photo-month').dataset.month==='2026-01','Search did not filter the monthly groups.');
+      input.value='No matching photo';input.dispatchEvent(new view.InputEvent('input',{bubbles:true}));
+      assert(!document.querySelector('.photo-month') && document.querySelector('.empty-state'),'Empty monthly results are incorrect.');
+      document.querySelector('#clear-filters').click();
+      await waitFor(()=>document.querySelectorAll('[data-photo]').length===7,'cleared timeline filters');
+      assert(view.location.hash==='#/works?view=months','Clear filters discarded the monthly view or retained a filter.');
+    })],
+    ['Capture-date refresh updates month groups without interrupting composition',()=>fixture({timeline:true},async({view,document,state})=>{
+      view.location.hash='/works?view=months';
+      await waitFor(()=>document.querySelector('.photo-month'));
+      const input=document.querySelector('#search');
+      input.value='January';input.dispatchEvent(new view.InputEvent('input',{bubbles:true}));
+      input.focus();input.value='Still composing';
+      input.dispatchEvent(new view.InputEvent('input',{bubbles:true,isComposing:true}));
+      state.records[0].taken_on='2026-03-01';
+      state.records[0].edit_version++;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>document.querySelector('[data-month="2026-03"]'));
+      assert(document.querySelector('#search')===input && document.activeElement===input,'Monthly refresh replaced or blurred search.');
+      assert(input.value==='Still composing','Monthly refresh replaced composition text.');
+      input.dispatchEvent(new view.CompositionEvent('compositionend',{bubbles:true}));
+      assert(!document.querySelector('[data-photo]'),'Composition result was not searched.');
+    })],
+    ['Missing capture dates never fall back to upload dates',()=>fixture({timeline:true,undated:true},async({view,document})=>{
+      view.location.hash='/works?view=months&order=oldest';
+      await waitFor(()=>document.querySelector('.photo-month'));
+      assert(document.querySelectorAll('.photo-month').length===1 && document.querySelector('.photo-month').dataset.month==='unspecified','Upload timestamps were used as capture dates.');
+      assert(document.querySelectorAll('[data-photo]').length===7,'Undated works were hidden.');
+      assert(document.querySelector('.photo-month-heading>span').textContent==='7 photographs','Undated count is incorrect.');
+    })],
     ['Site metadata is valid and does not invent hash-route sitemap pages',()=>fixture({},async({document})=>{
       const canonical=document.querySelector('link[rel="canonical"]').href;
       assert(canonical==='https://lijiaqi.art/','Unexpected canonical URL.');
@@ -247,19 +601,21 @@
       assert(new Set(data).size>3,'Map canvas is blank.');
     })]
   ];
+  const caseFilter=new URLSearchParams(location.search).get('case') || '';
+  const selectedCases=cases.filter(([name])=>name.includes(caseFilter));
   button.addEventListener('click',async()=>{
     button.disabled=true;
     results.replaceChildren();
     let passed=0;
-    for (const [name,check] of cases) {
+    for (const [name,check] of selectedCases) {
       status.textContent=`Running: ${name}`;
       const item=document.createElement('li');
       results.append(item);
       try { await check();passed++;item.textContent=`PASS: ${name}`; }
       catch(error) {item.textContent=`FAIL: ${name}: ${error.message}`;}
     }
-    status.textContent=`${passed}/${cases.length} passed`;
-    status.dataset.result=passed===cases.length?'pass':'fail';
+    status.textContent=selectedCases.length?`${passed}/${selectedCases.length} passed`:'No matching checks';
+    status.dataset.result=selectedCases.length && passed===selectedCases.length?'pass':'fail';
     button.disabled=false;
   });
 })();

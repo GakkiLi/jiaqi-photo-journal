@@ -1,6 +1,18 @@
 (() => {
   const storageKey = 'jiaqi-photo-language';
   const translations = {
+    'Collection view': {zh:'作品展示方式',fr:'Affichage de la collection'},
+    'Default order': {zh:'默认顺序',fr:'Ordre par défaut'},
+    'By month': {zh:'按拍摄月份',fr:'Par mois'},
+    'Date order': {zh:'时间顺序',fr:'Ordre des dates'},
+    'Newest first': {zh:'最新在前',fr:'Plus récentes'},
+    'Oldest first': {zh:'最早在前',fr:'Plus anciennes'},
+    'Date not specified': {zh:'未注明日期',fr:'Date non renseignée'},
+    'Image unavailable': {zh:'图片暂不可用',fr:'Image indisponible'},
+    'Some images are unavailable. Other photographs are still accessible.': {zh:'部分图片暂不可用，其余作品仍可浏览。',fr:'Certaines images sont indisponibles. Les autres photographies restent accessibles.'},
+    'This photograph changed in another session. Refresh the list before saving.': {zh:'这张照片已在其他窗口中修改。请先复制保留当前输入，再刷新列表后重新编辑。',fr:'Cette photographie a été modifiée dans une autre session. Conservez votre saisie, puis actualisez la liste avant de modifier à nouveau.'},
+    'Reload the website before saving. This editor is out of date.': {zh:'当前编辑器版本已过期。请先保留输入内容，再重新加载网站后编辑。',fr:'Cet éditeur est obsolète. Conservez votre saisie, puis rechargez le site avant de modifier à nouveau.'},
+    'Database update required: run supabase-edit-conflicts.sql in the Supabase SQL Editor, then refresh the list. Nothing has been saved.': {zh:'数据库需要更新：请在 Supabase SQL Editor 执行 supabase-edit-conflicts.sql，然后刷新列表。本次未保存任何修改。',fr:'Mise à jour requise : exécutez supabase-edit-conflicts.sql dans Supabase SQL Editor, puis actualisez la liste. Aucune modification enregistrée.'},
     'Retry': {zh:'重试',fr:'Réessayer'},
     'Processing photograph...': {zh:'正在处理照片……',fr:'Traitement de la photographie…'},
     'Uploading photograph...': {zh:'正在上传照片……',fr:'Envoi de la photographie…'},
@@ -155,6 +167,8 @@
     "LET'S CONNECT": {zh:'保持联系',fr:'RESTONS EN CONTACT'},
     'For collaborations, prints, or simply to say hello.': {zh:'欢迎洽谈合作、照片冲印，或只是打个招呼。',fr:'Pour collaborer, commander des tirages ou simplement dire bonjour.'},
     'Add me by WeChat ID': {zh:'可通过微信号添加我',fr:'Ajoutez-moi avec mon identifiant WeChat'},
+    'Rednote': {zh:'小红书',fr:'Rednote'},
+    'Find me by Rednote ID': {zh:'可通过小红书号搜索我',fr:'Retrouvez-moi avec mon identifiant Rednote'},
     'Perspectives': {zh:'视角',fr:'Perspectives'},
     'Tags': {zh:'标签',fr:'Tags'},
     'Recent photographs': {zh:'近期作品',fr:'Photos récentes'},

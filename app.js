@@ -101,19 +101,31 @@ async function preloadPhoto(photo, variant, priority = 'low') {
     return preloadSlide(fallback,priority);
   }
 }
+function photoMarkup(photo, variant = 'original', attributes = '') {
+  if (photo.image_error) {
+    const label = siteI18n.t('Image unavailable');
+    return `<span class="photo-unavailable" role="img" aria-label="${escapeHTML(label+': '+photo.title)}">${icon('image-off')}<span>${escapeHTML(label)}</span></span>`;
+  }
+  return `<img src="${escapeHTML(photoURL(photo,variant))}" ${variant!=='original'?`data-fallback-src="${escapeHTML(photoURL(photo))}"`:''} alt="${escapeHTML(photo.title)}" ${attributes}>`;
+}
 function route() {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
   const params = new URLSearchParams(query);
   const category = path.startsWith('/category/') ? path.split('/')[2] : 'all';
-  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',isMap:path === '/map',valid:['/','/works','/about','/admin','/map'].includes(path) || categories.some(item => item.id !== 'all' && path === `/category/${item.id}`)};
+  const isCollection = path === '/works' || categories.some(item=>item.id!=='all' && path===`/category/${item.id}`);
+  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',view:params.get('view')==='months'?'months':'default',dateOrder:params.get('order')==='oldest'?'oldest':'newest',isCollection,isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',isMap:path === '/map',valid:['/','/works','/about','/admin','/map'].includes(path) || isCollection};
 }
 function categoryName(id) { return categories.find(category => category.id === id)?.name || 'All Works'; }
-function worksHash({category=route().category,tag=route().tag,place=route().location,query=searchText}={}) {
+function worksHash({category=route().category,tag=route().tag,place=route().location,query=searchText,view=route().view,dateOrder=route().dateOrder}={}) {
   const path = category === 'all' ? '/works' : `/category/${category}`;
   const params = new URLSearchParams();
   if (tag) params.set('tag',tag);
   if (place) params.set('location',place);
   if (query) params.set('q',query);
+  if (view === 'months') {
+    params.set('view','months');
+    if (dateOrder === 'oldest') params.set('order','oldest');
+  }
   return `#${path}${params.size ? `?${params}` : ''}`;
 }
 function tagLink(tag) { return worksHash({category:'all',tag}); }
@@ -135,20 +147,61 @@ function filterOptions(key) {
   return [...counts].sort(([first],[second])=>first.localeCompare(second,undefined,{sensitivity:'base'}));
 }
 function photoCard(photo, index) {
-  return `<article class="photo-card"><button class="photo-open" data-photo="${photo.id}" aria-label="View photograph: ${escapeHTML(photo.title)}"><img src="${photoURL(photo,'thumb')}" data-fallback-src="${escapeHTML(photoURL(photo))}" alt="${escapeHTML(photo.title)}" loading="lazy" fetchpriority="low" decoding="async"><span class="image-arrow">${icon('arrow-up-right')}</span></button><div class="photo-meta"><h3>${escapeHTML(photo.title)}</h3><span>${escapeHTML(photo.date.replaceAll('-','.'))}</span></div><p class="photo-caption">${icon('map-pin')}${escapeHTML(photo.location || 'Location not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div></article>`;
+  return `<article class="photo-card"><button class="photo-open" data-photo="${photo.id}" aria-label="View photograph: ${escapeHTML(photo.title)}">${photoMarkup(photo,'thumb','loading="lazy" fetchpriority="low" decoding="async"')}<span class="image-arrow">${icon('arrow-up-right')}</span></button><div class="photo-meta"><h3>${escapeHTML(photo.title)}</h3><span>${escapeHTML(photo.date.replaceAll('-','.'))}</span></div><p class="photo-caption">${icon('map-pin')}${escapeHTML(photo.location || 'Location not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div></article>`;
 }
 function matchingPhotos({category=route().category,tag=route().tag,place=route().location,query=searchText}={}) {
   const normalizedQuery = query.trim().toLocaleLowerCase();
   return allPhotos().filter(photo => (category === 'all' || photo.category === category) && (!tag || photo.tags.includes(tag)) && (!place || photo.location === place) && (!normalizedQuery || [photo.title,photo.location,...photo.tags].join(' ').toLocaleLowerCase().includes(normalizedQuery)));
 }
 function filteredPhotos() {
-  return matchingPhotos();
+  const photos = matchingPhotos();
+  const current = route();
+  if (!current.isCollection || current.view !== 'months') return photos;
+  return photos.sort((first,second)=>{
+    const firstDate = captureDate(first);
+    const secondDate = captureDate(second);
+    if (!firstDate) return secondDate?1:0;
+    if (!secondDate) return -1;
+    return current.dateOrder==='oldest'?firstDate.localeCompare(secondDate):secondDate.localeCompare(firstDate);
+  });
+}
+function captureDate(photo) {
+  const value = String(photo.date || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return '';
+  const date = new Date(value+'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===value?value:'';
+}
+function monthLabel(month) {
+  if (!month) return siteI18n.t('Date not specified');
+  return new Intl.DateTimeFormat(siteI18n.language==='zh'?'zh-CN':siteI18n.language,{
+    year:'numeric',month:'long',timeZone:'UTC'
+  }).format(new Date(month+'-01T00:00:00Z'));
+}
+function monthlyPhotos(photos) {
+  const groups = new Map();
+  for (const photo of photos) {
+    const month = captureDate(photo).slice(0,7);
+    if (!groups.has(month)) groups.set(month,[]);
+    groups.get(month).push(photo);
+  }
+  return [...groups].map(([month,items])=>{
+    const heading = `photo-month-${month || 'unspecified'}`;
+    const label = escapeHTML(monthLabel(month));
+    return `<section class="photo-month" aria-labelledby="${heading}" data-month="${month || 'unspecified'}"><header class="photo-month-heading"><h2 id="${heading}">${month?`<time datetime="${month}">${label}</time>`:label}</h2><span>${siteI18n.countPhotos(items.length)}</span></header><div class="photo-grid">${items.map(photoCard).join('')}</div></section>`;
+  }).join('');
+}
+function collectionViewTools() {
+  const current = route();
+  const monthly = current.view==='months';
+  return `<div class="collection-view-controls"><div class="collection-view" role="group" aria-label="Collection view"><button type="button" data-collection-view="default" aria-pressed="${!monthly}">${icon('layout-grid')}<span>Default order</span></button><button type="button" data-collection-view="months" aria-pressed="${monthly}">${icon('calendar-days')}<span>By month</span></button></div>${monthly?`<label class="filter-control"><span>Date order</span><select id="date-order" aria-label="Date order"><option value="newest" ${current.dateOrder==='newest'?'selected':''}>Newest first</option><option value="oldest" ${current.dateOrder==='oldest'?'selected':''}>Oldest first</option></select></label>`:''}</div>`;
 }
 function renderGrid() {
   const photos = filteredPhotos();
   const home = route().isHome;
   const shown = home && !searchText ? photos.slice(0,6) : photos;
-  $('#photo-grid').innerHTML = shown.length ? shown.map(photoCard).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
+  const monthly = route().isCollection && route().view==='months' && shown.length>0;
+  $('#photo-grid').classList.toggle('photo-months',monthly);
+  $('#photo-grid').innerHTML = shown.length ? monthly?monthlyPhotos(shown):shown.map(photoCard).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
   const summary = $('#collection-summary');
   if (summary) {
     const current = route();
@@ -168,7 +221,7 @@ function galleryTools() {
   return `<div class="gallery-tools"><nav class="categories" aria-label="Photography categories">${categories.map(category => { const count=categoryCounts.get(category.id) || 0; const active=current.category===category.id; return count ? `<a class="category-link ${active?'active':''}" href="${worksHash({category:category.id})}" ${active?'aria-current="page"':''}>${category.name}<span>${String(count).padStart(2,'0')}</span></a>` : `<span class="category-link unavailable" aria-disabled="true" title="No matching photographs">${category.name}<span>00</span></span>`; }).join('')}</nav><div class="gallery-filters" aria-label="Additional filters"><label class="filter-control"><span>Tag</span><select id="tag-filter" aria-label="Filter by tag"><option value="">All tags</option>${tags.map(([tag,count])=>`<option value="${escapeHTML(tag)}" ${current.tag===tag?'selected':''}>${escapeHTML(tag)} (${count})</option>`).join('')}</select></label><label class="filter-control"><span>Location</span><select id="location-filter" aria-label="Filter by location"><option value="">All locations</option>${places.map(([place,count])=>`<option value="${escapeHTML(place)}" ${current.location===place?'selected':''}>${escapeHTML(place)} (${count})</option>`).join('')}</select></label></div><label class="search-box">${icon('search')}<input id="search" type="search" placeholder="Find a moment" aria-label="Search photos, tags or locations" value="${escapeHTML(searchText)}"></label></div>${hasFilters ? `<div class="active-filter"><span>Filtered by</span>${current.tag ? `<button type="button" data-remove-filter="tag"># ${escapeHTML(current.tag)} ${icon('x')}</button>` : ''}${current.location ? `<button type="button" data-remove-filter="location">${icon('map-pin')}${escapeHTML(current.location)} ${icon('x')}</button>` : ''}<button type="button" class="clear-filter" data-clear-filters>Clear all</button></div>` : ''}`;
 }
 function slideshowPhotos() {
-  return allPhotos();
+  return allPhotos().filter(photo=>!photo.image_error);
 }
 async function renderSlide(direction = 0) {
   const photos = slideshowPhotos();
@@ -275,10 +328,10 @@ function render() {
     renderGrid();
   } else if (current.isAbout) {
     $('#main').innerHTML = `<div class="page-shell"><div class="page-heading"><div><span class="eyebrow">BEHIND THE LENS</span><h1>Beyond the frame</h1></div><span class="page-index">About.</span></div><section class="about-layout"><div class="about-image"><img src="${imageURL('L1000209.jpg')}" alt="Black-and-white photograph of a bird on a wire against the sky"><span>STAY CURIOUS. KEEP WANDERING.</span></div><div class="about-copy"><span class="eyebrow">${escapeHTML(profile.english)} / PHOTO JOURNAL</span><h2>${escapeHTML(profile.name)}</h2><p>${escapeHTML(profile.bio)}</p><div class="about-info"><span>${icon('map-pin')}${escapeHTML(profile.location)}</span>${profile.email ? `<a href="mailto:${escapeHTML(profile.email)}">${icon('mail')}Get in touch</a>` : ''}</div><div class="about-stats"><div><strong>${String(allPhotos().length).padStart(2,'0')}</strong><span>Photographs</span></div><div><strong>04</strong><span>Perspectives</span></div><div><strong>${new Set(allPhotos().flatMap(photo => photo.tags)).size}</strong><span>Tags</span></div></div></div></section></div>`;
-    $('#main .page-shell').insertAdjacentHTML('beforeend', `<section class="contact-section" id="contact" tabindex="-1" aria-labelledby="contact-heading"><span class="eyebrow">LET'S CONNECT</span><h2 id="contact-heading">Get in touch</h2><p>For collaborations, prints, or simply to say hello.</p><dl class="contact-list"><div><dt>${icon('mail')}Email</dt><dd><a href="mailto:lijiaqi19941130@gmail.com">lijiaqi19941130@gmail.com</a></dd></div><div><dt>${icon('instagram')}Instagram</dt><dd><a href="https://www.instagram.com/lijiaqi1130/" target="_blank" rel="noopener noreferrer">@lijiaqi1130 ${icon('arrow-up-right')}</a></dd></div><div><dt>${icon('message-circle')}WeChat</dt><dd>lijiaqi_1130<span class="contact-hint">Add me by WeChat ID</span></dd></div></dl></section>`);
+    $('#main .page-shell').insertAdjacentHTML('beforeend', `<section class="contact-section" id="contact" tabindex="-1" aria-labelledby="contact-heading"><span class="eyebrow">LET'S CONNECT</span><h2 id="contact-heading">Get in touch</h2><p>For collaborations, prints, or simply to say hello.</p><dl class="contact-list"><div><dt>${icon('mail')}Email</dt><dd><a href="mailto:lijiaqi19941130@gmail.com">lijiaqi19941130@gmail.com</a></dd></div><div><dt>${icon('instagram')}Instagram</dt><dd><a href="https://www.instagram.com/lijiaqi1130/" target="_blank" rel="noopener noreferrer">@lijiaqi1130 ${icon('arrow-up-right')}</a></dd></div><div><dt>${icon('message-circle')}WeChat</dt><dd>lijiaqi_1130<span class="contact-hint">Add me by WeChat ID</span></dd></div><div><dt>${icon('book-open-text')}Rednote</dt><dd>5344047068<span class="contact-hint">Find me by Rednote ID</span></dd></div></dl></section>`);
   } else {
     const header = current.isHome ? `<div class="intro-line"><span><span class="dot"></span>PERSONAL ARCHIVE / VISUAL JOURNAL</span><span>The extraordinary in the everyday.</span></div><section class="hero"><img src="${imageURL('cover.png')}" alt="Black-and-white photograph of a hand silhouette and palm lines" fetchpriority="high"><div class="hero-content"><div><span class="hero-kicker">A LIFE THROUGH THE LENS</span><h1>${escapeHTML(profile.name)}<span class="hero-name-en">${escapeHTML(profile.english)}</span></h1><p class="hero-description">${escapeHTML(profile.bio.split(/\.\s/)[0] + (profile.bio.includes('. ') ? '.' : ''))}</p><span class="hero-location">${icon('map-pin')}${escapeHTML(profile.location)}<span> / </span>Street photography</span></div><div class="hero-aside"><p>Quiet moments.<br>Lasting impressions.</p><a href="#/about" class="round-link" aria-label="Read the full biography">${icon('arrow-up-right')}</a></div></div></section><div class="hero-bottom"><span>${icon('camera')} MOMENTS, NOT JUST PHOTOGRAPHS.</span><span>LEICA · PERSONAL COLLECTION</span></div><div class="section-heading"><div><span class="eyebrow">SELECTED MOMENTS</span><h2>Recent photographs<span>Moments worth pausing for</span></h2></div><a href="#/works" class="text-link">All works ${icon('arrow-up-right')}</a></div>` : `<div class="page-heading"><div><span class="eyebrow">${current.category === 'all' ? 'THE VISUAL ARCHIVE' : 'A DIFFERENT PERSPECTIVE'}</span><h1>${current.tag ? 'Moments tagged ' + escapeHTML(current.tag) : current.category === 'all' ? 'The collected moments' : categoryName(current.category)}</h1><p>${({nature:'Open skies, quiet waters, and the world beyond the city.',street:'Human moments within the rhythms of the city.',life:'Small observations from everyday life.',architecture:'Finding order between light, lines, and space.'})[current.category] || 'A conversation with the world, one frame at a time.'}</p></div><span class="page-index">${current.category === 'all' ? '01' : '0' + categories.findIndex(category => category.id === current.category)}</span></div>`;
-    $('#main').innerHTML = `<div class="page-shell">${header}<section aria-label="Photographs">${galleryTools()}<div class="photo-grid" id="photo-grid"></div>${!current.isHome ? '<p class="collection-summary" id="collection-summary"></p>' : ''}</section>${current.isHome ? `<section class="journal-band"><div><span class="band-icon">${icon('sprout')}</span><div><h3>Slow down. Look closer.</h3><p>Photography, everyday life, and the person behind the lens.</p></div></div><a class="text-link" href="#/about">About Jiaqi ${icon('arrow-up-right')}</a></section>` : ''}</div>`;
+    $('#main').innerHTML = `<div class="page-shell">${header}<section aria-label="Photographs">${galleryTools()}${current.isCollection?collectionViewTools():''}<div class="photo-grid" id="photo-grid"></div>${!current.isHome ? '<p class="collection-summary" id="collection-summary"></p>' : ''}</section>${current.isHome ? `<section class="journal-band"><div><span class="band-icon">${icon('sprout')}</span><div><h3>Slow down. Look closer.</h3><p>Photography, everyday life, and the person behind the lens.</p></div></div><a class="text-link" href="#/about">About Jiaqi ${icon('arrow-up-right')}</a></section>` : ''}</div>`;
     renderGrid();
   }
   icons();
@@ -297,7 +350,7 @@ function showPhoto(id, keepList = false) {
   activePhotoId = id;
   if (!keepList) detailList = filteredPhotos().map(item => item.id);
   const index = detailList.indexOf(id);
-  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><img src="${photoURL(photo)}" alt="${escapeHTML(photo.title)}">${detailList.length > 1 ? `<button class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button><button class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : ''}</div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')} &nbsp; ${categoryName(photo.category)}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div><p class="source-label">Personal collection · ${photo.image ? 'Leica_Photo' : 'Cloud photographs'}</p></div></div>`;
+  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image">${photoMarkup(photo)}${detailList.length > 1 ? `<button class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button><button class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : ''}</div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')} &nbsp; ${categoryName(photo.category)}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div><p class="source-label">Personal collection · ${photo.image ? 'Leica_Photo' : 'Cloud photographs'}</p></div></div>`;
   icons();
   siteI18n.apply($('#photo-dialog'));
   if (!$('#photo-dialog').open) $('#photo-dialog').showModal();
@@ -344,6 +397,11 @@ document.addEventListener('pointerup',event=>{
   renderSlide(direction);
 });
 document.addEventListener('click', async event => {
+  const collectionView = event.target.closest('[data-collection-view]');
+  if (collectionView) {
+    location.hash = worksHash({view:collectionView.dataset.collectionView});
+    return;
+  }
   const contactLink = event.target.closest('[data-contact]');
   if (contactLink && location.hash === contactLink.getAttribute('href')) {
     event.preventDefault();
@@ -362,21 +420,55 @@ document.addEventListener('click', async event => {
   if (tag) $('#photo-dialog').close();
   const removeFilter = event.target.closest('[data-remove-filter]');
   if (removeFilter) location.hash = removeFilter.dataset.removeFilter === 'tag' ? worksHash({tag:''}) : worksHash({place:''});
-  if (event.target.closest('#clear-filters,[data-clear-filters]')) { searchText = ''; if (location.hash === '#/works') render(); else location.hash = '/works'; }
+  if (event.target.closest('#clear-filters,[data-clear-filters]')) {
+    searchText = '';
+    const target = worksHash({category:'all',tag:'',place:'',query:''});
+    if (location.hash === target) render(); else location.hash = target;
+  }
 });
-function updateSearch(event) {
-  if (event.target.id !== 'search' || event.isComposing) return;
-  searchText = event.target.value;
+function refreshGalleryTools() {
+  if (!$('#search')) return;
   const template = document.createElement('template');
   template.innerHTML = galleryTools();
   for (const selector of ['.categories','.gallery-filters']) {
-    $(`#main ${selector}`).replaceWith($(selector,template.content));
+    const current = $(`#main ${selector}`);
+    if (!current.contains(document.activeElement)) current.replaceWith($(selector,template.content));
   }
+  siteI18n.apply($('#main .gallery-tools'));
+}
+function refreshPublicView(changed) {
+  if (changed) {
+    if ($('#search') && $('#photo-grid')) {
+      refreshGalleryTools();
+      renderGrid();
+    } else render();
+    return;
+  }
+  for (const button of document.querySelectorAll('[data-photo]')) {
+    const photo = allPhotos().find(item=>item.id===button.dataset.photo);
+    const image = button.querySelector('img');
+    if (!photo || !image || photo.image_error) continue;
+    const source = photoURL(photo,'thumb');
+    if (image.getAttribute('src')!==source) image.src=source;
+    image.dataset.fallbackSrc=photoURL(photo);
+  }
+  const detail = $('#photo-detail img');
+  const active = allPhotos().find(photo=>photo.id===activePhotoId);
+  if ($('#photo-dialog').open && detail && active && detail.getAttribute('src')!==photoURL(active)) detail.src=photoURL(active);
+}
+function updateSearch(event) {
+  if (event.target.id !== 'search' || event.isComposing) return;
+  searchText = event.target.value;
+  refreshGalleryTools();
   renderGrid();
 }
 $('#main').addEventListener('input',updateSearch);
 $('#main').addEventListener('compositionend',updateSearch);
+$('#main').addEventListener('focusout',event=>{
+  if (event.target.closest('.gallery-filters')) queueMicrotask(refreshGalleryTools);
+});
 $('#main').addEventListener('change',event => {
+  if (event.target.id === 'date-order') location.hash = worksHash({dateOrder:event.target.value});
   if (event.target.id === 'tag-filter') location.hash = worksHash({tag:event.target.value});
   if (event.target.id === 'location-filter') location.hash = worksHash({place:event.target.value});
 });

@@ -58,27 +58,27 @@ const cloud = (() => {
     return result;
   }
   async function withImages(api, records) {
-    const originals = new Set(records.filter(row=>row.storage_path).map(row=>row.storage_path));
     const paths = records.filter(row=>row.storage_path).flatMap(row=>row.image_variants ? [row.storage_path,variantPath(row.storage_path,'thumb'),variantPath(row.storage_path,'display')] : [row.storage_path]);
     const urls = new Map();
     for (let index = 0; index < paths.length; index += 100) {
-      const {data,error} = api ? await api.storage.from(bucket).createSignedUrls(paths.slice(index,index+100),300) : {
-        data:(await publicRequest(`/storage/v1/object/sign/${bucket}`,{paths:paths.slice(index,index+100),expiresIn:300}))
-          .map(item=>({...item,signedUrl:item.signedURL ? projectURL+'/storage/v1'+item.signedURL : ''}))
-      };
-      fail(error);
-      for (const item of data) {
-        if (item.error || !item.signedUrl) {
-          if (originals.has(item.path)) throw new Error('Unable to load image: ' + item.path);
-          continue;
+      try {
+        const {data,error} = api ? await api.storage.from(bucket).createSignedUrls(paths.slice(index,index+100),300) : {
+          data:(await publicRequest(`/storage/v1/object/sign/${bucket}`,{paths:paths.slice(index,index+100),expiresIn:300}))
+            .map(item=>({...item,signedUrl:item.signedURL ? projectURL+'/storage/v1'+item.signedURL : ''}))
+        };
+        fail(error);
+        for (const item of data) {
+          if (!item.error && item.signedUrl) urls.set(item.path,item.signedUrl);
         }
-        urls.set(item.path,item.signedUrl);
+      } catch (error) {
+        console.warn('An image URL batch is unavailable:',error);
       }
     }
     return records.map(row => ({
       ...row,image:row.bundled_filename || '',url:urls.get(row.storage_path) || '',
       thumbnail_url:urls.get(variantPath(row.storage_path,'thumb')) || '',
       display_url:urls.get(variantPath(row.storage_path,'display')) || '',
+      image_error:Boolean(row.storage_path && !urls.has(row.storage_path)),
       date:row.taken_on || '',created:Date.parse(row.created_at)
     }));
   }
@@ -86,18 +86,23 @@ const cloud = (() => {
     const version = ++loadVersion;
     const published = await withImages(null,await rows(null));
     if (version !== loadVersion) return;
+    const metadata = records=>JSON.stringify(records.map(({url,thumbnail_url,display_url,...photo})=>photo));
+    const changed = metadata(publicRows)!==metadata(published);
     publicRows = published;
-    status('');
+    status(published.some(photo=>photo.image_error)?siteI18n.t('Some images are unavailable. Other photographs are still accessible.'):'',published.some(photo=>photo.image_error));
     if (!route().isAdmin) {
       const openPhoto = $('#photo-dialog').open ? activePhotoId : null;
-      render();
-      if (openPhoto && allPhotos().some(photo => photo.id === openPhoto)) showPhoto(openPhoto);
-      else if (openPhoto) $('#photo-dialog').close();
+      refreshPublicView(changed);
+      if (openPhoto && !allPhotos().some(photo => photo.id === openPhoto)) $('#photo-dialog').close();
+      else if (openPhoto && changed) showPhoto(openPhoto);
     }
     if (includeAdmin && isAdmin()) {
       const administrator = user.id;
       const managed = await withImages(client,await rows(client));
-      if (version === loadVersion && user?.id === administrator) adminRows = managed;
+      if (version === loadVersion && user?.id === administrator) {
+        adminRows = managed;
+        if (managed.some(photo=>photo.image_error)) status(siteI18n.t('Some images are unavailable. Other photographs are still accessible.'),true);
+      }
     }
   }
   async function recover() {
@@ -119,6 +124,7 @@ const cloud = (() => {
       <label>Tags (comma separated)<input name="tags" maxlength="480" value="${escapeHTML(photo.tags.join(', '))}"></label>
       ${siteLocations.markup(photo,adminRows)}
       <label>Date taken<input name="taken_on" type="date" value="${escapeHTML(photo.date)}"></label>
+      <input name="expected_edit_version" type="hidden" value="${escapeHTML(photo.edit_version ?? '')}">
       <details class="admin-order-advanced"><summary>Advanced ordering</summary><label>Display order (lower comes first)<input name="sort_order" type="number" step="1" min="-2147483648" max="2147483647" required value="${photo.sort_order}"></label><input name="expected_sort_order" type="hidden" value="${photo.sort_order}"><p id="order-status" role="status"></p></details>
       <label class="admin-check"><input name="published" type="checkbox" ${photo.published?'checked':''}>Published (visible in the public collection)</label>
       ${photo.bundled_filename ? '<p>Unpublishing removes this work from galleries, search and the collection carousel, but its image file remains accessible by direct URL on Netlify. Permanent deletion is not available here.</p>' : ''}
@@ -131,7 +137,7 @@ const cloud = (() => {
       const label=direction==='up'?'Move up':'Move down';
       return `<button type="button" class="icon-button" data-admin-action="move-${direction}" data-order-id="${escapeHTML(row.id)}" data-order-boundary="${boundary}" ${boundary?'disabled':''} aria-label="${escapeHTML(siteI18n.t(label)+': '+row.title)}" title="${label}">${icon(direction==='up'?'arrow-up':'arrow-down')}</button>`;
     };
-    return `<article class="admin-item"><img src="${escapeHTML(photoURL(row,'thumb'))}" data-fallback-src="${escapeHTML(photoURL(row))}" alt="${escapeHTML(row.title)}" loading="lazy" decoding="async"><div><h3>${escapeHTML(row.title)}</h3><p><span>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'}</span> · <span>${escapeHTML(categoryName(row.category))}</span> · <span>Order</span> ${row.sort_order}</p><p class="admin-location">${escapeHTML(row.location)}</p><div class="admin-order-controls"><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button>${moveButton('up',index===0)}${moveButton('down',index===adminRows.length-1)}</div></div></article>`;
+    return `<article class="admin-item">${photoMarkup(row,'thumb','loading="lazy" decoding="async"')}<div><h3>${escapeHTML(row.title)}</h3><p><span>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'}</span> · <span>${escapeHTML(categoryName(row.category))}</span> · <span>Order</span> ${row.sort_order}</p><p class="admin-location">${escapeHTML(row.location)}</p><div class="admin-order-controls"><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button>${moveButton('up',index===0)}${moveButton('down',index===adminRows.length-1)}</div></div></article>`;
   }
   function formSnapshot() {
     return JSON.stringify([...$('#main').querySelectorAll('#cloud-edit input,#cloud-edit select,#cloud-upload input,#cloud-upload select')].map(input=>[
@@ -212,11 +218,21 @@ const cloud = (() => {
     if (error && ['PGRST202','42883'].includes(error.code)) {
       throw new Error(siteI18n.t('Database update required: run supabase-ordering.sql in the Supabase SQL Editor, then retry. Nothing has been saved.'));
     }
-    if (error?.message==='The order changed in another session. Refresh the list before saving.') {
+    if (['The order changed in another session. Refresh the list before saving.',
+      'This photograph changed in another session. Refresh the list before saving.',
+      'Reload the website before saving. This editor is out of date.'].includes(error?.message)) {
       throw new Error(siteI18n.t(error.message));
     }
     fail(error);
     return data;
+  }
+  async function requireEditSchema() {
+    const hint = 'Database update required: run supabase-edit-conflicts.sql in the Supabase SQL Editor, then refresh the list. Nothing has been saved.';
+    const {error} = await client.from('portfolio_photos').select('edit_version').limit(0);
+    if (error && ['42703','PGRST204'].includes(error.code)) throw new Error(siteI18n.t(hint));
+    fail(error);
+    const check = await orderRequest('check');
+    if (check?.version !== 2) throw new Error(siteI18n.t(hint));
   }
   async function requireLocationSchema() {
     const {error}=await client.from('portfolio_photos').select('location_status,location_latitude,location_longitude').limit(0);
@@ -273,7 +289,7 @@ const cloud = (() => {
     // Fetch raw database rows: expiring image URLs and UI caches are not backups.
     const records = await rows(client);
     requireAdmin();
-    const fields = ['id','title','category','tags','location','location_status','location_latitude','location_longitude','taken_on','bundled_filename','storage_path','image_variants','published','sort_order','created_at'];
+    const fields = ['id','title','category','tags','location','location_status','location_latitude','location_longitude','taken_on','bundled_filename','storage_path','image_variants','published','sort_order','edit_version','created_at'];
     const exportedAt = new Date().toISOString();
     const backup = {
       format:'jiaqi-photo-journal-metadata',
@@ -360,15 +376,21 @@ const cloud = (() => {
   async function save(values) {
     requireAdmin();
     await requireLocationSchema();
+    await requireEditSchema();
     const photo = adminRows.find(row=>row.id===selectedId);
     if (!photo) throw new Error('Select a photograph first.');
     const tags = [...new Set(values.get('tags').split(/[,，、;；\n#]+/).map(tag=>tag.trim()).filter(Boolean))];
     const title = values.get('title').trim();
     const order = Number(values.get('sort_order'));
     const expectedOrder=Number(values.get('expected_sort_order'));
+    const expectedVersion=Number(values.get('expected_edit_version'));
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+      throw new Error(siteI18n.t('Reload the website before saving. This editor is out of date.'));
+    }
     if (!title || title.length>80 || tags.length>12 || tags.join(',').length>480 ||
       !Number.isInteger(order) || !Number.isInteger(expectedOrder) || order < -2147483648 || order > 2147483647) throw new Error('Check the title, order and tags (up to 12 tags, 480 characters total).');
     const data=await orderRequest('save',{p_photo_id:photo.id,p_order:order,p_expected_order:expectedOrder,p_photo:{
+      expected_edit_version:expectedVersion,
       title,category:values.get('category'),tags,...siteLocations.values(values),
       taken_on:values.get('taken_on') || null,
       published:values.get('published')==='on'

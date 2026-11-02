@@ -55,7 +55,24 @@
 :root .map-marker:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 :root .slide-stage{touch-action:pan-y pinch-zoom}
 :root .tag{display:inline-flex;align-items:center;min-height:24px}
+:root .photo-unavailable{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:100%;height:100%;min-height:0;background:var(--line);color:var(--muted);font-size:12px;padding:8px;text-align:center;overflow-wrap:anywhere}
+:root .photo-unavailable svg{width:24px;height:24px;flex-shrink:0}
+:root .admin-item>.photo-unavailable{min-height:0;height:80px;font-size:10px}
+:root .detail-image>.photo-unavailable{min-height:280px}
+:root .collection-view-controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:0 0 28px}
+:root .collection-view{display:inline-flex;max-width:100%;border:1px solid var(--line)}
+:root .collection-view button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:8px 12px;border:0;border-radius:0;background:transparent;color:var(--muted);font-size:11px}
+:root .collection-view button svg{width:15px;height:15px;flex-shrink:0}
+:root .collection-view button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+:root .collection-view button:focus-visible{outline:2px solid var(--ink);outline-offset:3px;position:relative;z-index:1}
+:root .photo-grid.photo-months{display:block}
+:root .photo-month+.photo-month{margin-top:42px}
+:root .photo-month-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;border-top:1px solid var(--line);padding:18px 0;margin-bottom:8px}
+:root .photo-month-heading h2{margin:0;font:400 18px/1.5 var(--sans);overflow-wrap:anywhere}
+:root .photo-month-heading>span{flex-shrink:0;color:var(--muted);font-size:11px}
 @media(max-width:700px){
+	:root .collection-view button{min-height:44px;font-size:12px;padding:8px 10px}
+	:root .photo-month-heading h2{font-size:16px}
 	:root .site-header{height:auto;min-height:124px;padding-top:16px;row-gap:12px}
 	:root .site-header nav{height:44px;gap:20px}
 	:root .site-header nav a{height:44px;padding-top:12px;font-size:12px}
