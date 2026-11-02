@@ -11,6 +11,28 @@
       {id:'test-draft',title:'Private draft',category:'life',tags:[],location:'',taken_on:null,bundled_filename:'L1000014.jpg',published:false,sort_order:30}
     ].map(record=>({...record,edit_version:1}));
     state.records=records;
+    if (options.countryPlaces || options.countryEdgeCases) {
+      const base=records[0];
+      state.placeSpecs=options.countryEdgeCases?[
+        ['Shanghai',1],['Compiègne',1],['Hangzhou，浙江，中国',1],
+        ['Busan, Republic of Korea',1],['A very long district <img src=x onerror=alert(1)>, France',1],
+        ['Studio, District',1],['My studio',1]
+      ]:[
+        ['Dongying, Shandong Province, China',1],['Shanghai, China',6],['Hangzhou, Zhejiang, China',3],
+        ['Kyoto, Kyoto Prefecture, Japan',7],['Arashiyama, Kyoto, Kyoto Prefecture, Japan',2],
+        ['Seoul, South Korea',1],['Compiègne, Hauts-de-France, France',2],['Osaka, Osaka Prefecture, Japan',14],
+        ['Dunhuang, Gansu Province, China',5],['Wuzhen, Jiaxing, Zhejiang, China',2],
+        ["Marseille, Provence-Alpes-Côte d'Azur, France",1],['Nice, Provence-Alpes-Côte d\'Azur, France',1],
+        ['Wuxi, Jiangsu Province, China',2],['Hiroshima, Hiroshima Prefecture, Japan',1],
+        ['Xinchang, Shaoxing, Zhejiang, China',2],['Yandangshan, Wenzhou, Zhejiang, China',5]
+      ];
+      records.splice(0,records.length,...state.placeSpecs.flatMap(([location,count],placeIndex)=>
+        Array.from({length:count},(_,photoIndex)=>({...base,id:`country-${placeIndex}-${photoIndex}`,
+          location,sort_order:placeIndex*100+photoIndex}))));
+      records.push({...base,id:'country-draft',location:'Private city, France',published:false,sort_order:9000});
+      records.push({...base,id:'country-pending',location:'Pending city, Japan',location_status:'pending',
+        location_latitude:null,location_longitude:null,sort_order:9010});
+    }
     if (options.timeline) {
       const base=records[0];
       records.splice(0,records.length,...[
@@ -591,6 +613,76 @@
       assert(!sitemap.querySelector('parsererror'),'Sitemap XML is invalid.');
       const urls=[...sitemap.getElementsByTagNameNS('*','loc')].map(element=>element.textContent.trim());
       assert(urls.length===1 && urls[0]===canonical,'Sitemap includes unsupported routes.');
+    })],
+    ['Country groups keep all sixteen exact location links, totals and alphabetical rows',()=>fixture({countryPlaces:true},async({view,document,state})=>{
+      view.location.hash='/map';
+      await waitFor(()=>document.querySelectorAll('.map-place-link').length===16,'country location links');
+      assert(document.querySelectorAll('.map-country-group').length===4,'Country group count is incorrect.');
+      assert(document.querySelectorAll('.map-marker').length===16,'Grouping changed the map markers.');
+      const widths=[...document.querySelectorAll('.map-place-link')].map(link=>link.getBoundingClientRect().width);
+      assert(Math.max(...widths)-Math.min(...widths)<1,'Country groups use inconsistent column widths.');
+      for (const [code,total] of [['CN',26],['FR',4],['JP',24],['KR',1]]) {
+        const group=document.querySelector(`[data-country="${code}"]`);
+        assert(group?.querySelector('.map-country-total').textContent===`${total} photograph${total===1?'':'s'}`,'Country total is incorrect: '+code);
+        const names=[...group.querySelectorAll('.map-place-name')].map(element=>element.textContent);
+        const sorted=[...names].sort(new Intl.Collator('en',{sensitivity:'base'}).compare);
+        assert(JSON.stringify(names)===JSON.stringify(sorted),'Locations are not alphabetized within '+code);
+      }
+      for (const link of document.querySelectorAll('.map-place-link')) {
+        const name=link.querySelector('.map-place-name').textContent;
+        const expected=state.placeSpecs.find(([location])=>location===name);
+        assert(expected,'A location name was rewritten.');
+        assert(link.querySelector('.map-place-count').textContent===`${expected[1]} photograph${expected[1]===1?'':'s'}`,'Location count is incorrect.');
+        const params=new URLSearchParams(new URL(link.href).hash.split('?')[1]);
+        assert(params.get('location')===name,'A country group changed an exact location URL.');
+      }
+      assert(!document.querySelector('.map-place-list').textContent.includes('Private city'),'Draft location was exposed.');
+      assert(!document.querySelector('.map-place-list').textContent.includes('Pending city'),'Pending location was exposed.');
+      const link=document.querySelector('[data-country="FR"] .map-place-link');
+      const location=link.querySelector('.map-place-name').textContent;
+      view.location.hash=link.getAttribute('href');
+      await waitFor(()=>document.querySelector('#photo-grid'),'location-filtered works');
+      assert(document.querySelector('#location-filter').value===location,'Location navigation did not restore the exact filter.');
+    })],
+    ['Country groups localize country names without rewriting places or guessing unknown countries',()=>fixture({countryEdgeCases:true},async({view,document})=>{
+      view.location.hash='/map';
+      await waitFor(()=>document.querySelectorAll('.map-place-link').length===7,'edge-case countries');
+      assert(document.querySelector('[data-country="CN"] .map-country-total').textContent==='2 photographs','Saved presets or Chinese country names were not recognized.');
+      assert(document.querySelector('[data-country="FR"] .map-country-total').textContent==='2 photographs','Accented preset or full country name was not recognized.');
+      assert(document.querySelector('[data-country="KR"]'),'Country alias was not recognized.');
+      assert(document.querySelector('.map-country-group:last-child').dataset.country==='unspecified','Unknown countries are not grouped last.');
+      assert(document.querySelector('[data-country="unspecified"] .map-country-total').textContent==='2 photographs','Unknown locations were assigned a guessed country.');
+      assert(!document.querySelector('.map-place-list img'),'A location name was parsed as HTML.');
+      for (const [language,china,korea,unknown] of [
+        ['en','China','South Korea','Country not specified'],['zh','中国','韩国','未注明国家'],['fr','Chine','Corée du Sud','Pays non renseigné']
+      ]) {
+        view.siteI18n.set(language);
+        await waitFor(()=>document.querySelector('[data-country="CN"] h2')?.textContent===china,'localized country heading');
+        assert(document.querySelector('[data-country="KR"] h2').textContent===korea,'Korean country heading was not localized.');
+        assert(document.querySelector('[data-country="unspecified"] h2').textContent===unknown,'Unknown-country heading was not localized.');
+        assert(document.querySelector('.map-place-list').textContent.includes('Hangzhou，浙江，中国'),'Place metadata was translated or rewritten.');
+      }
+    })],
+    ['Country groups keep mobile rows readable and unchanged refresh preserves map zoom',()=>fixture({countryPlaces:true},async({view,document,state})=>{
+      view.location.hash='/map';
+      await waitFor(()=>document.querySelectorAll('.map-place-link').length===16,'mobile country groups');
+      view.frameElement.style.width='320px';
+      const list=document.querySelector('#map-place-list');
+      assert(document.documentElement.scrollWidth<=view.innerWidth,'Grouped list overflows the mobile viewport.');
+      for (const link of list.querySelectorAll('.map-place-link')) {
+        const name=link.querySelector('.map-place-name').getBoundingClientRect();
+        const count=link.querySelector('.map-place-count').getBoundingClientRect();
+        assert(name.right<=count.left+1,'Location text overlaps its count.');
+        assert(link.getBoundingClientRect().height>=44,'Location link lost its touch target.');
+      }
+      document.querySelector('[data-map-zoom="in"]').click();
+      const svg=document.querySelector('#world-map');
+      const bounds=svg.getAttribute('viewBox');
+      const previous=state.reads;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.reads>previous && document.querySelector('#cloud-status').textContent==='','country-list refresh');
+      assert(document.querySelector('#map-place-list')===list,'Unchanged refresh rebuilt the country list.');
+      assert(svg.getAttribute('viewBox')===bounds,'Unchanged country data reset zoom.');
     })],
     ['Land-only map keeps oceans transparent, theme colors correct and dimensions stable',()=>fixture({cachedMapBackground:true},async({view,document,state})=>{
       view.location.hash='/map';

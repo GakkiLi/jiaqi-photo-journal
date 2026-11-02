@@ -200,11 +200,19 @@
 :root .map-empty[hidden]{display:none}
 :root .map-error{fill:var(--muted);font:14px var(--sans)}
 :root .map-credit{margin:12px 0 0;text-align:right;color:var(--muted);font-size:10px}
-:root .map-place-list{display:flex;flex-wrap:wrap;gap:0 22px;padding:10px 0;border-bottom:1px solid var(--line)}
-:root .map-place-link{display:inline-flex;align-items:center;gap:8px;padding:8px 0;color:var(--ink);font-size:11px}
+:root .map-place-list{display:grid;gap:28px;padding:24px 0;border-bottom:1px solid var(--line)}
+:root .map-country-group{min-width:0}
+:root .map-country-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:4px}
+:root .map-country-heading h2{margin:0;font:400 16px/1.5 var(--sans);overflow-wrap:anywhere}
+:root .map-country-total{flex-shrink:0;color:var(--muted);font-size:11px}
+:root .map-country-places{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:0 28px;list-style:none;padding:0;margin:0}
+:root .map-country-places li{min-width:0}
+:root .map-place-link{display:grid;grid-template-columns:7px minmax(0,1fr) auto;align-items:start;gap:10px;width:100%;min-height:44px;padding:12px 0;color:var(--ink);font-size:11px;line-height:1.6}
 :root .map-place-link:hover{text-decoration:underline;text-underline-offset:4px}
+:root .map-place-name{min-width:0;overflow-wrap:anywhere}
 :root .map-place-link>span:last-child{color:var(--muted);font-size:10px}
-:root .map-place-dot{width:7px;height:7px;border-radius:50%;background:var(--ink);flex:0 0 auto}
+:root .map-place-count{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+:root .map-place-dot{width:7px;height:7px;border-radius:50%;background:var(--ink);margin-top:5px}
 @keyframes photo-reveal{from{opacity:.35}to{opacity:1}}
 @media(max-width:1000px){:root .site-header nav{gap:30px}:root .home-statement{gap:20px 40px}:root .about-layout{gap:5%}:root .photo-grid{gap:35px 22px}}
 @media(max-width:700px){

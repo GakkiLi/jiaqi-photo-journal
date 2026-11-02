@@ -1,6 +1,7 @@
 (() => {
   const storageKey = 'jiaqi-photo-language';
   const translations = {
+    'Country not specified': {zh:'未注明国家',fr:'Pays non renseigné'},
     'Collection view': {zh:'作品展示方式',fr:'Affichage de la collection'},
     'Default order': {zh:'默认顺序',fr:'Ordre par défaut'},
     'By month': {zh:'按拍摄月份',fr:'Par mois'},
