@@ -1,5 +1,5 @@
 (() => {
-  const topologyURL = 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json';
+  const topologyURL = 'https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json';
   const cachePrefix = 'jiaqi-map-location:';
   const cityCoordinates = {
     'shanghai':[31.2304,121.4737],'xinzhuang':[31.111,121.381],
@@ -19,6 +19,7 @@
     'istanbul':[41.0082,28.9784],'moscow':[55.7558,37.6173]
   };
   let renderId = 0;
+  let libraryRequest;
   let topologyRequest;
   let mapResizeObserver;
   let redrawActiveMap=()=>{};
@@ -99,12 +100,42 @@
     saveCoordinates(location,coordinates);
     return coordinates;
   }
+  async function loadLibraries() {
+    if (!libraryRequest) {
+      libraryRequest = (async()=>{
+        for (const [filename,available] of [
+          ['d3-array-3.2.4.min.js',()=>globalThis.d3?.sum],
+          ['d3-geo-3.1.1.min.js',()=>globalThis.d3?.geoNaturalEarth1],
+          ['d3-selection-3.0.0.min.js',()=>globalThis.d3?.select],
+          ['topojson-client-3.1.0.min.js',()=>globalThis.topojson?.merge]
+        ]) {
+          if (available()) continue;
+          await new Promise((resolve,reject)=>{
+            const script = document.createElement('script');
+            const finish = error=>{
+              clearTimeout(timer);
+              script.onload = script.onerror = null;
+              if (error) { script.remove(); reject(error); }
+              else resolve();
+            };
+            const timer = setTimeout(()=>finish(new Error('Map libraries did not load.')),15000);
+            script.src = `vendor/${filename}`;
+            script.onload = ()=>finish(available()?null:new Error('Map libraries did not load.'));
+            script.onerror = ()=>finish(new Error('Map libraries did not load.'));
+            document.head.append(script);
+          });
+        }
+      })().catch(error=>{libraryRequest = null; throw error;});
+    }
+    return libraryRequest;
+  }
   async function loadTopology() {
+    await loadLibraries();
     if (!topologyRequest) {
       topologyRequest = fetch(topologyURL,{signal:AbortSignal.timeout(15000)}).then(response=>{
         if (!response.ok) throw new Error(`Map data failed to load (${response.status}).`);
         return response.json();
-      });
+      }).catch(error=>{topologyRequest = null; throw error;});
     }
     return topologyRequest;
   }
@@ -309,7 +340,6 @@
     }
     empty.hidden = locations.size > 0;
     try {
-      if (!globalThis.d3 || !globalThis.topojson) throw new Error('Map libraries did not load.');
       const topology = await loadTopology();
       if (currentRender !== renderId || !svg.isConnected) return;
       const geometries = topology.objects.countries.geometries.filter(country=>country.id !== '010');

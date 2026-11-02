@@ -1,0 +1,18 @@
+# Vendored browser dependencies
+
+These unmodified, version-pinned distributions are served from this site.
+Keep the accompanying licenses when deploying or updating them.
+
+| Package | Version | Upstream |
+| --- | --- | --- |
+| lucide | 0.468.0 | https://www.npmjs.com/package/lucide/v/0.468.0 |
+| @supabase/supabase-js | 2.57.4 | https://www.npmjs.com/package/@supabase/supabase-js/v/2.57.4 |
+| d3-array | 3.2.4 | https://www.npmjs.com/package/d3-array/v/3.2.4 |
+| d3-geo | 3.1.1 | https://www.npmjs.com/package/d3-geo/v/3.1.1 |
+| d3-selection | 3.0.0 | https://www.npmjs.com/package/d3-selection/v/3.0.0 |
+| topojson-client | 3.1.0 | https://www.npmjs.com/package/topojson-client/v/3.1.0 |
+
+Sources: `https://cdn.jsdelivr.net/npm/<package>@<version>/<distribution>`.
+The map libraries are loaded sequentially on demand; d3-geo depends on d3-array.
+Google Fonts, Supabase APIs, Photon search, and world-atlas map data still use
+external services. Vendoring executable scripts does not make the site offline.

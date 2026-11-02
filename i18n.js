@@ -1,6 +1,13 @@
 (() => {
   const storageKey = 'jiaqi-photo-language';
   const translations = {
+    'Retry': {zh:'重试',fr:'Réessayer'},
+    'Processing photograph...': {zh:'正在处理照片……',fr:'Traitement de la photographie…'},
+    'Uploading photograph...': {zh:'正在上传照片……',fr:'Envoi de la photographie…'},
+    'Saving private draft...': {zh:'正在保存私有草稿……',fr:'Enregistrement du brouillon privé…'},
+    'Generating previews...': {zh:'正在生成预览图……',fr:'Création des aperçus…'},
+    'Loading published photographs...': {zh:'正在加载已发布照片……',fr:'Chargement des photographies publiées…'},
+    'Cloud photographs could not refresh. Please retry.': {zh:'照片刷新失败，请重试。',fr:'Impossible d’actualiser les photographies. Veuillez réessayer.'},
     'Change language': {zh:'切换语言',fr:'Changer de langue'},
     'Main navigation': {zh:'主导航',fr:'Navigation principale'},
     'Home': {zh:'首页',fr:'Accueil'},
@@ -272,6 +279,10 @@
     apply();
     window.dispatchEvent(new CustomEvent('languagechange',{detail:{language}}));
   }
+  function closeMenu() {
+    document.querySelector('#language-menu').hidden = true;
+    document.querySelector('#language-toggle').setAttribute('aria-expanded','false');
+  }
   document.addEventListener('click',event=>{
     const toggle = event.target.closest('#language-toggle');
     const option = event.target.closest('[data-language]');
@@ -279,14 +290,38 @@
     if (toggle) {
       menu.hidden = !menu.hidden;
       toggle.setAttribute('aria-expanded',String(!menu.hidden));
+      if (!menu.hidden) menu.querySelector('[aria-checked="true"]').focus();
     } else if (option) {
       set(option.dataset.language);
-      menu.hidden = true;
-      document.querySelector('#language-toggle').setAttribute('aria-expanded','false');
+      closeMenu();
+      document.querySelector('#language-toggle').focus();
     } else if (menu && !menu.hidden && !event.target.closest('.language-control')) {
-      menu.hidden = true;
-      document.querySelector('#language-toggle').setAttribute('aria-expanded','false');
+      closeMenu();
     }
+  });
+  document.addEventListener('keydown',event=>{
+    const menu = document.querySelector('#language-menu');
+    const toggle = document.querySelector('#language-toggle');
+    const options = [...menu.querySelectorAll('[data-language]')];
+    if (event.target === toggle && ['ArrowDown','ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      menu.hidden = false;
+      toggle.setAttribute('aria-expanded','true');
+      options[event.key==='ArrowDown'?0:options.length-1].focus();
+    } else if (!menu.hidden && event.key === 'Escape') {
+      event.preventDefault();
+      closeMenu();
+      toggle.focus();
+    } else if (menu.contains(event.target) && ['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
+      event.preventDefault();
+      const current = options.indexOf(event.target);
+      const next = event.key==='Home'?0:event.key==='End'?options.length-1:
+        (current + (event.key==='ArrowDown'?1:-1) + options.length) % options.length;
+      options[next].focus();
+    }
+  });
+  document.addEventListener('focusin',event=>{
+    if (!event.target.closest('.language-control')) closeMenu();
   });
   window.siteI18n = {apply,set,t,countPhotos,locationLabel,get language(){return language;}};
 })();

@@ -2,6 +2,24 @@
 
 Open `index.html` in a modern browser. No Node.js installation or build step is required.
 
+## Reliability and Verification
+
+- Unsaved upload/edit forms are preserved when switching languages. Leaving administration asks before discarding changes; navigation is blocked during an active operation. Reloading or closing a dirty/busy page requests the browser's native warning. This is not autosave, and browsers may suppress unload warnings, particularly on mobile.
+- Public photographs load independently of administrator session initialization. A failed initial public request offers Retry; periodic refresh, returning to a visible tab, and reconnecting can retry without reloading. Failed administrator-list reads do not discard successfully loaded public content. Bundled defaults are still never used as a fallback for unpublished works.
+- Executable third-party libraries are served from `vendor/` at fixed versions with licenses. D3 and TopoJSON load only for the public map or administrator location previews. Failed library/topology requests can be retried on a subsequent map visit. Deploy the entire `vendor` directory.
+- `_headers` configures Netlify CSP and other security headers. Local file previews and a basic static HTTP server do not apply this file. After deployment, check the actual response headers and browser console, then test sign-in, draft upload, publication, image viewing, and location search. This release does not change SQL or certify live RLS policies.
+- The language menu supports arrow keys, Home/End, and Escape. Search preserves its input node and waits for input-method composition to finish. Mobile carousel swipes ignore vertical/cancelled gestures; key mobile controls have 44px targets, with visible keyboard focus and 16px form inputs.
+- Upload status reports processing, uploading, saving the private draft, and preview generation. These are stages, not byte-progress percentages.
+- Canonical, Open Graph, Twitter, and photographer structured metadata describe the site as a whole. The sitemap contains only the real site URL, not hash routes. Independent photo previews/indexing still require independently served photo pages; History API migration, offline caching, analytics, and new image formats are not part of this update.
+
+Run the browser regression checks without installing Node:
+
+1. From this folder, run `py -m http.server 8765 --bind 127.0.0.1` (or any static HTTP server on an available port).
+2. Open `http://127.0.0.1:8765/tests/regression.html` in a foreground tab and select **Run checks**.
+3. Expect 11/11 checks to pass. Authentication and cloud responses are isolated fixtures; attempted writes are rejected. Deliberate outage cases log errors as part of the test. The tests do not sign in, upload, publish, or delete real data and do not replace owner-performed live permission tests.
+
+The regression suite covers dirty and clean navigation, language/file preservation, existing editors, busy operations, unload warnings, initial failure recovery, admin/public read isolation, draft exclusion, composition-aware search, menu keyboard behavior, carousel gestures, metadata, map lazy loading/retries, and CSP violations when the hosting policy is applied. Test pages are excluded from indexing, not access-controlled.
+
 ## Pages and Features
 
 - Theme: the navigation's sun/moon button switches between light (default) and dark. New visitors start in light mode; a previously saved explicit choice is respected. The browser remembers the choice locally; it does not change other visitors' themes. The saved theme is applied before styles load. If browser storage is blocked, switching still works and a visible warning explains that the choice could not be saved.
@@ -42,7 +60,7 @@ The collection uses 25 JPG photographs from the root of `Leica_Photo`, with the 
 
 The site identity is Jiaqi LI, based in Shanghai, China. About uses a two-paragraph, first-person English biography; Home shows its first sentence.
 
-Bundled photographs load from the website; cloud photographs load from Supabase. Google Fonts, Lucide icons, and the pinned Supabase client library require internet access. Include `Leica_Photo` when deploying and preserve filename capitalization.
+Bundled photographs load from the website; cloud photographs load from Supabase. Google Fonts, cloud APIs, geocoding, and world-map data require internet access. Lucide, Supabase's browser client, D3, and TopoJSON are included locally in `vendor/`. Include `Leica_Photo` and `vendor` when deploying and preserve filename capitalization.
 
 ## Visual Direction
 

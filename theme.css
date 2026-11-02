@@ -51,3 +51,17 @@
 :root .active-filter .clear-filter:hover{color:var(--ink)}
 @media(max-width:1200px){:root .gallery-tools{flex-wrap:wrap;justify-content:flex-start}:root .gallery-tools>.search-box{margin-left:auto}}
 @media(max-width:700px){:root .gallery-filters{order:2}:root .gallery-tools>.search-box{order:3;flex:1 1 100%;width:100%;margin-left:0}:root .filter-control select{max-width:108px}}
+:root :is(a,button,input,select,summary):focus-visible{outline:2px solid currentColor;outline-offset:3px}
+:root .map-marker:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+:root .slide-stage{touch-action:pan-y pinch-zoom}
+:root .tag{display:inline-flex;align-items:center;min-height:24px}
+@media(max-width:700px){
+	:root .site-header{height:auto;min-height:124px;padding-top:16px;row-gap:12px}
+	:root .site-header nav{height:44px;gap:20px}
+	:root .site-header nav a{height:44px;padding-top:12px;font-size:12px}
+	:root #language-toggle,:root #theme-toggle,:root .slide-controls .icon-button,:root .detail-arrow,:root .close-dialog{width:44px;height:44px}
+	:root .language-menu button{min-height:44px}
+	:root .map-controls button{min-width:44px;min-height:44px}
+	:root .admin-form input,:root .admin-form select,:root .search-box input{font-size:16px}
+	:root .filter-control{height:44px}
+}

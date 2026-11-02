@@ -320,6 +320,29 @@ function compressPhoto(file, {maxDimension = 2400, quality = .9} = {}) {
     image.src = url;
   });
 }
+let slideGesture = null;
+document.addEventListener('pointerdown',event=>{
+  const stage = event.target.closest('.slide-stage');
+  slideGesture = event.pointerType==='touch' && event.isPrimary && stage ?
+    {pointerId:event.pointerId,x:event.clientX,y:event.clientY,stage}:null;
+});
+document.addEventListener('pointercancel',event=>{
+  if (slideGesture?.pointerId===event.pointerId) slideGesture=null;
+});
+document.addEventListener('pointerup',event=>{
+  const gesture = slideGesture;
+  if (!gesture || gesture.pointerId!==event.pointerId) return;
+  slideGesture = null;
+  const dx = event.clientX-gesture.x;
+  const dy = event.clientY-gesture.y;
+  if (!gesture.stage.isConnected || Math.abs(dx)<45 || Math.abs(dx)<=Math.abs(dy)*1.5) return;
+  const suppressClick = click=>{click.preventDefault();click.stopImmediatePropagation();};
+  gesture.stage.addEventListener('click',suppressClick,{capture:true,once:true});
+  setTimeout(()=>gesture.stage.removeEventListener('click',suppressClick,true),0);
+  const direction = dx<0?1:-1;
+  slideIndex += direction;
+  renderSlide(direction);
+});
 document.addEventListener('click', async event => {
   const contactLink = event.target.closest('[data-contact]');
   if (contactLink && location.hash === contactLink.getAttribute('href')) {
@@ -341,15 +364,18 @@ document.addEventListener('click', async event => {
   if (removeFilter) location.hash = removeFilter.dataset.removeFilter === 'tag' ? worksHash({tag:''}) : worksHash({place:''});
   if (event.target.closest('#clear-filters,[data-clear-filters]')) { searchText = ''; if (location.hash === '#/works') render(); else location.hash = '/works'; }
 });
-$('#main').addEventListener('input',event => {
-  if (event.target.id !== 'search') return;
+function updateSearch(event) {
+  if (event.target.id !== 'search' || event.isComposing) return;
   searchText = event.target.value;
-  const selection = [event.target.selectionStart,event.target.selectionEnd];
-  $('#main .gallery-tools').outerHTML = galleryTools();
-  $('#search').focus();
-  $('#search').setSelectionRange(...selection);
+  const template = document.createElement('template');
+  template.innerHTML = galleryTools();
+  for (const selector of ['.categories','.gallery-filters']) {
+    $(`#main ${selector}`).replaceWith($(selector,template.content));
+  }
   renderGrid();
-});
+}
+$('#main').addEventListener('input',updateSearch);
+$('#main').addEventListener('compositionend',updateSearch);
 $('#main').addEventListener('change',event => {
   if (event.target.id === 'tag-filter') location.hash = worksHash({tag:event.target.value});
   if (event.target.id === 'location-filter') location.hash = worksHash({place:event.target.value});
@@ -368,8 +394,20 @@ document.addEventListener('keydown',event => {
   if (event.key === 'Escape') { event.preventDefault(); $('#photo-dialog').close(); }
   if (['ArrowLeft','ArrowRight'].includes(event.key)) { event.preventDefault(); stepPhoto(event.key === 'ArrowLeft' ? -1 : 1); }
 });
-window.addEventListener('hashchange',() => { searchText = route().search; if ($('#photo-dialog').open) $('#photo-dialog').close(); window.scrollTo({top:0,behavior:'instant'}); render(); });
+let renderedHash = location.hash;
+window.addEventListener('hashchange',() => {
+  if ($('#main .admin-shell') && location.hash !== renderedHash && !cloud.canLeave()) {
+    history.replaceState(null,'',location.href.split('#')[0] + renderedHash);
+    return;
+  }
+  renderedHash = location.hash;
+  searchText = route().search;
+  if ($('#photo-dialog').open) $('#photo-dialog').close();
+  window.scrollTo({top:0,behavior:'instant'});
+  render();
+});
 window.addEventListener('languagechange',()=>{
+  if (route().isAdmin) return;
   render();
   if ($('#photo-dialog').open && activePhotoId) showPhoto(activePhotoId,true);
 });

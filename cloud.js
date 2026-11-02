@@ -13,10 +13,22 @@ const cloud = (() => {
   let selectedId = '';
   let loadVersion = 0;
   let adminSnapshot = '';
+  let started = false;
 
   const isAdmin = () => user?.id === adminUID;
   const fail = error => { if (error) throw new Error(error.message); };
-  function status(text) { $('#cloud-status').textContent = text; }
+  function status(text, retry = false) {
+    const target = $('#cloud-status');
+    target.replaceChildren(document.createTextNode(text));
+    if (retry) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'button button-outline';
+      button.textContent = siteI18n.t('Retry');
+      button.addEventListener('click',()=>recover());
+      target.append(' ',button);
+    }
+  }
   function photos() {
     return [...publicRows].filter(photo=>photo.published)
       .sort((a,b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id));
@@ -73,16 +85,28 @@ const cloud = (() => {
   async function refresh(includeAdmin = false) {
     const version = ++loadVersion;
     const published = await withImages(null,await rows(null));
-    const managed = includeAdmin && isAdmin() ? await withImages(client,await rows(client)) : null;
     if (version !== loadVersion) return;
     publicRows = published;
-    if (managed) adminRows = managed;
     status('');
     if (!route().isAdmin) {
       const openPhoto = $('#photo-dialog').open ? activePhotoId : null;
       render();
       if (openPhoto && allPhotos().some(photo => photo.id === openPhoto)) showPhoto(openPhoto);
       else if (openPhoto) $('#photo-dialog').close();
+    }
+    if (includeAdmin && isAdmin()) {
+      const administrator = user.id;
+      const managed = await withImages(client,await rows(client));
+      if (version === loadVersion && user?.id === administrator) adminRows = managed;
+    }
+  }
+  async function recover() {
+    if (busy) return;
+    status(siteI18n.t('Loading published photographs...'));
+    try { await refresh(isAdmin()); }
+    catch (error) {
+      console.error('Cloud refresh failed:',error);
+      status(siteI18n.t('Cloud photographs could not refresh. Please retry.') + ' ' + error.message,true);
     }
   }
   function editor() {
@@ -116,7 +140,13 @@ const cloud = (() => {
     ]));
   }
   function discardEdits() {
-    return formSnapshot()===adminSnapshot || confirm(siteI18n.t('Discard unsaved changes?'));
+    return !hasUnsavedEdits() || confirm(siteI18n.t('Discard unsaved changes?'));
+  }
+  function hasUnsavedEdits() {
+    return Boolean($('#cloud-edit,#cloud-upload')) && formSnapshot()!==adminSnapshot;
+  }
+  function canLeave() {
+    return !busy && discardEdits();
   }
   function orderConflicts(value) {
     return adminRows.filter(row=>row.id!==selectedId && row.sort_order===value);
@@ -289,6 +319,7 @@ const cloud = (() => {
   }
   async function upload(values, form) {
     requireAdmin();
+    const report = text=>{if ($('#admin-message')) $('#admin-message').textContent=siteI18n.t(text);};
     await requireLocationSchema();
     await requireImageSchema();
     await orderRequest('check');
@@ -297,19 +328,23 @@ const cloud = (() => {
       !['image/jpeg','image/png','image/webp','image/avif'].includes(file.type)) throw new Error('Choose a supported photo up to 20 MB.');
     const title = values.get('title').trim();
     if (!title || title.length>80) throw new Error('Enter a title up to 80 characters.');
+    report('Processing photograph...');
     const blob = await compressPhoto(file);
     if (blob.size>10*1024*1024) throw new Error('Compressed photo exceeds 10 MiB. Choose a smaller image.');
     const id = crypto.randomUUID();
     const path = id + '.jpg';
+    report('Uploading photograph...');
     const {error:uploadError} = await client.storage.from(bucket).upload(path,blob,{contentType:'image/jpeg',upsert:false,cacheControl:'60'});
     fail(uploadError);
     try {
+      report('Saving private draft...');
       await orderRequest('append',{p_photo_id:id,p_photo:{title,category:'street',storage_path:path,...siteLocations.values(values)}});
     } catch (error) {
       // A lost response can mean the insert committed. Do not delete its image blindly.
       throw new Error(`Image uploaded, but metadata was not confirmed: ${error.message}. Refresh the list before retrying. If no draft exists, remove unused object ${path} in Storage.`);
     }
     let optimizationFailed=false;
+    report('Generating previews...');
     try { await storeVariants({id,storage_path:path},blob); }
     catch (error) {
       optimizationFailed=true;
@@ -357,7 +392,17 @@ const cloud = (() => {
     message = 'Photograph deleted.';
   }
   async function start() {
-    status('Loading published photographs...');
+    if (started) return;
+    started = true;
+    status(siteI18n.t('Loading published photographs...'));
+    setInterval(()=>{
+      if (!document.hidden) recover();
+    },180000);
+    document.addEventListener('visibilitychange',()=>{
+      if (!document.hidden) recover();
+    });
+    window.addEventListener('online',()=>recover());
+    const published = recover();
     try {
       if (!globalThis.supabase) throw new Error('Supabase library could not load. Check your connection and reload.');
       client = supabase.createClient(projectURL,publicKey,{
@@ -367,7 +412,6 @@ const cloud = (() => {
       const {data,error} = await client.auth.getSession();
       fail(error);
       user = data.session?.user || null;
-      ready = true;
       client.auth.onAuthStateChange((_event,session)=>{
         const previous = user?.id;
         user = session?.user || null;
@@ -377,29 +421,17 @@ const cloud = (() => {
           if (!busy) setTimeout(()=>action(async()=>{await refresh(isAdmin());}),0);
         }
       });
-      await refresh(isAdmin());
-      if (route().isAdmin) renderAdmin();
-      setInterval(()=>{
-        if (busy || document.hidden) return;
-        // Refresh five-minute signed URLs without replacing unsaved admin forms.
-        refresh(isAdmin()).catch(error=>{
-          console.error('Cloud refresh failed:',error);
-          status('Cloud photographs could not refresh. Reload to retry. ' + error.message);
-        });
-      },180000);
-      document.addEventListener('visibilitychange',()=>{
-        if (!document.hidden && !busy) refresh(isAdmin()).catch(error=>{
-          console.error('Cloud refresh failed:',error);
-          status('Cloud photographs could not refresh. Reload to retry. ' + error.message);
-        });
-      });
     } catch (error) {
-      ready = true;
       message = error.message;
       console.error('Cloud initialization failed:',error);
-      status('Published photographs could not load. Reload to retry; bundled defaults are not displayed to avoid showing unpublished works. ' + error.message);
-      if (route().isAdmin) renderAdmin();
     }
+    ready = true;
+    await published;
+    if (isAdmin()) {
+      try { await refresh(true); }
+      catch (error) { message = error.message; }
+    }
+    if (route().isAdmin && !hasUnsavedEdits() && !busy) renderAdmin();
   }
   document.addEventListener('submit',event=>{
     if (!['cloud-login','cloud-edit','cloud-upload'].includes(event.target.id)) return;
@@ -467,5 +499,10 @@ const cloud = (() => {
   document.addEventListener('input',event=>{
     if (event.target.matches('#cloud-edit [name="sort_order"]')) updateOrderStatus();
   });
-  return {photos,renderAdmin,start};
+  window.addEventListener('beforeunload',event=>{
+    if (!busy && !hasUnsavedEdits()) return;
+    event.preventDefault();
+    event.returnValue='';
+  });
+  return {photos,renderAdmin,start,canLeave};
 })();
