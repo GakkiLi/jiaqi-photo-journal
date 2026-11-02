@@ -152,7 +152,7 @@
 :root .toast{background:#eee;color:#111;border-radius:0}
 :root .empty-state h3{color:#ddd;font-weight:400}
 :root .map-shell{padding-bottom:60px}
-:root .world-map-wrap{position:relative;min-height:250px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:#d8d8d4}
+:root .world-map-wrap{position:relative;min-height:250px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:transparent}
 :root #world-map-dots{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
 :root #world-map{position:relative;z-index:1;display:block;width:100%;height:auto;aspect-ratio:1100/540;overflow:hidden;background:transparent}
 :root .map-marker{cursor:pointer;outline:none;pointer-events:all}

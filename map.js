@@ -58,10 +58,7 @@
     const context=canvas.getContext('2d');
     context.setTransform(ratio,0,0,ratio,0,0);
     const light=document.documentElement.dataset.theme==='light';
-    context.fillStyle=light?'#d8d8d4':'#383838';
-    context.fillRect(0,0,bounds.width,bounds.height);
     const landDots=new Path2D();
-    const seaDots=new Path2D();
     const spacing=11;
     const radius=1.35;
     for (let y=spacing/2;y<bounds.height;y+=spacing) {
@@ -70,15 +67,13 @@
         const mapX=view.x+x/bounds.width*view.width;
         const inMask=mapX>=0 && mapX<mask.width && mapY>=0 && mapY<mask.height;
         const offset=(Math.floor(mapY)*mask.width+Math.floor(mapX))*4+3;
-        const dots=inMask && mask.data[offset]>80?landDots:seaDots;
-        dots.moveTo(x+radius,y);
-        dots.arc(x,y,radius,0,Math.PI*2);
+        if (!inMask || mask.data[offset]<=80) continue;
+        landDots.moveTo(x+radius,y);
+        landDots.arc(x,y,radius,0,Math.PI*2);
       }
     }
     context.fillStyle=light?'#151515':'#f2f2f2';
     context.fill(landDots);
-    context.fillStyle=light?'#fff':'#0b0b0b';
-    context.fill(seaDots);
   }
   async function geocode(location) {
     const cached = cachedCoordinates(location);

@@ -29,7 +29,7 @@
 :root[data-theme="light"] .language-menu{background:#fff;border-color:#ccc;box-shadow:0 12px 30px #0002}
 :root[data-theme="light"] .language-menu button{color:#333}
 :root[data-theme="light"] .language-menu button:hover,:root[data-theme="light"] .language-menu button[aria-checked="true"]{background:#eee;color:#111}
-:root[data-theme="dark"] .world-map-wrap{background:#383838}
+:root[data-theme="light"] .world-map-wrap,:root[data-theme="dark"] .world-map-wrap{background:transparent}
 :root[data-theme="light"] .map-marker:hover circle.map-marker-dot,:root[data-theme="light"] .map-marker:focus circle.map-marker-dot{fill:#bbb}
 :root[data-theme="light"] .map-controls{background:#fafaf8e8;border-color:#aaa}
 :root[data-theme="light"] .map-controls button{border-color:#aaa;color:#222}

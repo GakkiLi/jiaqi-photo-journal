@@ -70,7 +70,8 @@
       if (url.hostname === 'cdn.jsdelivr.net') {
         state.topologyReads++;
         if (state.topologyReads <= (options.topologyFailures || 0)) return Response.json({},{status:503});
-        return Response.json({type:'Topology',objects:{countries:{type:'GeometryCollection',geometries:[{type:'Polygon',id:'001',arcs:[[0]]}]}},arcs:[[[-15,-20],[-15,45],[55,45],[55,-20],[-15,-20]]]});
+        state.topology={type:'Topology',objects:{countries:{type:'GeometryCollection',geometries:[{type:'Polygon',id:'001',arcs:[[0]]}]}},arcs:[[[-15,-20],[-15,45],[55,45],[55,-20],[-15,-20]]]};
+        return Response.json(state.topology);
       }
       if (url.hostname === 'photon.komoot.io') return Response.json({features:[]});
       if (url.origin !== new URL(document.baseURI).origin) throw new Error('Unexpected external test request.');
@@ -171,6 +172,11 @@
     const documentCopy = new DOMParser().parseFromString(await response.text(),'text/html');
     documentCopy.querySelector('script[src*="supabase-"]').remove();
     documentCopy.querySelectorAll('link[href*="fonts."]').forEach(link=>link.remove());
+    if (options.cachedMapBackground) {
+      const cachedStyle=documentCopy.createElement('style');
+      cachedStyle.textContent=':root .world-map-wrap{background:#d8d8d4}';
+      documentCopy.head.insertBefore(cachedStyle,documentCopy.querySelector('link[href^="theme.css"]'));
+    }
     const base = documentCopy.createElement('base');
     base.href = root.href;
     const bootstrap = documentCopy.createElement('script');
@@ -585,6 +591,70 @@
       assert(!sitemap.querySelector('parsererror'),'Sitemap XML is invalid.');
       const urls=[...sitemap.getElementsByTagNameNS('*','loc')].map(element=>element.textContent.trim());
       assert(urls.length===1 && urls[0]===canonical,'Sitemap includes unsupported routes.');
+    })],
+    ['Land-only map keeps oceans transparent, theme colors correct and dimensions stable',()=>fixture({cachedMapBackground:true},async({view,document,state})=>{
+      view.location.hash='/map';
+      await waitFor(()=>document.querySelector('.map-marker'));
+      const svg=document.querySelector('#world-map');
+      const canvas=document.querySelector('#world-map-dots');
+      const land=view.topojson.merge(state.topology,state.topology.objects.countries.geometries);
+      const projection=view.d3.geoNaturalEarth1().fitExtent([[18,20],[1082,520]],land);
+      const maskCanvas=document.createElement('canvas');
+      maskCanvas.width=1100;maskCanvas.height=540;
+      const maskContext=maskCanvas.getContext('2d');
+      maskContext.beginPath();view.d3.geoPath(projection,maskContext)(land);maskContext.fill();
+      const mask=maskContext.getImageData(0,0,1100,540).data;
+      const pixels=(expected,phase)=>{
+        const bounds=svg.getBoundingClientRect();
+        const ratio=Math.min(view.devicePixelRatio || 1,2);
+        const image=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
+        const viewport=svg.viewBox.baseVal;
+        const maskAlpha=(mapX,mapY)=>mapX>=0 && mapX<1100 && mapY>=0 && mapY<540?mask[(Math.floor(mapY)*1100+Math.floor(mapX))*4+3]:0;
+        let landSamples=0;
+        let seaSamples=0;
+        let transparent=0;
+        for (let offset=3;offset<image.data.length;offset+=4) if (image.data[offset]===0) transparent++;
+        assert(transparent/(canvas.width*canvas.height)>.9,'Map background is not transparent between dots.');
+        for (let screenY=5.5;screenY<bounds.height;screenY+=11) {
+          for (let screenX=5.5;screenX<bounds.width;screenX+=11) {
+            const mapX=viewport.x+screenX/bounds.width*viewport.width;
+            const mapY=viewport.y+screenY/bounds.height*viewport.height;
+            const onLand=maskAlpha(mapX,mapY)>80;
+            const nearby=[[-2,-2],[0,-2],[2,-2],[-2,0],[0,0],[2,0],[-2,2],[0,2],[2,2]].map(([offsetX,offsetY])=>maskAlpha(mapX+offsetX,mapY+offsetY));
+            if (onLand?nearby.some(alpha=>alpha<240):nearby.some(alpha=>alpha>0)) continue;
+            const offset=(Math.floor(screenY*ratio)*canvas.width+Math.floor(screenX*ratio))*4;
+            const alpha=image.data[offset+3];
+            if (onLand) {
+              landSamples++;
+              assert(alpha>0,`${phase}: missing land dot at ${screenX},${screenY}; canvas ${canvas.width}x${canvas.height}, bounds ${bounds.width}x${bounds.height}.`);
+              if (alpha>240) assert(Math.abs(image.data[offset]-expected)<3 && Math.abs(image.data[offset+1]-expected)<3 && Math.abs(image.data[offset+2]-expected)<3,'Land dots have the wrong theme color.');
+            } else {
+              seaSamples++;
+              assert(alpha===0,'An ocean dot or background fill remains.');
+            }
+          }
+        }
+        assert(landSamples>0 && seaSamples>0,'Map test did not cover both land and ocean.');
+        assert(view.getComputedStyle(svg.parentElement).backgroundColor==='rgba(0, 0, 0, 0)','Map container still has an opaque background.');
+      };
+      const dimensions=[canvas.width,canvas.height];
+      pixels(21,'initial light');
+      document.querySelector('#theme-toggle').click();
+      pixels(242,'dark theme');
+      assert(canvas.width===dimensions[0] && canvas.height===dimensions[1],'Theme switching resized the canvas.');
+      document.querySelector('[data-map-zoom="in"]').click();
+      pixels(242,'zoomed dark');
+      assert(document.querySelector('#map-zoom-level').textContent==='140%','Zoom controls stopped working.');
+      document.querySelector('[data-map-zoom="reset"]').click();
+      assert(canvas.width===dimensions[0] && canvas.height===dimensions[1],'Zooming changed the canvas dimensions.');
+      view.frameElement.style.width='320px';
+      view.dispatchEvent(new view.Event('themechange'));
+      await waitFor(()=>canvas.width===Math.ceil(svg.getBoundingClientRect().width*Math.min(view.devicePixelRatio || 1,2)) &&
+        canvas.height===Math.ceil(svg.getBoundingClientRect().height*Math.min(view.devicePixelRatio || 1,2)),'responsive canvas dimensions');
+      view.dispatchEvent(new view.Event('themechange'));
+      pixels(242,'mobile dark');
+      document.querySelector('#theme-toggle').click();
+      pixels(21,'mobile light');
     })],
     ['Map dependencies load on demand and topology failures can be retried',()=>fixture({topologyFailures:1},async({view,document,state})=>{
       assert(!document.querySelector('script[src*="d3-"]'),'Homepage loaded map scripts.');
