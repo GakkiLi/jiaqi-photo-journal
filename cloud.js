@@ -17,8 +17,9 @@ const cloud = (() => {
 
   const isAdmin = () => user?.id === adminUID;
   const fail = error => { if (error) throw new Error(error.message); };
-  function status(text, retry = false) {
+  function status(text, retry = false, loading = false) {
     const target = $('#cloud-status');
+    target.toggleAttribute('data-loading',loading);
     target.replaceChildren(document.createTextNode(text));
     if (retry) {
       const button = document.createElement('button');
@@ -107,7 +108,7 @@ const cloud = (() => {
   }
   async function recover() {
     if (busy) return;
-    status(siteI18n.t('Loading published photographs...'));
+    status(siteI18n.t('Loading published photographs...'),false,true);
     try { await refresh(isAdmin()); }
     catch (error) {
       console.error('Cloud refresh failed:',error);
@@ -416,7 +417,7 @@ const cloud = (() => {
   async function start() {
     if (started) return;
     started = true;
-    status(siteI18n.t('Loading published photographs...'));
+    status(siteI18n.t('Loading published photographs...'),false,true);
     setInterval(()=>{
       if (!document.hidden) recover();
     },180000);

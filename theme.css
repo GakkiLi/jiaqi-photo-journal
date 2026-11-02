@@ -70,6 +70,7 @@
 :root .photo-month-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;border-top:1px solid var(--line);padding:18px 0;margin-bottom:8px}
 :root .photo-month-heading h2{margin:0;font:400 18px/1.5 var(--sans);overflow-wrap:anywhere}
 :root .photo-month-heading>span{flex-shrink:0;color:var(--muted);font-size:11px}
+:root .cloud-status[data-loading]{position:fixed;top:132px;right:5%;z-index:100;width:max-content;max-width:90vw;padding:8px 12px;border:1px solid var(--line);background:var(--paper);box-shadow:0 4px 16px #0002}
 @media(max-width:700px){
 	:root .collection-view button{min-height:44px;font-size:12px;padding:8px 10px}
 	:root .photo-month-heading h2{font-size:16px}

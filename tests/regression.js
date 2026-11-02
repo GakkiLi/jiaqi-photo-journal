@@ -3,6 +3,7 @@
   if (script?.dataset.fixture) {
     const options = JSON.parse(script.dataset.fixture);
     const state = {reads:0,signReads:0,writes:0,fixtureWrites:0,confirmations:0,accept:false,topologyReads:0,violations:[],objects:new Map(),operations:[]};
+    state.holdPublicRead=Boolean(options.holdPublicRead);
     globalThis.regressionState = state;
     const nativeMatchMedia=globalThis.matchMedia.bind(globalThis);
     globalThis.matchMedia=query=>query==='(display-mode: standalone)'?
@@ -131,6 +132,7 @@
           throw new Error('Real cloud operations are forbidden in regression tests.');
         }
         state.reads++;
+        if (state.holdPublicRead) await new Promise(resolve=>{state.releasePublicRead=resolve;});
         if (state.reads <= (options.failures || 0)) return Response.json({message:'Fixture outage'},{status:503});
         return Response.json(records.filter(record=>record.published));
       }
@@ -294,6 +296,15 @@
     document.querySelector('#cloud-upload').requestSubmit();
   }
   const cases = [
+    ['Public loading status does not shift the page',()=>fixture({holdPublicRead:true},async({view,document,state})=>{
+      await waitFor(()=>state.releasePublicRead,'held public refresh');
+      const status=document.querySelector('#cloud-status');
+      assert(status.hasAttribute('data-loading'),'Public refresh did not mark its loading status.');
+      assert(view.getComputedStyle(status).position==='fixed','Public loading status occupies page layout space.');
+      state.holdPublicRead=false;
+      state.releasePublicRead();
+      await waitFor(()=>status.textContent==='' && !status.hasAttribute('data-loading'),'completed public refresh');
+    })],
     ['Unsaved forms survive language changes and cancelled navigation',()=>fixture({admin:true},async({view,document,state})=>{
       view.location.hash='/admin';
       await waitFor(()=>document.querySelector('#cloud-upload'));
