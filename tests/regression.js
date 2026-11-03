@@ -2,7 +2,19 @@
   const script = document.currentScript;
   if (script?.dataset.fixture) {
     const options = JSON.parse(script.dataset.fixture);
-    const state = {reads:0,signReads:0,writes:0,fixtureWrites:0,confirmations:0,accept:false,topologyReads:0,violations:[],objects:new Map(),operations:[]};
+    const state = {reads:0,signReads:0,signPaths:[],pendingSignResponses:[],writes:0,fixtureWrites:0,confirmations:0,accept:false,topologyReads:0,violations:[],objects:new Map(),operations:[]};
+    state.signReadsReleased=false;
+    state.releaseSignReads=()=>{
+      state.signReadsReleased=true;
+      const pending=state.pendingSignResponses.splice(0);
+      pending.forEach(resolve=>resolve());
+    };
+    globalThis.IntersectionObserver=class {
+      constructor(callback) { this.callback=callback; }
+      observe(target) { queueMicrotask(()=>this.callback([{target,isIntersecting:true}])); }
+      unobserve() {}
+      disconnect() {}
+    };
     state.holdPublicRead=Boolean(options.holdPublicRead);
     globalThis.regressionState = state;
     const nativeMatchMedia=globalThis.matchMedia.bind(globalThis);
@@ -35,6 +47,9 @@
       {id:'test-second',title:'Second photo',category:'nature',tags:['Nature'],location:'',taken_on:null,bundled_filename:'L1000011.jpg',published:true,sort_order:20},
       {id:'test-draft',title:'Private draft',category:'life',tags:[],location:'',taken_on:null,bundled_filename:'L1000014.jpg',published:false,sort_order:30}
     ].map(record=>({...record,edit_version:1}));
+    if (options.cloudVariants) Object.assign(records[0],{
+      bundled_filename:null,storage_path:'00000000-0000-0000-0000-000000000002.jpg',image_variants:true
+    });
     state.records=records;
     if (options.legacyKoreaName) {
       const originalRegionName=Intl.DisplayNames.prototype.of;
@@ -123,8 +138,10 @@
       if (url.hostname.endsWith('.supabase.co')) {
         if (method==='POST' && url.pathname==='/storage/v1/object/sign/portfolio-images') {
           state.signReads++;
-          if (options.signBatchFailure) return Response.json({message:'Fixture signing outage'},{status:503});
           const paths=JSON.parse(init.body).paths;
+          state.signPaths.push(...paths);
+          if (options.holdSignReads && !state.signReadsReleased) await new Promise(resolve=>state.pendingSignResponses.push(resolve));
+          if (options.signBatchFailure) return Response.json({message:'Fixture signing outage'},{status:503});
           return Response.json(paths.map(path=>({path,error:'Fixture missing object',signedURL:null})));
         }
         if (method !== 'GET' || url.pathname !== '/rest/v1/portfolio_photos') {
@@ -216,6 +233,7 @@
         return {data:{id:record.id},error:null};
       },storage:{from:()=>({
         createSignedUrls:async paths=>({data:paths.map(path=>({path,error:'Fixture missing object',signedUrl:null})),error:null}),
+        createSignedUrl:async()=>({data:null,error:{message:'Fixture missing object'}}),
         upload:async(path,blob)=>{
           write({type:'upload',path});
           if (options.uploadFailure || options.previewFailure && path.endsWith('-display.jpg')) return {error:{message:'Fixture upload failed'}};
@@ -246,7 +264,7 @@
     }
   };
   async function fixture(options,check) {
-    const response = await fetch(new URL('index.html',root));
+    const response = await fetch(new URL(`index.html?regression=${Date.now()}`,root),{cache:'no-store'});
     if (!response.ok) throw new Error('Serve the project root over HTTP before running checks.');
     const documentCopy = new DOMParser().parseFromString(await response.text(),'text/html');
     documentCopy.querySelector('script[src*="supabase-"]').remove();
@@ -259,7 +277,7 @@
     const base = documentCopy.createElement('base');
     base.href = root.href;
     const bootstrap = documentCopy.createElement('script');
-    bootstrap.src = new URL('tests/regression.js',root).href;
+    bootstrap.src = new URL(`tests/regression.js?fixture=${Date.now()}`,root).href;
     bootstrap.dataset.fixture = JSON.stringify(options);
     documentCopy.head.prepend(base,bootstrap);
     const frame = document.createElement('iframe');
@@ -478,6 +496,16 @@
     ['Admin read failure does not hide public photos',()=>fixture({admin:true,adminFailure:true},async({document})=>{
       await waitFor(()=>document.querySelectorAll('[data-photo]').length===2);
       assert(!document.querySelector('[data-photo="test-draft"]'),'A draft was exposed.');
+    })],
+    ['Cloud image URLs are signed only for requested variants',()=>fixture({cloudVariants:true,holdSignReads:true},async({document,state})=>{
+      const original='00000000-0000-0000-0000-000000000002.jpg';
+      await waitFor(()=>state.signPaths.includes(original.replace(/\.jpg$/,'-display.jpg')) &&
+        state.signPaths.includes(original.replace(/\.jpg$/,'-thumb.jpg')),'visible image signatures');
+      assert(!state.signPaths.includes(original),'The original was signed before the photograph was opened.');
+      document.querySelector('[data-photo="test-first"]').click();
+      await waitFor(()=>state.signPaths.includes(original),'opened photograph signature');
+      state.releaseSignReads();
+      await waitFor(()=>state.pendingSignResponses.length===0,'image signing fixtures');
     })],
     ['A missing original leaves healthy images visible and the broken record editable',()=>fixture({admin:true,brokenImage:true},async({view,document})=>{
       await waitFor(()=>document.querySelector('[data-photo="test-second"] .photo-unavailable'));

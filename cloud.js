@@ -3,6 +3,8 @@ const cloud = (() => {
   const publicKey = 'sb_publishable_issq46V57uqVqUTAxMbiKw_D3keQ7so';
   const adminUID = 'cf2eda19-9dac-4e1e-bd05-89e093147526';
   const bucket = 'portfolio-images';
+  const publicColumns = 'id,title,category,tags,location,taken_on,bundled_filename,storage_path,published,sort_order,created_at,image_variants,location_status,location_latitude,location_longitude';
+  const adminColumns = `${publicColumns},edit_version`;
   let client;
   let user = null;
   let publicRows = [];
@@ -14,9 +16,24 @@ const cloud = (() => {
   let loadVersion = 0;
   let adminSnapshot = '';
   let started = false;
+  const signedImages = new Map();
+  const pendingImages = new Map();
+  const imageSignQueue = new Map();
+  let imageSignScheduled = false;
 
   const isAdmin = () => user?.id === adminUID;
   const fail = error => { if (error) throw new Error(error.message); };
+  function imageFailure(id,error) {
+    console.error('Cloud image request failed:',error);
+    for (const photo of [...publicRows,...adminRows]) {
+      if (photo.id!==id) continue;
+      photo.image_error=true;
+      signedImages.delete(photo.storage_path);
+      signedImages.delete(variantPath(photo.storage_path,'thumb'));
+      signedImages.delete(variantPath(photo.storage_path,'display'));
+    }
+    status(siteI18n.t('Some images are unavailable. Other photographs are still accessible.'),true);
+  }
   function status(text, retry = false, loading = false) {
     const target = $('#cloud-status');
     target.toggleAttribute('data-loading',loading);
@@ -45,12 +62,13 @@ const cloud = (() => {
     if (!response.ok) throw new Error(data.message || data.error || `Cloud request failed (${response.status}).`);
     return data;
   }
-  async function rows(api) {
+  async function rows(api, includeUnpublished = false) {
     const result = [];
     for (let offset = 0; ; offset += 100) {
-      const {data,error} = api ? await api.from('portfolio_photos').select('*')
+      const columns = includeUnpublished ? adminColumns : publicColumns;
+      const {data,error} = api ? await api.from('portfolio_photos').select(columns)
         .order('sort_order').order('id').range(offset,offset+99) : {
-          data:await publicRequest(`/rest/v1/portfolio_photos?select=*&published=eq.true&order=sort_order.asc,id.asc&limit=100&offset=${offset}`)
+          data:await publicRequest(`/rest/v1/portfolio_photos?select=${columns}&published=eq.true&order=sort_order.asc,id.asc&limit=100&offset=${offset}`)
         };
       fail(error);
       result.push(...data);
@@ -58,34 +76,67 @@ const cloud = (() => {
     }
     return result;
   }
-  async function withImages(api, records) {
-    const paths = records.filter(row=>row.storage_path).flatMap(row=>row.image_variants ? [row.storage_path,variantPath(row.storage_path,'thumb'),variantPath(row.storage_path,'display')] : [row.storage_path]);
-    const urls = new Map();
-    for (let index = 0; index < paths.length; index += 100) {
-      try {
-        const {data,error} = api ? await api.storage.from(bucket).createSignedUrls(paths.slice(index,index+100),300) : {
-          data:(await publicRequest(`/storage/v1/object/sign/${bucket}`,{paths:paths.slice(index,index+100),expiresIn:300}))
-            .map(item=>({...item,signedUrl:item.signedURL ? projectURL+'/storage/v1'+item.signedURL : ''}))
-        };
-        fail(error);
-        for (const item of data) {
-          if (!item.error && item.signedUrl) urls.set(item.path,item.signedUrl);
-        }
-      } catch (error) {
-        console.warn('An image URL batch is unavailable:',error);
-      }
-    }
+  function decoratePhotos(records) {
     return records.map(row => ({
-      ...row,image:row.bundled_filename || '',url:urls.get(row.storage_path) || '',
-      thumbnail_url:urls.get(variantPath(row.storage_path,'thumb')) || '',
-      display_url:urls.get(variantPath(row.storage_path,'display')) || '',
-      image_error:Boolean(row.storage_path && !urls.has(row.storage_path)),
+      ...row,image:row.bundled_filename || '',url:'',
+      thumbnail_url:'',display_url:'',image_error:false,
       date:row.taken_on || '',created:Date.parse(row.created_at)
     }));
   }
+  function scheduleImageSigning() {
+    if (imageSignScheduled) return;
+    imageSignScheduled = true;
+    queueMicrotask(async()=>{
+      imageSignScheduled = false;
+      const entries=[...imageSignQueue].slice(0,100);
+      entries.forEach(([path])=>imageSignQueue.delete(path));
+      const paths=entries.map(([path])=>path);
+      try {
+        let items;
+        if (isAdmin() && client) {
+          const {data,error}=await client.storage.from(bucket).createSignedUrls(paths,300);
+          fail(error);
+          items=data;
+        } else {
+          items=(await publicRequest(`/storage/v1/object/sign/${bucket}`,{paths,expiresIn:300}))
+            .map(item=>({...item,signedUrl:item.signedURL ? projectURL+'/storage/v1'+item.signedURL : ''}));
+        }
+        const byPath=new Map(items.map(item=>[item.path,item]));
+        for (const [path,request] of entries) {
+          const item=byPath.get(path);
+          if (!item || item.error || !item.signedUrl) {
+            request.reject(new Error(item?.error || `Could not sign image ${path}.`));
+            continue;
+          }
+          const url=item.signedUrl;
+          signedImages.set(path,{url,expiresAt:Date.now()+240000});
+          request.resolve(url);
+        }
+      } catch (error) {
+        entries.forEach(([,request])=>request.reject(error));
+      } finally {
+        paths.forEach(path=>pendingImages.delete(path));
+        if (imageSignQueue.size) scheduleImageSigning();
+      }
+    });
+  }
+  async function resolveImage(id, variant = 'original') {
+    if (!['original','thumb','display'].includes(variant)) throw new Error(`Unsupported image variant: ${variant}`);
+    const photo = [...publicRows,...adminRows].find(row=>row.id===id);
+    if (!photo?.storage_path) throw new Error(`Cloud photograph is unavailable: ${id}`);
+    const path = variant==='original' || !photo.image_variants ?
+      photo.storage_path : variantPath(photo.storage_path,variant);
+    const cached = signedImages.get(path);
+    if (cached && cached.expiresAt>Date.now()) return cached.url;
+    if (pendingImages.has(path)) return pendingImages.get(path);
+    const pending=new Promise((resolve,reject)=>imageSignQueue.set(path,{resolve,reject}));
+    pendingImages.set(path,pending);
+    scheduleImageSigning();
+    return pending;
+  }
   async function refresh(includeAdmin = false) {
     const version = ++loadVersion;
-    const published = await withImages(null,await rows(null));
+    const published = decoratePhotos(await rows(null));
     if (version !== loadVersion) return;
     const metadata = records=>JSON.stringify(records.map(({url,thumbnail_url,display_url,...photo})=>photo));
     const changed = metadata(publicRows)!==metadata(published);
@@ -99,7 +150,7 @@ const cloud = (() => {
     }
     if (includeAdmin && isAdmin()) {
       const administrator = user.id;
-      const managed = await withImages(client,await rows(client));
+      const managed = decoratePhotos(await rows(client,true));
       if (version === loadVersion && user?.id === administrator) {
         adminRows = managed;
         if (managed.some(photo=>photo.image_error)) status(siteI18n.t('Some images are unavailable. Other photographs are still accessible.'),true);
@@ -109,7 +160,10 @@ const cloud = (() => {
   async function recover() {
     if (busy) return;
     status(siteI18n.t('Loading published photographs...'),false,true);
-    try { await refresh(isAdmin()); }
+    try {
+      await refresh(isAdmin());
+      if (globalThis.retryCloudPhotoImages) globalThis.retryCloudPhotoImages();
+    }
     catch (error) {
       console.error('Cloud refresh failed:',error);
       status(siteI18n.t('Cloud photographs could not refresh. Please retry.') + ' ' + error.message,true);
@@ -187,6 +241,7 @@ const cloud = (() => {
     siteLocations.mount($('#main'));
     updateOrderStatus();
     icons();
+    if (globalThis.hydratePhotoImages) globalThis.hydratePhotoImages($('#main'));
     adminSnapshot=formSnapshot();
   }
   function setBusy(value) {
@@ -266,7 +321,7 @@ const cloud = (() => {
   async function optimizeExistingImages() {
     requireAdmin();
     await requireImageSchema();
-    const pending=(await rows(client)).filter(photo=>photo.storage_path && !photo.image_variants);
+    const pending=(await rows(client,true)).filter(photo=>photo.storage_path && !photo.image_variants);
     if (!pending.length) { message=siteI18n.t('All cloud images are already optimized.'); return; }
     if (!confirm(`${siteI18n.t('Generate lightweight image copies without changing originals?')} (${pending.length})`)) return;
     let completed=0;
@@ -288,7 +343,7 @@ const cloud = (() => {
   async function exportMetadata() {
     requireAdmin();
     // Fetch raw database rows: expiring image URLs and UI caches are not backups.
-    const records = await rows(client);
+    const records = await rows(client,true);
     requireAdmin();
     const fields = ['id','title','category','tags','location','location_status','location_latitude','location_longitude','taken_on','bundled_filename','storage_path','image_variants','published','sort_order','edit_version','created_at'];
     const exportedAt = new Date().toISOString();
@@ -527,5 +582,5 @@ const cloud = (() => {
     event.preventDefault();
     event.returnValue='';
   });
-  return {photos,renderAdmin,start,canLeave};
+  return {photos,renderAdmin,start,canLeave,resolveImage,imageFailure};
 })();

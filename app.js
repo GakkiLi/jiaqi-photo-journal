@@ -82,6 +82,7 @@ function icons() { if (globalThis.lucide) lucide.createIcons(); }
 function notify(message) { $('#toast').textContent = message; $('#toast').classList.add('visible'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('visible'), 3500); }
 function allPhotos() { return cloud.photos(); }
 function photoURL(photo, variant = 'original') {
+  if (photo.storage_path) return '';
   if (variant !== 'original') {
     const url = variant === 'thumb' ? photo.thumbnail_url : photo.display_url;
     if (url) return url;
@@ -93,11 +94,15 @@ function photoURL(photo, variant = 'original') {
   return imageURL(photo.image);
 }
 async function preloadPhoto(photo, variant, priority = 'low') {
-  const url = photoURL(photo,variant);
-  try { return await preloadSlide(url,priority); }
+  let url;
+  try {
+    url = photo.storage_path ? await cloud.resolveImage(photo.id,variant) : photoURL(photo,variant);
+    return await preloadSlide(url,priority);
+  }
   catch (error) {
-    const fallback = photoURL(photo);
-    if (priority !== 'high' || url === fallback) throw error;
+    if (priority !== 'high') throw error;
+    const fallback = photo.storage_path ? await cloud.resolveImage(photo.id,'original') : photoURL(photo);
+    if (url === fallback) throw error;
     return preloadSlide(fallback,priority);
   }
 }
@@ -106,8 +111,75 @@ function photoMarkup(photo, variant = 'original', attributes = '') {
     const label = siteI18n.t('Image unavailable');
     return `<span class="photo-unavailable" role="img" aria-label="${escapeHTML(label+': '+photo.title)}">${icon('image-off')}<span>${escapeHTML(label)}</span></span>`;
   }
+  if (photo.storage_path) {
+    return `<img data-cloud-photo="${escapeHTML(photo.id)}" data-cloud-variant="${variant}" alt="${escapeHTML(photo.title)}" ${attributes}>`;
+  }
   return `<img src="${escapeHTML(photoURL(photo,variant))}" ${variant!=='original'?`data-fallback-src="${escapeHTML(photoURL(photo))}"`:''} alt="${escapeHTML(photo.title)}" ${attributes}>`;
 }
+let cloudPhotoObserver;
+function showImageUnavailable(image) {
+  const unavailable = document.createElement('span');
+  unavailable.className = 'photo-unavailable';
+  unavailable.setAttribute('role','img');
+  unavailable.setAttribute('aria-label',`${siteI18n.t('Image unavailable')}: ${image.alt}`);
+  unavailable.dataset.cloudPhoto=image.dataset.cloudPhoto;
+  unavailable.dataset.cloudVariant=image.dataset.cloudVariant;
+  unavailable.dataset.cloudAlt=image.alt;
+  unavailable.innerHTML = `${icon('image-off')}<span>${escapeHTML(siteI18n.t('Image unavailable'))}</span>`;
+  image.replaceWith(unavailable);
+  icons();
+}
+function retryCloudPhotoImages(root = document) {
+  root.querySelectorAll('.photo-unavailable[data-cloud-photo]').forEach(unavailable=>{
+    const image=document.createElement('img');
+    image.dataset.cloudPhoto=unavailable.dataset.cloudPhoto;
+    image.dataset.cloudVariant=unavailable.dataset.cloudVariant;
+    image.alt=unavailable.dataset.cloudAlt;
+    unavailable.replaceWith(image);
+  });
+  hydratePhotoImages(root);
+}
+function requestCloudPhoto(image) {
+  if (!image.isConnected || image.dataset.cloudLoading) return;
+  image.dataset.cloudLoading = 'true';
+  const load = async()=>{
+    try {
+      return await cloud.resolveImage(image.dataset.cloudPhoto,image.dataset.cloudVariant);
+    } catch (error) {
+      if (image.dataset.cloudVariant==='original') throw error;
+      return cloud.resolveImage(image.dataset.cloudPhoto,'original');
+    }
+  };
+  load().then(url=>{
+    if (image.isConnected) image.src=url;
+  }).catch(error=>{
+    cloud.imageFailure(image.dataset.cloudPhoto,error);
+    if (image.isConnected) showImageUnavailable(image);
+  });
+}
+function hydratePhotoImages(root = document) {
+  const images = root.querySelectorAll('img[data-cloud-photo]:not([data-cloud-queued])');
+  if (!images.length) return;
+  if (typeof IntersectionObserver !== 'function') {
+    images.forEach(requestCloudPhoto);
+    return;
+  }
+  if (!cloudPhotoObserver) {
+    cloudPhotoObserver = new IntersectionObserver(entries=>{
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        cloudPhotoObserver.unobserve(entry.target);
+        requestCloudPhoto(entry.target);
+      }
+    },{rootMargin:'250px 0px'});
+  }
+  images.forEach(image=>{
+    image.dataset.cloudQueued='true';
+    cloudPhotoObserver.observe(image);
+  });
+}
+globalThis.hydratePhotoImages = hydratePhotoImages;
+globalThis.retryCloudPhotoImages = retryCloudPhotoImages;
 function route() {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
   const params = new URLSearchParams(query);
@@ -210,6 +282,7 @@ function renderGrid() {
   }
   icons();
   siteI18n.apply($('#main'));
+  hydratePhotoImages($('#photo-grid'));
 }
 function galleryTools() {
   const current = route();
@@ -229,16 +302,25 @@ async function renderSlide(direction = 0) {
   const image = $('#slideshow-image');
   if (!image) return;
   image.closest('.slideshow').hidden = photos.length === 0;
-  if (!photos.length) { slideIndex = 0; return; }
+  if (!photos.length) {
+    slideIndex = 0;
+    image.closest('.slide-stage').setAttribute('aria-busy','false');
+    return;
+  }
   slideIndex = (slideIndex + photos.length) % photos.length;
   const index = slideIndex;
   const stage = image.closest('.slide-stage');
+  const checkOriginalAvailability = photo=>cloud.resolveImage(photo.id,'original').catch(error=>{
+    cloud.imageFailure(photo.id,error);
+    if (request===slideRequest) renderSlide();
+  });
   if (!stage.querySelector('.slide-preview')) {
     stage.insertAdjacentHTML('afterbegin', `<button class="slide-preview slide-preview-prev" data-slide-step="-1" aria-label="View previous photograph"><img alt="" decoding="async"></button><button class="slide-preview slide-preview-next" data-slide-step="1" aria-label="View next photograph"><img alt="" decoding="async"></button>`);
   }
   stage.setAttribute('aria-busy','true');
+  let photo;
   try {
-    const photo = photos[index];
+    photo = photos[index];
     const nextImage = (await preloadPhoto(photo,'display','high')).cloneNode();
     nextImage.alt = photo.title;
     // A later click or a page re-render supersedes this entire three-image set.
@@ -270,9 +352,14 @@ async function renderSlide(direction = 0) {
           preview.alt = '';
           button.querySelector('img').replaceWith(preview);
           button.hidden = false;
-        }).catch(error=>console.warn('Adjacent photograph preview failed:',error));
+        }).catch(error=>{
+          console.warn('Adjacent photograph preview failed:',error);
+          if (neighbor.storage_path) checkOriginalAvailability(neighbor);
+        });
         // Warm the neighbor display copy so the next click rarely waits on network/decode.
-        preloadPhoto(neighbor,'display').catch(()=>{});
+        preloadPhoto(neighbor,'display').catch(()=>{
+          if (neighbor.storage_path) checkOriginalAvailability(neighbor);
+        });
       }
     }
     stage.dataset.index = String(index);
@@ -303,6 +390,11 @@ async function renderSlide(direction = 0) {
   } catch (error) {
     if (request !== slideRequest || !stage.isConnected) return;
     console.error('Carousel photographs could not load:',error);
+    if (photo?.storage_path) {
+      cloud.imageFailure(photo.id,error);
+      renderSlide();
+      return;
+    }
     notify('Unable to load the next photographs. Please check your connection and try again.');
   } finally {
     if (request === slideRequest && stage.isConnected) stage.setAttribute('aria-busy','false');
@@ -364,6 +456,7 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   icons();
   siteI18n.apply($('#photo-dialog'));
   if (!$('#photo-dialog').open) $('#photo-dialog').showModal();
+  hydratePhotoImages($('#photo-detail'));
 }
 function stepPhoto(step) { const index = detailList.indexOf(activePhotoId); showPhoto(detailList[(index + step + detailList.length) % detailList.length],true); }
 function compressPhoto(file, {maxDimension = 2400, quality = .9} = {}) {
@@ -492,13 +585,15 @@ function refreshPublicView(changed) {
     const photo = allPhotos().find(item=>item.id===button.dataset.photo);
     const image = button.querySelector('img');
     if (!photo || !image || photo.image_error) continue;
+    if (image.dataset.cloudPhoto) continue;
     const source = photoURL(photo,'thumb');
     if (image.getAttribute('src')!==source) image.src=source;
     image.dataset.fallbackSrc=photoURL(photo);
   }
   const detail = $('#photo-detail img');
   const active = allPhotos().find(photo=>photo.id===activePhotoId);
-  if ($('#photo-dialog').open && detail && active && detail.getAttribute('src')!==photoURL(active)) detail.src=photoURL(active);
+  if ($('#photo-dialog').open && detail && active && !detail.dataset.cloudPhoto && detail.getAttribute('src')!==photoURL(active)) detail.src=photoURL(active);
+  hydratePhotoImages(document);
 }
 function updateSearch(event) {
   if (event.target.id !== 'search' || event.isComposing) return;
@@ -550,7 +645,28 @@ window.addEventListener('languagechange',()=>{
 $('#year').textContent = new Date().getFullYear();
 document.addEventListener('error',event=>{
   const image = event.target;
-  if (!(image instanceof HTMLImageElement) || !image.dataset.fallbackSrc) return;
+  if (!(image instanceof HTMLImageElement)) return;
+  if (image.dataset.cloudPhoto) {
+    if (image.dataset.cloudFallbackAttempted) {
+      cloud.imageFailure(image.dataset.cloudPhoto,new Error(`Image request failed: ${image.currentSrc || image.src}`));
+      showImageUnavailable(image);
+      return;
+    }
+    image.dataset.cloudFallbackAttempted='true';
+    if (image.dataset.cloudVariant==='original') {
+      showImageUnavailable(image);
+      return;
+    }
+    cloud.resolveImage(image.dataset.cloudPhoto,'original').then(url=>{
+      if (image.isConnected) image.src=url;
+    }).catch(error=>{
+      console.error('Original cloud photograph could not load:',error);
+      cloud.imageFailure(image.dataset.cloudPhoto,error);
+      if (image.isConnected) showImageUnavailable(image);
+    });
+    return;
+  }
+  if (!image.dataset.fallbackSrc) return;
   const fallback = image.dataset.fallbackSrc;
   delete image.dataset.fallbackSrc;
   if (image.getAttribute('src') !== fallback) image.src = fallback;
