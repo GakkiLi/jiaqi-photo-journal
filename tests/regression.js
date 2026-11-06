@@ -1044,6 +1044,9 @@
       assert(!marker.classList.contains('is-linked'),'List pointer exit left a stale highlight.');
       enter(marker);
       assert(list.classList.contains('is-linked'),'Marker hover did not highlight its list row.');
+      const avatarRules=[...document.styleSheets].flatMap(sheet=>{try{return [...sheet.cssRules];}catch{return [];}});
+      const avatarOutlineRules=avatarRules.filter(rule=>rule.selectorText==='.map-marker.is-linked .map-marker-logo');
+      assert(avatarOutlineRules.every(rule=>!rule.style.outline || rule.style.outline==='none'),'Highlighted map avatar is styled with an outline.');
       leave(marker);
       const focus=node=>{
         node.focus();
