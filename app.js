@@ -117,7 +117,18 @@ function photoMarkup(photo, variant = 'original', attributes = '') {
   return `<img src="${escapeHTML(photoURL(photo,variant))}" ${variant!=='original'?`data-fallback-src="${escapeHTML(photoURL(photo))}"`:''} alt="${escapeHTML(photo.title)}" ${attributes}>`;
 }
 let cloudPhotoObserver;
+function trackDetailImageLoading(image) {
+  const stage = image.closest('.detail-image');
+  if (!stage) return;
+  stage.setAttribute('aria-busy','true');
+  const finish = () => {
+    if (stage.querySelector('img') === image) stage.removeAttribute('aria-busy');
+  };
+  image.addEventListener('load',finish,{once:true});
+  if (image.complete && image.naturalWidth) finish();
+}
 function showImageUnavailable(image) {
+  image.closest('.detail-image')?.removeAttribute('aria-busy');
   const unavailable = document.createElement('span');
   unavailable.className = 'photo-unavailable';
   unavailable.setAttribute('role','img');
@@ -136,6 +147,7 @@ function retryCloudPhotoImages(root = document) {
     image.dataset.cloudVariant=unavailable.dataset.cloudVariant;
     image.alt=unavailable.dataset.cloudAlt;
     unavailable.replaceWith(image);
+    trackDetailImageLoading(image);
   });
   hydratePhotoImages(root);
 }
@@ -453,6 +465,8 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   }
   const index = detailList.indexOf(id);
   $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image">${photoMarkup(photo)}${detailList.length > 1 ? `<button class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button><button class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : ''}</div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')} &nbsp; ${categoryName(photo.category)}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div><p class="source-label">Personal collection · ${photo.image ? 'Leica_Photo' : 'Cloud photographs'}</p></div></div>`;
+  const detailImage = $('#photo-detail .detail-image img');
+  if (detailImage) trackDetailImageLoading(detailImage);
   icons();
   siteI18n.apply($('#photo-dialog'));
   if (!$('#photo-dialog').open) $('#photo-dialog').showModal();
@@ -666,7 +680,10 @@ document.addEventListener('error',event=>{
     });
     return;
   }
-  if (!image.dataset.fallbackSrc) return;
+  if (!image.dataset.fallbackSrc) {
+    if (image.closest('#photo-detail')) showImageUnavailable(image);
+    return;
+  }
   const fallback = image.dataset.fallbackSrc;
   delete image.dataset.fallbackSrc;
   if (image.getAttribute('src') !== fallback) image.src = fallback;

@@ -503,8 +503,11 @@
         state.signPaths.includes(original.replace(/\.jpg$/,'-thumb.jpg')),'visible image signatures');
       assert(!state.signPaths.includes(original),'The original was signed before the photograph was opened.');
       document.querySelector('[data-photo="test-first"]').click();
+      const stage=document.querySelector('#photo-detail .detail-image');
+      assert(stage.getAttribute('aria-busy')==='true','Viewer did not indicate that the original image is loading.');
       await waitFor(()=>state.signPaths.includes(original),'opened photograph signature');
       state.releaseSignReads();
+      await waitFor(()=>stage.querySelector('.photo-unavailable') && !stage.hasAttribute('aria-busy'),'image failure placeholder');
       await waitFor(()=>state.pendingSignResponses.length===0,'image signing fixtures');
     })],
     ['A missing original leaves healthy images visible and the broken record editable',()=>fixture({admin:true,brokenImage:true},async({view,document})=>{
