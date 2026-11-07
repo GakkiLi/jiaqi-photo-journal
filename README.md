@@ -6,16 +6,18 @@ Open `index.html` in a modern browser. No Node.js installation or build step is 
 
 This is an online-first PWA, not a native installation package or an offline
 photo library. It keeps the four existing pages and opens Home in a standalone
-window where supported. The owner confirmed the existing `logo.svg` portrait
-as the application avatar; the original SVG is unchanged. PNGs in `icons/`
-provide 180px iOS, 192/512px standard, and a padded 512px maskable icon.
+window where supported. The owner confirmed the existing
+`assets/branding/logo.svg` portrait as the application avatar; the original SVG
+is unchanged. PNGs in `assets/branding/icons/` provide 180px iOS, 192/512px
+standard, and a padded 512px maskable icon.
 
-Deploy `manifest.webmanifest`, `pwa.js`, `sw.js`, `_headers`, the entire `icons/`
-directory, and the updated frontend together. No new SQL migration is required
-for PWA support. Use the stable HTTPS origin `https://lijiaqi.art/`; installations
-and sign-in storage are origin-specific. Files opened with `file://` and ordinary
-phone HTTP addresses cannot register this worker. Loopback HTTP can be used for
-local development, but a phone cannot access this computer via its own localhost.
+Deploy `manifest.webmanifest`, `pwa.js`, `sw.js`, `_headers`, the entire
+`assets/branding/` directory, and the updated frontend together. No new SQL
+migration is required for PWA support. Use the stable HTTPS origin
+`https://lijiaqi.art/`; installations and sign-in storage are origin-specific.
+Files opened with `file://` and ordinary phone HTTP addresses cannot register
+this worker. Loopback HTTP can be used for local development, but a phone cannot
+access this computer via its own localhost.
 
 - iPhone/iPad: open the deployed site in Safari, then use Share > Add to Home
 	Screen (and Open as Web App if the system offers that option).

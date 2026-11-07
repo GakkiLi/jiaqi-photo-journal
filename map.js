@@ -529,7 +529,7 @@
         .attr('transform',place=>`translate(${place.point[0]},${place.point[1]})`);
       markers.append('circle').attr('class','map-marker-hit').attr('fill','transparent').attr('pointer-events','all');
       markers.append('circle').attr('class','map-marker-dot');
-      markers.append('image').attr('class','map-marker-logo').attr('href','logo.svg').attr('preserveAspectRatio','xMidYMid meet').attr('aria-hidden','true');
+      markers.append('image').attr('class','map-marker-logo').attr('href','assets/branding/logo.svg').attr('preserveAspectRatio','xMidYMid meet').attr('aria-hidden','true');
       markers.append('text').text(place=>place.name);
       markerUpdater=(zoom,view)=>{
         const scale=svg.getBoundingClientRect().width/1100*zoom;
