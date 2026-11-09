@@ -405,6 +405,27 @@
       await waitFor(()=>document.querySelector('.detail-zoom-frame .photo-unavailable'),'unavailable original');
       assert([...document.querySelectorAll('[data-detail-zoom]')].every(button=>button.disabled),'Failed image enables zoom controls.');
     })],
+    ['Detail viewer fits short desktop and mobile viewports without outer scrollbars or overlapping the photo',()=>fixture({},async({view,document})=>{
+      await detailZoomFixture(view,document,3200,2000);
+      for (const size of [{width:834,height:548},{width:600,height:400}]) {
+        view.frameElement.style.width=`${size.width}px`;
+        view.frameElement.style.height=`${size.height}px`;
+        await waitFor(()=>view.innerWidth===size.width && view.innerHeight===size.height,'resized viewer viewport');
+        await new Promise(resolve=>view.requestAnimationFrame(resolve));
+        const dialog=document.querySelector('#photo-dialog');
+        const layout=document.querySelector('.detail-layout');
+        const imageArea=document.querySelector('.detail-image').getBoundingClientRect();
+        const info=document.querySelector('.detail-info').getBoundingClientRect();
+        assert(dialog.scrollWidth<=dialog.clientWidth && dialog.scrollHeight-dialog.clientHeight<=2 && getComputedStyle(dialog).overflowY==='hidden','Outer photo dialog shows scrollbars.');
+        assert(layout.scrollWidth<=layout.clientWidth,'Photo layout scrolls horizontally.');
+        assert(document.documentElement.scrollWidth<=view.innerWidth,'Photo viewer overflows the page horizontally.');
+        if (size.width>760) assert(info.left>=imageArea.right-1,'Photo information overlaps the desktop image.');
+        else assert(info.top>=imageArea.bottom-1,'Photo information overlaps the mobile image.');
+        const image=document.querySelector('.detail-zoom-frame img').getBoundingClientRect();
+        const viewport=document.querySelector('.detail-viewport').getBoundingClientRect();
+        assert(image.width<=viewport.width+1 && image.height<=viewport.height+1,'Fitted photograph exceeds its viewport.');
+      }
+    })],
     ['Brand navigation opens About with localized labels and protects unsaved edits',()=>fixture({admin:true},async({view,document,state})=>{
       const brand=document.querySelector('a.brand');
       assert(brand.getAttribute('href')==='#/about','Brand does not link to About.');

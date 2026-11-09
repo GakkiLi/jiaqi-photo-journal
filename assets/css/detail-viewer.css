@@ -1,0 +1,12 @@
+:root .photo-dialog{padding:0;overflow:hidden}
+:root .detail-layout{width:100%;height:min(75dvh,800px);min-height:0;max-height:92dvh;overflow:hidden;grid-template-columns:minmax(0,1fr) 290px}
+:root .detail-image{min-height:0;overflow:hidden}
+:root .detail-viewport{flex:1 1 auto;height:100%;min-height:0}
+:root .detail-info{height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+@media(max-width:760px){
+  :root .photo-dialog{max-height:92dvh}
+  :root .detail-layout{height:auto;max-height:92dvh;grid-template-columns:minmax(0,1fr);overflow-y:auto;overflow-x:hidden}
+  :root .detail-image{height:min(48dvh,420px);min-height:220px}
+  :root .detail-viewport{height:100%;min-height:0}
+  :root .detail-info{height:auto;overflow:visible}
+}
