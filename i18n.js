@@ -66,6 +66,9 @@
     'Title': {zh:'标题',fr:'Titre'},
     'Category': {zh:'分类',fr:'Catégorie'},
     'Tags (comma separated)': {zh:'标签（用逗号分隔）',fr:'Tags (séparés par des virgules)'},
+    'Find existing tags': {zh:'搜索已有标签',fr:'Rechercher les tags existants'},
+    'Choose up to 12 tags, with 480 characters total.': {zh:'最多选择 12 个标签，总长度不超过 480 个字符。',fr:'Choisissez au maximum 12 tags, pour un total de 480 caractères.'},
+    'Database update required: run supabase-upload-tags.sql in the Supabase SQL Editor, then retry.': {zh:'数据库需要更新：请在 Supabase SQL Editor 执行 supabase-upload-tags.sql 后重试。',fr:'Mise à jour requise : exécutez supabase-upload-tags.sql dans Supabase SQL Editor, puis réessayez.'},
     'Location': {zh:'地点',fr:'Lieu'},
     'Place name': {zh:'地点名称',fr:'Nom du lieu'},
     'Saved places': {zh:'常用地点',fr:'Lieux enregistrés'},
@@ -267,7 +270,7 @@
     while (walker.nextNode()) nodes.push(walker.currentNode);
     for (const node of nodes) {
       const parent = node.parentElement;
-      if (!parent || parent.closest('.photo-card,.photo-caption,.photo-meta,.tags,.detail-info h2,.detail-info>p:not(.source-label),.admin-item h3,.admin-location,.map-marker,.map-place-name')) continue;
+      if (!parent || parent.closest('.photo-card,.photo-caption,.photo-meta,.tags,.tag-option,.detail-info h2,.detail-info>p:not(.source-label),.admin-item h3,.admin-location,.map-marker,.map-place-name')) continue;
       if (!sourceTexts.has(node)) sourceTexts.set(node,node.nodeValue);
       const original = sourceTexts.get(node);
       const leading = original.match(/^\s*/)?.[0] || '';

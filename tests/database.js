@@ -26,7 +26,7 @@
       const {PGlite}=await import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.3.14/dist/index.js');
       database=new PGlite();
       await database.waitReady;
-      const sources=await Promise.all(['supabase-setup.sql','supabase-ordering.sql','supabase-edit-conflicts.sql'].map(async filename=>{
+      const sources=await Promise.all(['supabase-setup.sql','supabase-ordering.sql','supabase-edit-conflicts.sql','supabase-upload-tags.sql'].map(async filename=>{
         const response=await fetch(new URL('../'+filename,location.href),{cache:'no-store'});
         if (!response.ok) throw new Error('Cannot read '+filename);
         return response.text();
@@ -131,6 +131,35 @@
         await administrator();
         assert(JSON.stringify(await rows())===before,'Migration changed existing metadata.');
         assert((await rpc('check')).rows[0].result.version===2,'Migration downgraded the RPC.');
+      });
+      await check('Tagged uploads atomically create private drafts with selected tags',async()=>{
+        const result=await database.query('select public.portfolio_append_photo_with_tags($1,$2::jsonb) as result',[
+          'tagged-test',JSON.stringify({title:'Tagged draft',category:'street',storage_path:'00000000-0000-0000-0000-000000000003.jpg',tags:['Leica','New tag']})
+        ]);
+        const photo=(await rows()).find(item=>item.id==='tagged-test');
+        assert(result.rows[0].result.id==='tagged-test' && !photo.published && JSON.stringify(photo.tags)===JSON.stringify(['Leica','New tag']),'Tagged draft was not saved atomically.');
+      });
+      await check('Invalid uploaded tags roll back the draft and ordering',async()=>{
+        const before=JSON.stringify(await rows());
+        await reject(()=>database.query('select public.portfolio_append_photo_with_tags($1,$2::jsonb)',[
+          'invalid-tags',JSON.stringify({title:'Invalid tags',category:'street',storage_path:'00000000-0000-0000-0000-000000000004.jpg',tags:Array(13).fill('tag')})
+        ]),'check constraint');
+        assert(JSON.stringify(await rows())===before,'Invalid tags changed records or ordering.');
+      });
+      await check('Tagged upload rejects non-administrators',async()=>{
+        await database.exec("select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000099',false)");
+        await reject(()=>database.query('select public.portfolio_append_photo_with_tags()'),'Administrator sign in');
+        await database.exec('reset role; set role anon;');
+        await reject(()=>database.query('select public.portfolio_append_photo_with_tags()'),'permission denied');
+        await administrator();
+      });
+      await check('Repeating upload-tag migration preserves metadata and conflict protection',async()=>{
+        const before=JSON.stringify(await rows());
+        await database.exec('reset role');
+        await database.exec(sources[3]);
+        await administrator();
+        assert(JSON.stringify(await rows())===before,'Upload-tag migration changed existing records.');
+        assert((await rpc('check')).rows[0].result.version===2,'Upload-tag migration changed conflict protection.');
       });
       status.textContent=`${passed}/${passed} database checks passed`;
       status.dataset.result='pass';

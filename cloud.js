@@ -176,7 +176,7 @@ const cloud = (() => {
       <h2>Edit photograph</h2>
       <label>Title<input name="title" maxlength="80" required value="${escapeHTML(photo.title)}"></label>
       <label>Category<select name="category">${categories.filter(c=>c.id!=='all').map(c=>`<option value="${c.id}" ${c.id===photo.category?'selected':''}>${c.name}</option>`).join('')}</select></label>
-      <label>Tags (comma separated)<input name="tags" maxlength="480" value="${escapeHTML(photo.tags.join(', '))}"></label>
+      ${tagPicker(photo.tags)}
       ${siteLocations.markup(photo,adminRows)}
       <label>Date taken<input name="taken_on" type="date" value="${escapeHTML(photo.date)}"></label>
       <input name="expected_edit_version" type="hidden" value="${escapeHTML(photo.edit_version ?? '')}">
@@ -187,6 +187,44 @@ const cloud = (() => {
       ${!photo.bundled_filename ? '<button class="button button-outline" type="button" data-admin-action="delete">Delete photograph permanently</button>' : ''}
     </form>`;
   }
+  function tagPicker(selected = []) {
+    const available=[...new Set(adminRows.flatMap(photo=>photo.tags))].sort((first,second)=>first.localeCompare(second,undefined,{sensitivity:'base'}));
+    return `<fieldset class="tag-picker"><legend>Tags</legend><label>Tags (comma separated)<input name="tags" maxlength="480" value="${escapeHTML(selected.join(', '))}"></label><label>Find existing tags<input class="tag-search" type="search" autocomplete="off"></label><div class="tag-options">${available.map(tag=>`<label class="tag-option"><input type="checkbox" value="${escapeHTML(tag)}" ${selected.includes(tag)?'checked':''}><span>${escapeHTML(tag)}</span></label>`).join('')}</div></fieldset>`;
+  }
+  function parseTags(value) {
+    return [...new Set(String(value || '').split(/[,，、;；\n#]+/).map(tag=>tag.trim()).filter(Boolean))];
+  }
+  function mountTagPickers(container) {
+    container.querySelectorAll('.tag-picker').forEach(picker=>{
+      const input=picker.querySelector('[name="tags"]');
+      const search=picker.querySelector('.tag-search');
+      const options=[...picker.querySelectorAll('.tag-option')];
+      const parse=()=>parseTags(input.value);
+      const sync=()=>{
+        const selected=parse();
+        for (const option of options) option.querySelector('input').checked=selected.includes(option.querySelector('input').value);
+      };
+      search.addEventListener('input',()=>{
+        const query=search.value.trim().toLocaleLowerCase();
+        for (const option of options) option.hidden=!option.querySelector('input').value.toLocaleLowerCase().includes(query);
+      });
+      input.addEventListener('input',sync);
+      picker.querySelector('.tag-options').addEventListener('change',event=>{
+        if (!event.target.matches('input[type="checkbox"]')) return;
+        const tag=event.target.value;
+        const tags=parse().filter(item=>item!==tag);
+        if (event.target.checked) tags.push(tag);
+        const value=tags.join(', ');
+        if (value.length>480 || tags.length>12) {
+          sync();
+          notify(siteI18n.t('Choose up to 12 tags, with 480 characters total.'));
+          return;
+        }
+        input.value=value;
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+    });
+  }
   function adminPhoto(row,index) {
     const moveButton=(direction,boundary)=>{
       const label=direction==='up'?'Move up':'Move down';
@@ -195,7 +233,7 @@ const cloud = (() => {
     return `<article class="admin-item">${photoMarkup(row,'thumb','loading="lazy" decoding="async"')}<div><h3>${escapeHTML(row.title)}</h3><p><span>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'}</span> · <span>${escapeHTML(categoryName(row.category))}</span> · <span>Order</span> ${row.sort_order}</p><p class="admin-location">${escapeHTML(row.location)}</p><div class="admin-order-controls"><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button>${moveButton('up',index===0)}${moveButton('down',index===adminRows.length-1)}</div></div></article>`;
   }
   function formSnapshot() {
-    return JSON.stringify([...$('#main').querySelectorAll('#cloud-edit input,#cloud-edit select,#cloud-upload input,#cloud-upload select')].map(input=>[
+    return JSON.stringify([...$('#main').querySelectorAll('#cloud-edit input,#cloud-edit select,#cloud-upload input,#cloud-upload select')].filter(input=>!input.closest('.tag-options') && !input.matches('.tag-search')).map(input=>[
       input.name || input.className,
       input.type==='checkbox'?input.checked:input.type==='file'?[...input.files].map(file=>[file.name,file.size,file.lastModified]):input.value
     ]));
@@ -232,13 +270,14 @@ const cloud = (() => {
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep the backup private. Restore/import from backups is not included yet.</p>
         <p>Use Published in the editor to publish or unpublish any work. New uploads start as private drafts; unpublished bundled images are not private files. Keep original photos backed up.</p>
         <p>Import adds metadata for the 25 bundled photographs without overwriting edits. Existing image files remain on Netlify.</p>
-        <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required></label>${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
+        <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required></label>${tagPicker()}${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
         ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(adminPhoto).join('')}</div>`;
     }
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
     setBusy(busy);
     if (globalThis.siteI18n) siteI18n.apply($('#main'));
     siteLocations.mount($('#main'));
+    mountTagPickers($('#main'));
     updateOrderStatus();
     icons();
     if (globalThis.hydratePhotoImages) globalThis.hydratePhotoImages($('#main'));
@@ -289,6 +328,15 @@ const cloud = (() => {
     fail(error);
     const check = await orderRequest('check');
     if (check?.version !== 2) throw new Error(siteI18n.t(hint));
+  }
+  async function uploadTagsRequest(parameters={p_photo_id:null,p_photo:null}) {
+    requireAdmin();
+    const {data,error}=await client.rpc('portfolio_append_photo_with_tags',parameters);
+    if (error && ['PGRST202','42883'].includes(error.code)) {
+      throw new Error(siteI18n.t('Database update required: run supabase-upload-tags.sql in the Supabase SQL Editor, then retry.'));
+    }
+    fail(error);
+    return data;
   }
   async function requireLocationSchema() {
     const {error}=await client.from('portfolio_photos').select('location_status,location_latitude,location_longitude').limit(0);
@@ -395,11 +443,15 @@ const cloud = (() => {
     await requireLocationSchema();
     await requireImageSchema();
     await orderRequest('check');
+    const check=await uploadTagsRequest();
+    if (check?.version!==1) throw new Error('Upload tag support is unavailable. Nothing has been uploaded or saved.');
     const file = values.get('file');
     if (!(file instanceof File) || !file.size || file.size>20*1024*1024 ||
       !['image/jpeg','image/png','image/webp','image/avif'].includes(file.type)) throw new Error('Choose a supported photo up to 20 MB.');
     const title = values.get('title').trim();
     if (!title || title.length>80) throw new Error('Enter a title up to 80 characters.');
+    const tags=parseTags(values.get('tags'));
+    if (tags.length>12 || tags.join(',').length>480) throw new Error(siteI18n.t('Choose up to 12 tags, with 480 characters total.'));
     report('Processing photograph...');
     const blob = await compressPhoto(file);
     if (blob.size>10*1024*1024) throw new Error('Compressed photo exceeds 10 MiB. Choose a smaller image.');
@@ -410,7 +462,7 @@ const cloud = (() => {
     fail(uploadError);
     try {
       report('Saving private draft...');
-      await orderRequest('append',{p_photo_id:id,p_photo:{title,category:'street',storage_path:path,...siteLocations.values(values)}});
+      await uploadTagsRequest({p_photo_id:id,p_photo:{title,category:'street',storage_path:path,tags,...siteLocations.values(values)}});
     } catch (error) {
       // A lost response can mean the insert committed. Do not delete its image blindly.
       throw new Error(`Image uploaded, but metadata was not confirmed: ${error.message}. Refresh the list before retrying. If no draft exists, remove unused object ${path} in Storage.`);
@@ -435,7 +487,7 @@ const cloud = (() => {
     await requireEditSchema();
     const photo = adminRows.find(row=>row.id===selectedId);
     if (!photo) throw new Error('Select a photograph first.');
-    const tags = [...new Set(values.get('tags').split(/[,，、;；\n#]+/).map(tag=>tag.trim()).filter(Boolean))];
+    const tags = parseTags(values.get('tags'));
     const title = values.get('title').trim();
     const order = Number(values.get('sort_order'));
     const expectedOrder=Number(values.get('expected_sort_order'));

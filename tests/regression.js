@@ -209,6 +209,15 @@
         return {data:{id},error:null};
       }})})}),insert:forbid}),
       rpc:async(name,parameters)=>{
+        if (name==='portfolio_append_photo_with_tags') {
+          if (options.missingUploadTags) return {error:{code:'PGRST202',message:'Fixture RPC missing'}};
+          if (!parameters.p_photo_id && !parameters.p_photo) return {data:{version:1},error:null};
+          if (!options.mutable || !options.admin) return forbid();
+          write({type:'append',id:parameters.p_photo_id});
+          records.push({...structuredClone(parameters.p_photo),id:parameters.p_photo_id,published:false,image_variants:false,
+            sort_order:Math.max(...records.map(photo=>photo.sort_order),0)+10,edit_version:parameters.p_photo.tags.length?2:1});
+          return options.uncertainInsert?{error:{message:'Fixture response lost after commit'}}:{data:{id:parameters.p_photo_id},error:null};
+        }
         if (name!=='portfolio_order_photos') return forbid();
         if (parameters.p_action==='check') return {data:{version:options.oldSchema?1:2},error:null};
         if (!options.mutable || !options.admin) return forbid();
@@ -470,6 +479,74 @@
       await waitFor(()=>document.querySelector('#admin-message').textContent.includes('file cleanup failed'));
       assert(!state.records.some(record=>record.id==='test-second'),'Cleanup failure restored the record.');
       assert(state.operations.findIndex(operation=>operation.type==='delete')<state.operations.findIndex(operation=>operation.type==='remove'),'Files were deleted before access was removed.');
+    })],
+    ['Tag picker reuses saved tags and keeps manual editing in sync',()=>fixture({admin:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('[data-edit-id="test-first"]'));
+      document.querySelector('[data-edit-id="test-first"]').click();
+      const picker=document.querySelector('#cloud-edit .tag-picker');
+      const input=picker.querySelector('[name="tags"]');
+      const search=picker.querySelector('.tag-search');
+      const choices=[...picker.querySelectorAll('.tag-option')];
+      const choice=name=>choices.find(option=>option.querySelector('input').value===name);
+      view.frameElement.style.width='320px';
+      assert(choice('Nature').getBoundingClientRect().height>=44,'Tag checkbox target is too small on mobile.');
+      assert(document.documentElement.scrollWidth<=view.innerWidth,'Tag picker overflows the mobile viewport.');
+      view.siteI18n.set('zh');
+      assert(choice('Nature').querySelector('span').textContent==='Nature','Saved tag text was translated instead of retaining its stored value.');
+      assert(picker.querySelector('.tag-search').parentElement.textContent.includes('搜索已有标签'),'Tag picker label was not localized.');
+      assert(choice('Leica').querySelector('input').checked,'Existing tag was not selected.');
+      search.value='nature';search.dispatchEvent(new view.Event('input',{bubbles:true}));
+      assert(choice('Leica').hidden && !choice('Nature').hidden,'Existing tag search failed.');
+      choice('Nature').querySelector('input').click();
+      assert(input.value==='Leica, Nature','Selecting a tag did not append it.');
+      input.value='Custom, Leica';input.dispatchEvent(new view.Event('input',{bubbles:true}));
+      assert(choice('Leica').querySelector('input').checked && !choice('Nature').querySelector('input').checked,'Manual tags did not update checkboxes.');
+      search.value='';search.dispatchEvent(new view.Event('input',{bubbles:true}));
+      choice('Leica').querySelector('input').click();
+      assert(input.value==='Custom','Deselecting removed or changed a custom tag.');
+      view.location.hash='/works';
+      await waitFor(()=>state.confirmations===1 && view.location.hash==='#/admin');
+      assert(input.value==='Custom','Cancelled navigation lost selected tags.');
+    })],
+    ['Tag picker uploads chosen and custom tags in one private draft',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#cloud-upload .tag-picker'));
+      const picker=document.querySelector('#cloud-upload .tag-picker');
+      picker.querySelector('.tag-option input[value="Nature"]').click();
+      const input=picker.querySelector('[name="tags"]');
+      input.value+=', New tag';input.dispatchEvent(new view.Event('input',{bubbles:true}));
+      await submitUpload(view,document,'Tagged draft');
+      await waitFor(()=>state.records.some(record=>record.title==='Tagged draft') && document.querySelector('#cloud-edit'));
+      const draft=state.records.find(record=>record.title==='Tagged draft');
+      assert(JSON.stringify(draft.tags)===JSON.stringify(['Nature','New tag']) && !draft.published,'Tags were not saved with the private draft.');
+      assert(document.querySelector('#cloud-edit [name="tags"]').value==='Nature, New tag','Draft editor did not show saved tags.');
+    })],
+    ['Tag picker checks upload migration before uploading a file',()=>fixture({admin:true,mutable:true,missingUploadTags:true},async({view,document,state})=>{
+      await submitUpload(view,document,'No migration');
+      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('supabase-upload-tags.sql'));
+      assert(!state.operations.some(operation=>operation.type==='upload' || operation.type==='append'),'An object was uploaded without tag migration.');
+      assert(document.querySelector('#cloud-upload [name="file"]').files.length===1,'Missing migration cleared the selected file.');
+    })],
+    ['Tag picker treats search as navigation state and prevents exceeding the tag limit',()=>fixture({admin:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#cloud-upload .tag-picker'));
+      let picker=document.querySelector('#cloud-upload .tag-picker');
+      picker.querySelector('.tag-search').value='Leica';
+      picker.querySelector('.tag-search').dispatchEvent(new view.Event('input',{bubbles:true}));
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('#photo-grid'));
+      assert(state.confirmations===0,'Searching available tags incorrectly counted as an unsaved edit.');
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#cloud-upload .tag-picker'));
+      picker=document.querySelector('#cloud-upload .tag-picker');
+      const input=picker.querySelector('[name="tags"]');
+      input.value=Array.from({length:12},(_,index)=>'Custom '+index).join(', ');
+      input.dispatchEvent(new view.Event('input',{bubbles:true}));
+      const checkbox=picker.querySelector('.tag-option input[value="Leica"]');
+      checkbox.click();
+      assert(!checkbox.checked && !input.value.includes('Leica'),'Tag selection exceeded the limit or changed the form.');
+      assert(document.querySelector('#toast').textContent.includes('12 tags'),'Tag limit did not provide feedback.');
     })],
     ['Clean admin navigation does not prompt; dirty unload is protected',()=>fixture({admin:true},async({view,document,state})=>{
       view.location.hash='/admin';

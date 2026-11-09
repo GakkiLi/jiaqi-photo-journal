@@ -173,6 +173,12 @@
 :root #world-map{position:relative;z-index:1;display:block;width:100%;height:auto;aspect-ratio:1100/540;overflow:hidden;background:transparent}
 :root .map-marker{cursor:pointer;outline:none;pointer-events:all}
 :root .location-picker{min-width:0;margin:0;padding:16px 0;display:grid;gap:12px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+:root .tag-picker{min-width:0;margin:0;padding:16px 0;display:grid;gap:12px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+:root .tag-picker legend{padding:0 8px 0 0;font-size:12px}
+:root .tag-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:4px 16px;max-height:200px;overflow:auto}
+:root .tag-options .tag-option{display:flex;align-items:center;gap:8px;min-width:0;min-height:44px;padding:7px 0;overflow-wrap:anywhere}
+:root .tag-options .tag-option[hidden]{display:none}
+:root .tag-options .tag-option input{width:auto;flex-shrink:0}
 :root .location-picker legend{padding:0 8px 0 0;font-size:12px}
 :root .location-picker .location-results{display:grid;max-height:220px;overflow:auto}
 :root .location-candidate{padding:12px 8px;background:transparent;color:var(--ink);border:0;border-bottom:1px solid var(--line);text-align:left;overflow-wrap:anywhere;font-size:12px}
