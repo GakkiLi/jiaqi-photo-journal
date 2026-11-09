@@ -311,7 +311,7 @@ const cloud = (() => {
     requireAdmin();
     const {data,error}=await client.rpc('portfolio_order_photos',{p_action:action,...parameters});
     if (error && ['PGRST202','42883'].includes(error.code)) {
-      throw new Error(siteI18n.t('Database update required: run supabase-ordering.sql in the Supabase SQL Editor, then retry. Nothing has been saved.'));
+      throw new Error(siteI18n.t('Database update required: run database/migrations/supabase-ordering.sql in the Supabase SQL Editor, then retry. Nothing has been saved.'));
     }
     if (['The order changed in another session. Refresh the list before saving.',
       'This photograph changed in another session. Refresh the list before saving.',
@@ -322,7 +322,7 @@ const cloud = (() => {
     return data;
   }
   async function requireEditSchema() {
-    const hint = 'Database update required: run supabase-edit-conflicts.sql in the Supabase SQL Editor, then refresh the list. Nothing has been saved.';
+    const hint = 'Database update required: run database/migrations/supabase-edit-conflicts.sql in the Supabase SQL Editor, then refresh the list. Nothing has been saved.';
     const {error} = await client.from('portfolio_photos').select('edit_version').limit(0);
     if (error && ['42703','PGRST204'].includes(error.code)) throw new Error(siteI18n.t(hint));
     fail(error);
@@ -333,7 +333,7 @@ const cloud = (() => {
     requireAdmin();
     const {data,error}=await client.rpc('portfolio_append_photo_with_tags',parameters);
     if (error && ['PGRST202','42883'].includes(error.code)) {
-      throw new Error(siteI18n.t('Database update required: run supabase-upload-tags.sql in the Supabase SQL Editor, then retry.'));
+      throw new Error(siteI18n.t('Database update required: run database/migrations/supabase-upload-tags.sql in the Supabase SQL Editor, then retry.'));
     }
     fail(error);
     return data;
@@ -341,7 +341,7 @@ const cloud = (() => {
   async function requireLocationSchema() {
     const {error}=await client.from('portfolio_photos').select('location_status,location_latitude,location_longitude').limit(0);
     if (error && ['42703','PGRST204'].includes(error.code)) {
-      throw new Error('Database update required: run supabase-locations.sql in the Supabase SQL Editor, then retry. Nothing has been uploaded or saved.');
+      throw new Error('Database update required: run database/migrations/supabase-locations.sql in the Supabase SQL Editor, then retry. Nothing has been uploaded or saved.');
     }
     fail(error);
   }
@@ -351,7 +351,7 @@ const cloud = (() => {
   async function requireImageSchema() {
     const {error}=await client.from('portfolio_photos').select('image_variants').limit(0);
     if (error && ['42703','PGRST204'].includes(error.code)) {
-      throw new Error('Database update required: run supabase-image-variants.sql in the Supabase SQL Editor, then retry. No images have been changed.');
+      throw new Error('Database update required: run database/migrations/supabase-image-variants.sql in the Supabase SQL Editor, then retry. No images have been changed.');
     }
     fail(error);
   }

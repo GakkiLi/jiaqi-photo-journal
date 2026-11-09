@@ -1,4 +1,4 @@
-param([string]$ImageFolder = (Join-Path $PSScriptRoot 'Leica_Photo'))
+param([string]$ImageFolder = (Join-Path (Split-Path $PSScriptRoot -Parent) 'Leica_Photo'))
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing

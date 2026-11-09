@@ -2,6 +2,57 @@
 
 Open `index.html` in a modern browser. No Node.js installation or build step is required.
 
+## Project Layout
+
+```text
+web/
+	index.html                 Site entry point
+	README.md                  Setup, deployment, and verification
+	_headers                   Netlify security and cache headers
+	manifest.webmanifest       Installation manifest
+	sw.js                      Root-scoped service worker
+	robots.txt / sitemap.xml   Search-engine metadata
+	assets/
+		js/                      Application scripts
+		css/                     Application styles
+		branding/                Logo and installation icons
+	Leica_Photo/
+		optimized/               Derived JPEG copies; originals stay above
+	vendor/                    Pinned libraries, licenses, and provenance
+	tests/                     Isolated browser and PostgreSQL checks
+	scripts/                   Local maintenance tools
+	database/
+		README.md                Execution order and correction status
+		migrations/              Database structure, functions, and policies
+		archive/                 One-off data corrections, retained in Git
+```
+
+Keep `index.html`, `_headers`, `sw.js`, the manifest, `robots.txt`, and
+`sitemap.xml` at the site root. Their locations affect deployment, PWA scope,
+and public URLs. Application JS/CSS belong under `assets`; image and vendor
+URLs remain unchanged to preserve existing links and licenses. The script
+execution order is still defined by `index.html`, not directory order.
+
+Run `scripts/optimize-images.ps1` on Windows when bundled images change. Its
+default image directory is the repository's `Leica_Photo`, regardless of the
+current working directory. It is not a deployment or database migration step.
+
+See `database/README.md` before running SQL. The archive directory classifies
+data corrections; it does not mean they have been executed on the live project.
+No SQL runs automatically when the website is deployed. Local database tests
+still load actual scripts from both database directories.
+
+System files such as `desktop.ini`, `Thumbs.db`, and `.DS_Store` are ignored by
+Git rather than deleted. Local `backups/` is also ignored, but Git ignore rules
+do not protect files from a manual folder upload: keep private metadata backups,
+credentials, and image backups outside the public deployment directory. Do not
+archive live images, executable vendor dependencies, or their licenses merely
+because they have not changed recently.
+
+Deploy the repository root with the complete new `assets` directory. No build
+step or Netlify publish-directory change is required. Upload the updated entry
+point and resources together; do not retain obsolete root JS/CSS copies.
+
 ## Install as an Application
 
 This is an online-first PWA, not a native installation package or an offline
@@ -11,7 +62,7 @@ window where supported. The owner confirmed the existing
 is unchanged. PNGs in `assets/branding/icons/` provide 180px iOS, 192/512px
 standard, and a padded 512px maskable icon.
 
-Deploy `manifest.webmanifest`, `pwa.js`, `sw.js`, `_headers`, the entire
+Deploy `manifest.webmanifest`, `assets/js/pwa.js`, `sw.js`, `_headers`, the entire
 `assets/branding/` directory, and the updated frontend together. No new SQL
 migration is required for PWA support. Use the stable HTTPS origin
 `https://lijiaqi.art/`; installations and sign-in storage are origin-specific.
@@ -97,7 +148,7 @@ The browser suite covers editor conflicts, missing migrations, successful upload
 - Map interaction: hovering or keyboard-focusing a place row highlights its exact map marker, and hovering/focusing the marker highlights the place row. Highlighting does not pan/zoom, scroll, navigate, or modify the location filters. Touch pointers do not create sticky hover states; normal tapping and dragging keep their existing behavior. Unchanged data refresh preserves the linked elements and their highlight state.
 - Korean country matching includes explicit South Korea, Republic of Korea, Korea (South), Korea, Republic of, Chinese, and Korean aliases instead of depending solely on browser region-name data. Country-only matching normalizes Unicode spaces and hyphens and supports country suffixes containing commas; original location text and exact filter URLs are unchanged. North Korea remains a separate country group.
 - Tags: multiple tags per photograph, with links to related work.
-- Tag selection: upload and edit forms offer a searchable, multiple-choice list of tags already present in saved records, including private drafts. Checking/unchecking a tag updates the comma-separated field; typing in the field also updates matching checkboxes, and new tags can still be entered manually. Up to 12 tags and 480 characters are allowed. Search text itself is not an unsaved edit; chosen tags are. The upload form starts with no tags selected. Bundled defaults use `BnW`. To rename saved `Black and White` tags on all photographs (including drafts), run `supabase-rename-bnw-tag.sql` in the Supabase SQL Editor, then refresh the site. This repeatable migration merges duplicate `BnW` tags, preserves other tags and their order, and does not change publication state. Its final `photos_with_old_tag` count should be zero. Deploying frontend files alone does not rename saved tags. New uploads require the upload-tag migration below.
+- Tag selection: upload and edit forms offer a searchable, multiple-choice list of tags already present in saved records, including private drafts. Checking/unchecking a tag updates the comma-separated field; typing in the field also updates matching checkboxes, and new tags can still be entered manually. Up to 12 tags and 480 characters are allowed. Search text itself is not an unsaved edit; chosen tags are. The upload form starts with no tags selected. Bundled defaults use `BnW`. To rename saved `Black and White` tags on all photographs (including drafts), run `database/archive/supabase-rename-bnw-tag.sql` in the Supabase SQL Editor, then refresh the site. This repeatable migration merges duplicate `BnW` tags, preserves other tags and their order, and does not change publication state. Its final `photos_with_old_tag` count should be zero. Deploying frontend files alone does not rename saved tags. New uploads require the upload-tag migration below.
 - Search: filter by title, location, or tag alongside category and tag filters.
 - Image viewer: previous/next navigation and Escape to close.
 - Administration (`#/admin`): email/password sign-in for the configured administrator; import bundled metadata, edit titles/categories/tags/locations/dates/order, upload private drafts, publish/unpublish cloud photographs, and confirm permanent deletion.
@@ -139,24 +190,24 @@ A restrained black-and-white portfolio inspired by the image-first presentation 
 
 The frontend connects to `https://ejvwbttrqakzgzjshlqq.supabase.co` using its publishable key. No secret key or password belongs in the frontend. Netlify does not need a build step or additional server.
 
-Existing installations: run `supabase-unpublish.sql` once in SQL Editor before testing bundled unpublishing. It removes only the old bundled-publication constraint; it does not change rows, image files, RLS or grants. The final result should be `bundled_unpublishing_enabled = true`. New installations can run the updated full setup script instead. Export a metadata backup first.
+Existing installations: run `database/migrations/supabase-unpublish.sql` once in SQL Editor before testing bundled unpublishing. It removes only the old bundled-publication constraint; it does not change rows, image files, RLS or grants. The final result should be `bundled_unpublishing_enabled = true`. New installations can run the updated full setup script instead. Export a metadata backup first.
 
-For location selection, existing installations must also run `supabase-locations.sql` in the Supabase SQL Editor before uploading or saving edits with this release. It adds `location_status`, `location_latitude`, and `location_longitude` with validation, preserving existing locations as `legacy` without modifying photos, Storage, RLS, or grants. The result should list all three column names. New installations can use the updated `supabase-setup.sql`. The frontend checks these fields before uploading an image; no database credentials are needed in the site.
+For location selection, existing installations must also run `database/migrations/supabase-locations.sql` in the Supabase SQL Editor before uploading or saving edits with this release. It adds `location_status`, `location_latitude`, and `location_longitude` with validation, preserving existing locations as `legacy` without modifying photos, Storage, RLS, or grants. The result should list all three column names. New installations can use the updated `database/migrations/supabase-setup.sql`. The frontend checks these fields before uploading an image; no database credentials are needed in the site.
 
-For automatic ordering, run `supabase-ordering.sql` once in SQL Editor before using this release's admin upload, edit, import, or ordering actions. Export a metadata backup first and avoid simultaneous edits while running the migration. It preserves the current `(sort_order, id)` sequence while renumbering existing records as 10, 20, 30, adds a deferred unique constraint to prevent duplicate order values, and creates the administrator-only `portfolio_order_photos` RPC. The result's `total_photos` and `unique_orders` must match. The RPC runs with the caller's existing RLS permissions and serializes ordering operations with a transaction-level lock; moves, insertions, and metadata edits either commit together or roll back. New installations must run this ordering migration after `supabase-setup.sql` as well. No images, tags, titles, dates, locations, publication states, or Storage policies are changed by the migration. The frontend checks RPC availability before uploading a file; merely deploying the site does not renumber online data. After deployment, **Normalize photo order** can compact gaps without changing the current sequence. A draft can be positioned before publishing it; published visitors still see only published records.
+For automatic ordering, run `database/migrations/supabase-ordering.sql` once in SQL Editor before using this release's admin upload, edit, import, or ordering actions. Export a metadata backup first and avoid simultaneous edits while running the migration. It preserves the current `(sort_order, id)` sequence while renumbering existing records as 10, 20, 30, adds a deferred unique constraint to prevent duplicate order values, and creates the administrator-only `portfolio_order_photos` RPC. The result's `total_photos` and `unique_orders` must match. The RPC runs with the caller's existing RLS permissions and serializes ordering operations with a transaction-level lock; moves, insertions, and metadata edits either commit together or roll back. New installations must run this ordering migration after `database/migrations/supabase-setup.sql` as well. No images, tags, titles, dates, locations, publication states, or Storage policies are changed by the migration. The frontend checks RPC availability before uploading a file; merely deploying the site does not renumber online data. After deployment, **Normalize photo order** can compact gaps without changing the current sequence. A draft can be positioned before publishing it; published visitors still see only published records.
 
-For edit-conflict protection, export a metadata backup, pause editing in all tabs/devices, and run `supabase-edit-conflicts.sql` in the same project's Supabase SQL Editor **after the existing setup/ordering migrations**. This applies to new and existing installations. The final result should list `edit_version`. It adds that column (existing records start at 1), a content-version trigger, and version 2 of the existing administrator-only ordering RPC without renumbering or changing existing metadata, publication states, image files, RLS, or Storage policies. Deploy this frontend and reload all administration tabs. New editors refuse saves until both the column and RPC version are present; old already-open editors are rejected by the upgraded RPC rather than overwriting newer edits. Sorting and `image_variants` changes preserve the content version. If you rerun `supabase-ordering.sql` later, rerun the conflict migration afterwards because the older script defines RPC version 1. Do not execute SQL from the browser or provide credentials to the site.
+For edit-conflict protection, export a metadata backup, pause editing in all tabs/devices, and run `database/migrations/supabase-edit-conflicts.sql` in the same project's Supabase SQL Editor **after the existing setup/ordering migrations**. This applies to new and existing installations. The final result should list `edit_version`. It adds that column (existing records start at 1), a content-version trigger, and version 2 of the existing administrator-only ordering RPC without renumbering or changing existing metadata, publication states, image files, RLS, or Storage policies. Deploy this frontend and reload all administration tabs. New editors refuse saves until both the column and RPC version are present; old already-open editors are rejected by the upgraded RPC rather than overwriting newer edits. Sorting and `image_variants` changes preserve the content version. If you rerun `database/migrations/supabase-ordering.sql` later, rerun the conflict migration afterwards because the older script defines RPC version 1. Do not execute SQL from the browser or provide credentials to the site.
 
-For selecting tags during upload, export a metadata backup and run `supabase-upload-tags.sql` in the Supabase SQL Editor after setup and ordering (and after `supabase-edit-conflicts.sql` when using conflict protection), **before deploying this frontend**. The result should show `upload_tags_enabled = true`. The migration adds an administrator-only, invoker-rights RPC that calls the existing append operation and saves the selected tags in the same transaction. It does not rename tags, modify existing records, alter RLS/Storage policies, or upload images. Uploads check RPC availability before processing or uploading a file; without the migration the new frontend reports a database update requirement instead of creating an incomplete draft. Existing deployments and old upload clients remain usable after the migration, but they do not have the new picker. Export a backup and test a disposable private upload, check its tags after reload, and confirm the draft is not public before publishing. Database and Storage operations remain separate; on an uncertain metadata response, follow the existing orphan-handling guidance rather than deleting the image blindly.
+For selecting tags during upload, export a metadata backup and run `database/migrations/supabase-upload-tags.sql` in the Supabase SQL Editor after setup and ordering (and after `database/migrations/supabase-edit-conflicts.sql` when using conflict protection), **before deploying this frontend**. The result should show `upload_tags_enabled = true`. The migration adds an administrator-only, invoker-rights RPC that calls the existing append operation and saves the selected tags in the same transaction. It does not rename tags, modify existing records, alter RLS/Storage policies, or upload images. Uploads check RPC availability before processing or uploading a file; without the migration the new frontend reports a database update requirement instead of creating an incomplete draft. Existing deployments and old upload clients remain usable after the migration, but they do not have the new picker. Export a backup and test a disposable private upload, check its tags after reload, and confirm the draft is not public before publishing. Database and Storage operations remain separate; on an uncertain metadata response, follow the existing orphan-handling guidance rather than deleting the image blindly.
 
-For lightweight cloud images, run `supabase-image-variants.sql` once in SQL Editor before using uploads/optimization in this release. It adds `image_variants` and extends existing Storage policies only to allow the administrator to create the two derived paths, and visitors to read them only for published photos with confirmed variants. The bucket remains private and original paths/access rules remain unchanged. The result should list `image_variants`. Deploy the complete folder including `Leica_Photo/optimized`, sign in to `/#/admin`, and click **Optimize existing images** once to generate copies for existing cloud photos (including drafts). Keep that page open until completion. This batch runs sequentially, preserves all originals/metadata/publication states, and can be repeated to retry failures. New uploads generate both copies automatically after the original and private draft are saved. If copy generation fails, the draft remains usable with its original and can be optimized later. No cloud images or database settings are changed merely by deploying the frontend.
+For lightweight cloud images, run `database/migrations/supabase-image-variants.sql` once in SQL Editor before using uploads/optimization in this release. It adds `image_variants` and extends existing Storage policies only to allow the administrator to create the two derived paths, and visitors to read them only for published photos with confirmed variants. The bucket remains private and original paths/access rules remain unchanged. The result should list `image_variants`. Deploy the complete folder including `Leica_Photo/optimized`, sign in to `/#/admin`, and click **Optimize existing images** once to generate copies for existing cloud photos (including drafts). Keep that page open until completion. This batch runs sequentially, preserves all originals/metadata/publication states, and can be repeated to retry failures. New uploads generate both copies automatically after the original and private draft are saved. If copy generation fails, the draft remains usable with its original and can be optimized later. No cloud images or database settings are changed merely by deploying the frontend.
 
-Bundled image copies are already generated. When changing bundled JPEGs, rerun `optimize-images.ps1` on Windows with System.Drawing available, using an execution environment permitted by your local policy. It generates `optimized/<original-filename>-thumb.jpg` and `-display.jpg`, applies EXIF orientation, preserves proportions, and never overwrites originals. Cloud copies use `<storage-uuid>-thumb.jpg` and `-display.jpg`; the `image_variants` flag is saved only after both uploads succeed. Existing derived objects are immutable and partial batches can be resumed. Deleting a cloud photo also removes both copies. Back up these files along with originals; metadata exports include the flag but not image bytes. Signed URLs still expire after five minutes; downloaded/cached copies cannot be recalled after unpublishing. The longer cache lifetime of immutable copies reduces repeat transfers where supported.
+Bundled image copies are already generated. When changing bundled JPEGs, rerun `scripts/optimize-images.ps1` on Windows with System.Drawing available, using an execution environment permitted by your local policy. It generates `optimized/<original-filename>-thumb.jpg` and `-display.jpg`, applies EXIF orientation, preserves proportions, and never overwrites originals. Cloud copies use `<storage-uuid>-thumb.jpg` and `-display.jpg`; the `image_variants` flag is saved only after both uploads succeed. Existing derived objects are immutable and partial batches can be resumed. Deleting a cloud photo also removes both copies. Back up these files along with originals; metadata exports include the flag but not image bytes. Signed URLs still expire after five minutes; downloaded/cached copies cannot be recalled after unpublishing. The longer cache lifetime of immutable copies reduces repeat transfers where supported.
 
 Before deploying, confirm existing bundled metadata has been imported, unpublish a test bundled work, and verify it is absent from Works, search, category counts, selected works, and the collection carousel in a signed-out view. Republish it and confirm its edited metadata/order remain intact. Repeat the import and confirm it does not republish the work. The About bird illustration is a separate static page asset, not a publication-controlled gallery entry. The former fixed home cover is no longer part of the carousel.
 
 1. Keep public signup and anonymous sign-in disabled. Create the administrator manually in Authentication.
-2. Open `supabase-setup.sql` and run its complete contents in that project's SQL Editor. For a new installation, then run `supabase-ordering.sql`, `supabase-edit-conflicts.sql`, and `supabase-upload-tags.sql` in that order before using the editor and upload form.
+2. Open `database/migrations/supabase-setup.sql` and run its complete contents in that project's SQL Editor. For a new installation, then run `database/migrations/supabase-ordering.sql`, `database/migrations/supabase-edit-conflicts.sql`, and `database/migrations/supabase-upload-tags.sql` in that order before using the editor and upload form.
 3. Check the final result: `rls_enabled = true`, `bucket_is_public = false`, and `administrator_exists = true`.
 4. Do not add broad policies or make the bucket public. Only the explicitly configured administrator UID can write. Visitors can read published metadata and associated cloud images.
 5. Open `index.html#/admin` locally (or the deployment's `/#/admin`), sign in with the manually created website account, and click **Import missing bundled metadata**. This imports 25 public metadata rows, not image files, and will affect connected public deployments immediately.
@@ -179,9 +230,9 @@ This is **metadata only**, not a complete site or image backup: `includes_images
 Uploads and database inserts are separate operations. If metadata confirmation fails after uploading, the error identifies the object path: refresh the list before retrying, and remove the unused object in Storage only if no draft references it. If file cleanup fails after deleting metadata, the gallery removal still takes effect and the error identifies the orphaned file to clean up. Do not automatically delete a possibly committed upload after a network timeout.
 
 - `index.html`: page shell, forms, metadata, and external resources.
-- `styles.css`: desktop and mobile layouts.
-- `app.js`: bundled photo list (`libraryPhotos`), default profile, routing, filters, viewer, and image compression.
-- `cloud.js`: Supabase connection, session handling, published content loading, and administration.
-- `supabase-setup.sql`: schema, bucket, and explicit read/write policies.
+- `assets/css/styles.css`: desktop and mobile layouts.
+- `assets/js/app.js`: bundled photo list (`libraryPhotos`), default profile, routing, filters, viewer, and image compression.
+- `assets/js/cloud.js`: Supabase connection, session handling, published content loading, and administration.
+- `database/migrations/supabase-setup.sql`: schema, bucket, and explicit read/write policies.
 
 Deploy the complete folder to the existing Netlify project. Bundled `Leica_Photo` images are available to visitors when deployed with the site. After deployment, cloud metadata edits and published uploads appear on the next public page load (or periodic refresh) without redeploying. Layout, biography/contact details, and code changes still require deployment. Keep original images and metadata backups separately; database backups alone do not back up Storage files.

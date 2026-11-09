@@ -281,7 +281,7 @@
     if (options.cachedMapBackground) {
       const cachedStyle=documentCopy.createElement('style');
       cachedStyle.textContent=':root .world-map-wrap{background:#d8d8d4}';
-      documentCopy.head.insertBefore(cachedStyle,documentCopy.querySelector('link[href^="theme.css"]'));
+      documentCopy.head.insertBefore(cachedStyle,documentCopy.querySelector('link[href^="assets/css/theme.css"]'));
     }
     const base = documentCopy.createElement('base');
     base.href = root.href;
@@ -440,7 +440,7 @@
       document.querySelector('[data-edit-id="test-first"]').click();
       document.querySelector('#cloud-edit [name="title"]').value='Do not save';
       document.querySelector('#cloud-edit').requestSubmit();
-      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('supabase-edit-conflicts.sql'));
+      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('database/migrations/supabase-edit-conflicts.sql'));
       assert(state.fixtureWrites===0,'Unmigrated database received a write.');
       assert(document.querySelector('#cloud-edit [name="title"]').value==='Do not save','Migration error discarded input.');
     })],
@@ -548,7 +548,7 @@
     })],
     ['Tag picker checks upload migration before uploading a file',()=>fixture({admin:true,mutable:true,missingUploadTags:true},async({view,document,state})=>{
       await submitUpload(view,document,'No migration');
-      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('supabase-upload-tags.sql'));
+      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('database/migrations/supabase-upload-tags.sql'));
       assert(!state.operations.some(operation=>operation.type==='upload' || operation.type==='append'),'An object was uploaded without tag migration.');
       assert(document.querySelector('#cloud-upload [name="file"]').files.length===1,'Missing migration cleared the selected file.');
     })],

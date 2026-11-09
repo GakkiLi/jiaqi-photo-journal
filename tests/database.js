@@ -26,7 +26,7 @@
       const {PGlite}=await import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.3.14/dist/index.js');
       database=new PGlite();
       await database.waitReady;
-      const sources=await Promise.all(['supabase-setup.sql','supabase-ordering.sql','supabase-edit-conflicts.sql','supabase-upload-tags.sql'].map(async filename=>{
+      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql'].map(async filename=>{
         const response=await fetch(new URL('../'+filename,location.href),{cache:'no-store'});
         if (!response.ok) throw new Error('Cannot read '+filename);
         return response.text();
@@ -161,7 +161,7 @@
           ['Black and White','Nature','BnW','Nature','Black and White'],'tagged-test'
         ]);
         const before=await rows();
-        const response=await fetch(new URL('../supabase-rename-bnw-tag.sql',location.href),{cache:'no-store'});
+        const response=await fetch(new URL('../database/archive/supabase-rename-bnw-tag.sql',location.href),{cache:'no-store'});
         assert(response.ok,'Cannot read BnW migration.');
         const migration=await response.text();
         await database.exec(migration);
