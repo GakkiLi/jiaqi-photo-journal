@@ -6,7 +6,7 @@ const imageURL = filename => `Leica_Photo/${encodeURIComponent(filename)}`;
 const libraryPhotos = [
   {image:'L9999845.JPG',category:'architecture',tags:['Stone Walls','Textures']},
   {image:'L9999877.JPG',category:'architecture',tags:['Architecture','Light and Shadow']},
-  {image:'L9999977.JPG',category:'street',tags:['Street','People']},
+  {image:'L9999977.JPG',category:'street',tags:['Street','People'],date:'2026-09-12'},
   {image:'L1000011.jpg',category:'street',tags:['Street','Vehicles']},
   {image:'L1000014.jpg',category:'street',tags:['Street','People']},
   {image:'L1000040.jpg',category:'architecture',tags:['Statues','Tree Shadows']},
@@ -29,7 +29,7 @@ const libraryPhotos = [
   {image:'L1000206.jpg',category:'life',tags:['People','Everyday']},
   {image:'L1000209.jpg',category:'nature',tags:['Birds','Sky']},
   {image:'L1000231.jpg',category:'life',tags:['Ornaments','Order']}
-].map(photo => ({...photo,id:`leica-${photo.image.split('.')[0]}`,title:photo.image.split('.')[0],tags:['Leica','BnW',...photo.tags],location:'',date:''}));
+].map(photo => ({...photo,id:`leica-${photo.image.split('.')[0]}`,title:photo.image.split('.')[0],tags:['Leica','BnW',...photo.tags],location:'',date:photo.date || ''}));
 const defaultBiography = "I'm Jiaqi Li, a photographer based in Shanghai. My work focuses on black-and-white street photography, urban life, and light and shadow. I photograph with a Leica M9 paired with a 35mm lens and a Hasselblad 503CX paired with an 80mm lens. Working primarily in Shanghai and surrounding cities, I create images defined by strong contrast, geometric composition, and a quiet attention to human moments. Through a minimalist visual language, I explore the relationship between people, architecture, and atmosphere.\n\nAlongside my photographic practice, I'm building a platform to share ongoing projects, photobooks, and curated series. My work is driven by consistency, observation, and storytelling — creating images that are both visually striking and emotionally grounded.";
 let profile = {name:'Jiaqi LI',english:'PHOTOGRAPHER',location:'Shanghai, China',bio:defaultBiography,email:''};
 let searchText = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || '';
