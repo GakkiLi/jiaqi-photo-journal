@@ -153,6 +153,31 @@
         await reject(()=>database.query('select public.portfolio_append_photo_with_tags()'),'permission denied');
         await administrator();
       });
+      await check('BnW migration renames published and draft tags without changing other metadata',async()=>{
+        await database.query('update public.portfolio_photos set tags=$1 where id=$2',[
+          ['Leica','Black and White','Street'],'second-test'
+        ]);
+        await database.query('update public.portfolio_photos set tags=$1 where id=$2',[
+          ['Black and White','Nature','BnW','Nature','Black and White'],'tagged-test'
+        ]);
+        const before=await rows();
+        const response=await fetch(new URL('../supabase-rename-bnw-tag.sql',location.href),{cache:'no-store'});
+        assert(response.ok,'Cannot read BnW migration.');
+        const migration=await response.text();
+        await database.exec(migration);
+        const renamed=await rows();
+        assert(JSON.stringify(renamed.find(photo=>photo.id==='second-test').tags)===JSON.stringify(['Leica','BnW','Street']),'Published tags or order changed incorrectly.');
+        assert(JSON.stringify(renamed.find(photo=>photo.id==='tagged-test').tags)===JSON.stringify(['BnW','Nature','Nature']),'Draft BnW tags were not merged or unrelated tags changed.');
+        for (const original of before) {
+          const updated=renamed.find(photo=>photo.id===original.id);
+          const {tags:oldTags,edit_version:oldVersion,...oldMetadata}=original;
+          const {tags:newTags,edit_version:newVersion,...newMetadata}=updated;
+          assert(JSON.stringify(oldMetadata)===JSON.stringify(newMetadata),'Migration changed unrelated metadata.');
+          assert(newVersion===oldVersion+1,'Tag changes did not invalidate stale editors.');
+        }
+        await database.exec(migration);
+        assert(JSON.stringify(await rows())===JSON.stringify(renamed),'Repeating migration changed records.');
+      });
       await check('Repeating upload-tag migration preserves metadata and conflict protection',async()=>{
         const before=JSON.stringify(await rows());
         await database.exec('reset role');
