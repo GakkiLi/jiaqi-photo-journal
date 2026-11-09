@@ -38,7 +38,7 @@
     'Map.': {zh:'地图。',fr:'Carte.'},
     'Switch to light theme': {zh:'切换到浅色主题',fr:'Passer au thème clair'},
     'Switch to dark theme': {zh:'切换到深色主题',fr:'Passer au thème sombre'},
-    'Back to home': {zh:'返回首页',fr:'Retour à l’accueil'},
+    'About Jiaqi LI': {zh:'关于 Jiaqi LI',fr:'À propos de Jiaqi LI'},
     'Home · Photo Journal': {zh:'首页 · 摄影日记',fr:'Accueil · Journal photo'},
     'Jiaqi LI · Photo Journal': {zh:'Jiaqi LI · 摄影日记',fr:'Jiaqi LI · Journal photo'},
     'Works · Jiaqi LI': {zh:'作品 · Jiaqi LI',fr:'Galerie · Jiaqi LI'},

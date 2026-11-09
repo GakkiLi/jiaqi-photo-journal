@@ -323,6 +323,30 @@
     document.querySelector('#cloud-upload').requestSubmit();
   }
   const cases = [
+    ['Brand navigation opens About with localized labels and protects unsaved edits',()=>fixture({admin:true},async({view,document,state})=>{
+      const brand=document.querySelector('a.brand');
+      assert(brand.getAttribute('href')==='#/about','Brand does not link to About.');
+      assert(brand.contains(document.querySelector('.brand-logo')) && brand.contains(document.querySelector('.brand-name')),'Avatar and name do not share the link.');
+      for (const [language,label] of [['zh','关于 Jiaqi LI'],['fr','À propos de Jiaqi LI'],['en','About Jiaqi LI']]) {
+        document.querySelector(`[data-language="${language}"]`).click();
+        assert(brand.getAttribute('aria-label')===label,'Brand label did not follow the language.');
+        assert(brand.getAttribute('title')===label,'Brand hover tooltip did not follow the language.');
+      }
+      brand.focus();
+      assert(document.activeElement===brand,'Brand link cannot receive keyboard focus.');
+      view.location.hash=brand.getAttribute('href');
+      await waitFor(()=>document.title==='About · Jiaqi LI','About navigation');
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#cloud-upload'));
+      const title=document.querySelector('#cloud-upload [name="title"]');
+      title.value='Unsaved brand navigation';
+      view.location.hash=brand.getAttribute('href');
+      await waitFor(()=>state.confirmations===1 && view.location.hash==='#/admin');
+      assert(title.value==='Unsaved brand navigation','Cancelled brand navigation lost the edit.');
+      state.accept=true;
+      view.location.hash=brand.getAttribute('href');
+      await waitFor(()=>document.title==='About · Jiaqi LI','confirmed About navigation');
+    })],
     ['Public loading status does not shift the page',()=>fixture({holdPublicRead:true},async({view,document,state})=>{
       await waitFor(()=>state.releasePublicRead,'held public refresh');
       const status=document.querySelector('#cloud-status');
@@ -692,6 +716,23 @@
       stage.querySelector('[data-slide-step="1"]').click();
       await waitFor(()=>stage.dataset.index==='1');
       assert(document.querySelector('#slide-counter').textContent==='02 / 02','Swipe navigated twice.');
+    })],
+    ['Home interaction sorts carousel capture dates newest first without changing collection order',()=>fixture({timeline:true},async({document,state})=>{
+      const expected=['month-feb','month-jan-late','month-jan-same','month-jan-early','month-dec','month-undated','month-invalid'];
+      await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto===expected[0],'newest carousel photograph');
+      const original=['month-jan-late','month-dec','month-undated','month-jan-early','month-feb','month-invalid'];
+      assert(JSON.stringify([...document.querySelectorAll('[data-photo]')].map(item=>item.dataset.photo))===JSON.stringify(original),'Carousel sorting changed the selected-work grid.');
+      document.querySelector('.slide-open').click();
+      for (const [index,id] of expected.entries()) {
+        assert(document.querySelector('.detail-info h2').textContent===state.records.find(photo=>photo.id===id).title,'Carousel viewer capture-date order is incorrect.');
+        if (index<expected.length-1) document.querySelector('[data-step="1"]').click();
+      }
+      document.querySelector('.close-dialog').click();
+      for (const id of expected.slice(1)) {
+        document.querySelector('.slide-controls [data-slide-step="1"]').click();
+        await waitFor(()=>document.querySelector('.slide-open').dataset.homePhoto===id,'capture-date carousel step');
+      }
+      assert(document.querySelector('#slide-counter').textContent==='07 / 07','Private draft entered carousel order.');
     })],
     ['Home interaction opens the displayed photo and preserves viewer order and localization',()=>fixture({},async({view,document,state})=>{
       await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first' && !document.querySelector('.slide-open').disabled,'home photo button');
