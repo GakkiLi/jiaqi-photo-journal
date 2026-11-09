@@ -322,7 +322,89 @@
     document.querySelector('#cloud-upload [name="title"]').value=title;
     document.querySelector('#cloud-upload').requestSubmit();
   }
+  async function detailZoomFixture(view,document,width,height) {
+    await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
+    document.querySelector('[data-photo="test-first"]').click();
+    const image=document.querySelector('#photo-detail img');
+    const canvas=document.createElement('canvas');
+    canvas.width=width;canvas.height=height;
+    const context=canvas.getContext('2d');
+    context.fillStyle='#555';context.fillRect(0,0,width,height);
+    context.fillStyle='#ddd';context.fillRect(width/2,0,width/2,height);
+    image.src=canvas.toDataURL('image/jpeg');
+    await image.decode();
+    await new Promise(resolve=>view.requestAnimationFrame(resolve));
+    view.mountDetailZoom(image);
+    await waitFor(()=>image.closest('.detail-viewport').dataset.zoomScale==='1','zoom initialization');
+    await new Promise(resolve=>view.requestAnimationFrame(resolve));
+    return image;
+  }
   const cases = [
+    ['Detail zoom uses pointer-centered wheel zoom, native pixel limits, bounded dragging and reset',()=>fixture({},async({view,document})=>{
+      const image=await detailZoomFixture(view,document,3200,2000);
+      const viewport=image.closest('.detail-viewport');
+      const frame=image.parentElement;
+      const original=frame.getBoundingClientRect();
+      const wheel=new view.WheelEvent('wheel',{deltaY:-100,clientX:original.left+original.width*.75,clientY:original.top+original.height*.5,bubbles:true,cancelable:true});
+      viewport.dispatchEvent(wheel);
+      await waitFor(()=>Number(viewport.dataset.zoomScale)>1,'wheel zoom');
+      assert(wheel.defaultPrevented,'Wheel zoom also scrolled the dialog.');
+      assert(image.getBoundingClientRect().left<original.left,'Pointer-centered wheel did not pan the image.');
+      const increase=document.querySelector('[data-detail-zoom="in"]');
+      for (let attempt=0;attempt<40 && !increase.disabled;attempt++) {
+        increase.click();
+        await new Promise(resolve=>view.requestAnimationFrame(resolve));
+      }
+      assert(increase.disabled && document.querySelector('.detail-zoom-controls output').textContent==='100%','Native pixel cap was not reached.');
+      assert(image.getBoundingClientRect().width*(view.devicePixelRatio || 1)<=image.naturalWidth+2,'Zoom upscaled beyond the actual image pixels.');
+      const before=image.getBoundingClientRect();
+      const pointer=(type,target,clientX,clientY)=>target.dispatchEvent(new view.PointerEvent(type,{pointerId:8,pointerType:'mouse',isPrimary:true,button:0,buttons:type==='pointerup'?0:1,clientX,clientY,bubbles:true,cancelable:true}));
+      pointer('pointerdown',frame,original.left+original.width/2,original.top+original.height/2);
+      pointer('pointermove',document,original.left+original.width/2+40,original.top+original.height/2+25);
+      pointer('pointerup',document,original.left+original.width/2+40,original.top+original.height/2+25);
+      await waitFor(()=>Math.abs(image.getBoundingClientRect().left-before.left)>1,'dragged image');
+      const dragged=image.getBoundingClientRect();
+      assert(dragged.left<=original.left+1 && dragged.right>=original.right-1 && dragged.top<=original.top+1 && dragged.bottom>=original.bottom-1,'Dragging revealed blank space inside the photo frame.');
+      document.querySelector('[data-detail-zoom="reset"]').click();
+      await waitFor(()=>Number(viewport.dataset.zoomScale)===1,'fit reset');
+      viewport.dispatchEvent(new view.WheelEvent('wheel',{deltaY:100,clientX:original.left,clientY:original.top,bubbles:true,cancelable:true}));
+      await new Promise(resolve=>view.requestAnimationFrame(resolve));
+      assert(Number(viewport.dataset.zoomScale)===1,'Wheel shrank below the fitted photograph.');
+    })],
+    ['Detail zoom recalculates for high-density screens and resize, localizes tools and resets on navigation',()=>fixture({},async({view,document})=>{
+      const image=await detailZoomFixture(view,document,2400,1600);
+      const viewport=image.closest('.detail-viewport');
+      const maximum=Number(viewport.dataset.zoomMax);
+      const ratio=view.devicePixelRatio || 1;
+      Object.defineProperty(view,'devicePixelRatio',{value:ratio*2,configurable:true});
+      view.dispatchEvent(new view.Event('resize'));
+      await waitFor(()=>Number(viewport.dataset.zoomMax)<maximum,'high-density pixel limit');
+      assert(Math.abs(Number(viewport.dataset.zoomMax)-maximum/2)<.01,'Device pixel ratio was ignored.');
+      document.querySelector('[data-detail-zoom="in"]').click();
+      await waitFor(()=>Number(viewport.dataset.zoomScale)>1,'button zoom');
+      view.frameElement.style.width='390px';
+      await waitFor(()=>Number(viewport.dataset.zoomScale)===1,'responsive fit reset');
+      assert(document.documentElement.scrollWidth<=view.innerWidth,'Zoom tools overflow the mobile viewport.');
+      view.siteI18n.set('zh');
+      assert(document.querySelector('[data-detail-zoom="in"]').title==='放大照片','Photo zoom reused the map label or was not localized.');
+      document.querySelector('[data-step="1"]').click();
+      await waitFor(()=>document.querySelector('.detail-viewport').dataset.zoomScale==='1','next-photo fit');
+      const nextViewport=document.querySelector('.detail-viewport');
+      document.querySelector('.close-dialog').click();
+      await new Promise(resolve=>view.requestAnimationFrame(resolve));
+      const wheel=new view.WheelEvent('wheel',{deltaY:-100,bubbles:true,cancelable:true});
+      nextViewport.dispatchEvent(wheel);
+      assert(!wheel.defaultPrevented,'Closed viewer retained its wheel listener.');
+    })],
+    ['Detail zoom respects small cropped images and keeps unavailable-photo controls disabled',()=>fixture({brokenImage:true},async({view,document})=>{
+      const image=await detailZoomFixture(view,document,240,160);
+      const viewport=image.closest('.detail-viewport');
+      assert(Number(viewport.dataset.zoomMax)===1,'Small cropped image was unnecessarily enlarged.');
+      assert([...document.querySelectorAll('[data-detail-zoom]')].every(button=>button.disabled),'Small image enables unsupported zoom actions.');
+      document.querySelector('[data-step="1"]').click();
+      await waitFor(()=>document.querySelector('.detail-zoom-frame .photo-unavailable'),'unavailable original');
+      assert([...document.querySelectorAll('[data-detail-zoom]')].every(button=>button.disabled),'Failed image enables zoom controls.');
+    })],
     ['Brand navigation opens About with localized labels and protects unsaved edits',()=>fixture({admin:true},async({view,document,state})=>{
       const brand=document.querySelector('a.brand');
       assert(brand.getAttribute('href')==='#/about','Brand does not link to About.');

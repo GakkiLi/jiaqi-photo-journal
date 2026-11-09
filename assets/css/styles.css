@@ -161,6 +161,16 @@
 :root .form-error{color:#f0a3a3}
 :root .photo-dialog{background:#111}
 :root .detail-image{background:#080808}
+:root .detail-viewport{display:flex;align-items:center;justify-content:center;width:100%;height:min(75dvh,800px);overflow:hidden;min-width:0}
+:root .detail-zoom-frame{width:100%;height:100%;overflow:hidden;flex-shrink:0}
+:root .detail-zoom-frame>img{display:block;width:100%;height:100%;object-fit:contain;max-width:none;user-select:none}
+:root .detail-zoom-frame>.photo-unavailable{height:100%;min-height:180px}
+:root .detail-zoom-controls{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:2px;background:#111;color:#eee;border:1px solid #555;border-radius:4px;padding:2px;z-index:3}
+:root .detail-zoom-controls[hidden]{display:none}
+:root .photo-dialog .detail-zoom-controls .icon-button{width:44px;height:44px;flex-shrink:0;color:inherit;background:transparent;border:0}
+:root .detail-zoom-controls output{width:46px;text-align:center;font-size:11px;font-variant-numeric:tabular-nums}
+:root .detail-zoom-controls button:disabled{opacity:.35;cursor:default}
+@media(max-width:760px){:root .detail-viewport{height:48dvh}}
 :root .detail-info h2{font:400 23px var(--sans)}
 :root .detail-info p{color:#999}
 :root .detail-info .delete-photo{color:#e0a4a4}

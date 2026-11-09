@@ -117,17 +117,96 @@ function photoMarkup(photo, variant = 'original', attributes = '') {
   return `<img src="${escapeHTML(photoURL(photo,variant))}" ${variant!=='original'?`data-fallback-src="${escapeHTML(photoURL(photo))}"`:''} alt="${escapeHTML(photo.title)}" ${attributes}>`;
 }
 let cloudPhotoObserver;
+let detailZoomCleanup = ()=>{};
+function clearDetailZoom() {
+  detailZoomCleanup();
+  detailZoomCleanup=()=>{};
+}
+function mountDetailZoom(image) {
+  const viewport=image.closest('.detail-viewport');
+  if (!viewport || !image.naturalWidth || !$('#photo-dialog').open) return;
+  clearDetailZoom();
+  const stage=viewport.closest('.detail-image');
+  const frame=image.parentElement;
+  const tools=stage.querySelector('.detail-zoom-controls');
+  if (!globalThis.Panzoom) {tools.hidden=true;return;}
+  const controller=new AbortController();
+  const options={signal:controller.signal};
+  let dimensions='';
+  let zoom;
+  const update=()=>{
+    if (!zoom) return;
+    const scale=zoom.getScale();
+    const maximum=zoom.getOptions().maxScale;
+    viewport.dataset.zoomScale=String(scale);
+    viewport.dataset.zoomMax=String(maximum);
+    tools.querySelector('output').textContent=`${Math.round(scale/maximum*100)}%`;
+    tools.querySelector('[data-detail-zoom="in"]').disabled=scale>=maximum-.001;
+    tools.querySelector('[data-detail-zoom="out"]').disabled=scale<=1.001;
+    tools.querySelector('[data-detail-zoom="reset"]').disabled=scale<=1.001;
+    zoom.setOptions({cursor:scale>1.001?'grab':'default'});
+  };
+  const fit=()=>{
+    const ratio=window.devicePixelRatio || 1;
+    const key=`${viewport.clientWidth}:${viewport.clientHeight}:${ratio}`;
+    if (key===dimensions || !viewport.clientWidth || !viewport.clientHeight) return;
+    dimensions=key;
+    const fitted=Math.min(viewport.clientWidth/image.naturalWidth,viewport.clientHeight/image.naturalHeight,1/ratio);
+    frame.style.width=`${image.naturalWidth*fitted}px`;
+    frame.style.height=`${image.naturalHeight*fitted}px`;
+    const maximum=Math.max(1,1/(fitted*ratio));
+    if (zoom) {
+      zoom.setOptions({maxScale:maximum});
+      zoom.reset({animate:false,contain:undefined});
+      update();
+    }
+    return maximum;
+  };
+  const maximum=fit();
+  if (!maximum) return;
+  zoom=Panzoom(image,{minScale:1,maxScale:maximum,step:.12,contain:'outside',canvas:true,panOnlyWhenZoomed:true,cursor:'default'});
+  image.addEventListener('panzoomchange',update,options);
+  viewport.addEventListener('wheel',event=>{
+    if (zoom.getOptions().maxScale<=1.001) return;
+    zoom.zoomWithWheel(event);
+  },{...options,passive:false});
+  tools.addEventListener('click',event=>{
+    const action=event.target.closest('[data-detail-zoom]')?.dataset.detailZoom;
+    if (action==='in') zoom.zoomIn({animate:false});
+    if (action==='out') zoom.zoomOut({animate:false});
+    if (action==='reset') zoom.reset({animate:false,contain:undefined});
+  },options);
+  image.addEventListener('panzoomstart',()=>{if (zoom.getScale()>1) frame.style.cursor='grabbing';},options);
+  image.addEventListener('panzoomend',update,options);
+  const observer=new ResizeObserver(fit);
+  observer.observe(viewport);
+  window.addEventListener('resize',fit,options);
+  detailZoomCleanup=()=>{
+    controller.abort();
+    observer.disconnect();
+    zoom.destroy();
+    zoom.resetStyle();
+    frame.style.width='';
+    frame.style.height='';
+    tools.querySelectorAll('button').forEach(button=>{button.disabled=true;});
+  };
+  update();
+}
 function trackDetailImageLoading(image) {
   const stage = image.closest('.detail-image');
   if (!stage) return;
   stage.setAttribute('aria-busy','true');
   const finish = () => {
-    if (stage.querySelector('img') === image) stage.removeAttribute('aria-busy');
+    if (stage.querySelector('img') === image) {
+      stage.removeAttribute('aria-busy');
+      requestAnimationFrame(()=>{if (image.isConnected) mountDetailZoom(image);});
+    }
   };
   image.addEventListener('load',finish,{once:true});
   if (image.complete && image.naturalWidth) finish();
 }
 function showImageUnavailable(image) {
+  if (image.closest('.detail-viewport')) clearDetailZoom();
   image.closest('.detail-image')?.removeAttribute('aria-busy');
   const unavailable = document.createElement('span');
   unavailable.className = 'photo-unavailable';
@@ -458,6 +537,7 @@ function scrollToContact() {
 function showPhoto(id, keepList = false, useCarousel = false) {
   const photo = allPhotos().find(item => item.id === id);
   if (!photo) return;
+  clearDetailZoom();
   activePhotoId = id;
   if (!keepList) {
     $('#photo-dialog').dataset.sequence=useCarousel?'carousel':'collection';
@@ -465,7 +545,7 @@ function showPhoto(id, keepList = false, useCarousel = false) {
     if (!detailList.includes(id)) detailList.push(id);
   }
   const index = detailList.indexOf(id);
-  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image">${photoMarkup(photo)}${detailList.length > 1 ? `<button class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button><button class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : ''}</div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')} &nbsp; ${categoryName(photo.category)}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div><p class="source-label">Personal collection · ${photo.image ? 'Leica_Photo' : 'Cloud photographs'}</p></div></div>`;
+  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,'original','draggable="false"')}</div></div><div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${detailList.length > 1 ? `<button class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button><button class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : ''}</div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')} &nbsp; ${categoryName(photo.category)}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div><p class="source-label">Personal collection · ${photo.image ? 'Leica_Photo' : 'Cloud photographs'}</p></div></div>`;
   const detailImage = $('#photo-detail .detail-image img');
   if (detailImage) trackDetailImageLoading(detailImage);
   icons();
@@ -629,6 +709,7 @@ $('#main').addEventListener('change',event => {
 document.querySelectorAll('dialog').forEach(dialog => {
   dialog.addEventListener('click',event => { if (event.target === dialog) { const bounds = dialog.getBoundingClientRect(); if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close(); } });
 });
+$('#photo-dialog').addEventListener('close',clearDetailZoom);
 document.addEventListener('keydown',event => {
   if (event.target.closest('.slideshow') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
     event.preventDefault();
