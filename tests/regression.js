@@ -340,6 +340,28 @@
     return image;
   }
   const cases = [
+    ['Theme toggle and photo dialog expose their active state and accessible name',()=>fixture({},async({view,document})=>{
+      const toggle=document.querySelector('#theme-toggle');
+      assert(document.documentElement.dataset.theme==='light' && toggle.getAttribute('aria-pressed')==='false','Light theme is reported as pressed.');
+      assert(toggle.getAttribute('aria-label')==='Dark theme' && toggle.title==='Switch to dark theme','Theme toggle name does not describe the toggle state and action.');
+      toggle.click();
+      assert(document.documentElement.dataset.theme==='dark' && toggle.getAttribute('aria-pressed')==='true','Enabled dark theme is not reported as pressed.');
+      assert(toggle.getAttribute('aria-label')==='Dark theme' && toggle.title==='Switch to light theme','Theme toggle name changed or its action title is wrong.');
+      toggle.click();
+      assert(document.documentElement.dataset.theme==='light' && toggle.getAttribute('aria-pressed')==='false','Returning to light theme did not clear pressed state.');
+      view.siteI18n.set('zh');
+      assert(toggle.getAttribute('aria-label')==='深色主题' && toggle.title==='切换到深色主题','Theme toggle did not localize its state and action in Chinese.');
+      view.siteI18n.set('fr');
+      assert(toggle.getAttribute('aria-label')==='Thème sombre' && toggle.title==='Passer au thème sombre','Theme toggle did not localize its state and action in French.');
+      view.siteI18n.set('en');
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
+      document.querySelector('[data-photo="test-first"]').click();
+      const dialog=document.querySelector('#photo-dialog');
+      const title=document.querySelector('#photo-dialog-title');
+      assert(dialog.getAttribute('aria-labelledby')===title?.id && title.textContent==='Shanghai street','Photo dialog is not labelled by its current title.');
+      document.querySelector('[data-step="1"]').click();
+      assert(document.querySelector('#photo-dialog-title').textContent==='Second photo','Dialog title association was not refreshed for the next photo.');
+    })],
     ['Detail zoom uses pointer-centered wheel zoom, native pixel limits, bounded dragging and reset',()=>fixture({},async({view,document})=>{
       const image=await detailZoomFixture(view,document,3200,2000);
       const viewport=image.closest('.detail-viewport');
