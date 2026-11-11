@@ -1493,7 +1493,7 @@
       document.querySelector('[data-map-zoom="in"]').click();
       assert(document.querySelector('#map-zoom-level').textContent==='140%','Globe zoom controls did not update the zoom level.');
       const mediumLandDots=Number(canvas.dataset.landPointCount);
-      assert(canvas.dataset.landLevel==='medium' && mediumLandDots>baseLandDots,'Land-dot density did not increase with zoom.');
+      assert(canvas.dataset.landLevel==='medium' && mediumLandDots===baseLandDots,'Medium land-dot density changed at 140% zoom.');
       assert(allAvatarsHidden(),'Map avatars appeared before the previous zoom threshold.');
       for (let step=0;step<2;step++) document.querySelector('[data-map-zoom="in"]').click();
       const cameraDistance=Number(canvas.dataset.cameraDistance);

@@ -118,12 +118,8 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     alphaTest:0.12,
     transparent:true
   });
-  const landLayers=[2,0.64,0.32].map(step=>{
-    const geometry=sampleSurface(isLand,step,1.008,true);
-    const points=new THREE.Points(geometry,landMaterial);
-    globe.add(points);
-    return {step,geometry,points};
-  });
+  const landGeometry=sampleSurface(isLand,0.64,1.008,true);
+  globe.add(new THREE.Points(landGeometry,landMaterial));
 
   let zoom=1;
   let drag=null;
@@ -132,12 +128,10 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   const applyZoom=()=>{
     camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov/2))/zoom)*180/Math.PI;
     camera.updateProjectionMatrix();
-    const detailIndex=zoom>=4?2:zoom>=1.4?1:0;
-    landLayers.forEach((layer,index)=>{layer.points.visible=index===detailIndex;});
-    canvas.dataset.landLevel=['coarse','medium','fine'][detailIndex];
-    canvas.dataset.landPointCount=String(landLayers[detailIndex].geometry.attributes.position.count);
+    canvas.dataset.landLevel='medium';
+    canvas.dataset.landPointCount=String(landGeometry.attributes.position.count);
     canvas.dataset.oceanPointCount=String(oceanGeometry.attributes.position.count);
-    canvas.dataset.antarcticaPointCount=String(landLayers[detailIndex].geometry.userData.antarcticaPoints);
+    canvas.dataset.antarcticaPointCount=String(landGeometry.userData.antarcticaPoints);
     canvas.dataset.cameraDistance=String(cameraDistance);
     zoomLevel.textContent=`${Math.round(zoom*100)}%`;
   };
@@ -270,7 +264,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       dotTexture.dispose();
       oceanGeometry.dispose();
       oceanMaterial.dispose();
-      landLayers.forEach(layer=>layer.geometry.dispose());
+      landGeometry.dispose();
       landMaterial.dispose();
       renderer.dispose();
     }
