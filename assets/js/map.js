@@ -449,6 +449,9 @@
       event.preventDefault();
       event.stopImmediatePropagation();
     },true);
+    svg.addEventListener('dragstart',event=>{
+      if (event.target.closest?.('.map-marker')) event.preventDefault();
+    },true);
     svg.addEventListener('pointerup',endDrag);
     svg.addEventListener('pointercancel',endDrag);
     return callback=>{onView=callback;onView(zoom,view);};

@@ -1318,6 +1318,17 @@
       await waitFor(()=>state.reads>previous && document.querySelector('#cloud-status').textContent==='');
       assert(document.querySelector('.map-place-link')===list && marker.classList.contains('is-linked'),'Unchanged refresh discarded the linked highlight.');
       leave(list);
+      const dragStart=new view.Event('dragstart',{bubbles:true,cancelable:true});
+      marker.dispatchEvent(dragStart);
+      assert(dragStart.defaultPrevented,'Dragging a map marker started a native link drag.');
+      const click=new view.MouseEvent('click',{bubbles:true,cancelable:true});
+      let clickAllowed=false;
+      marker.addEventListener('click',event=>{
+        clickAllowed=!event.defaultPrevented;
+        event.preventDefault();
+      },{once:true});
+      marker.dispatchEvent(click);
+      assert(clickAllowed,'A normal marker click was canceled with native dragging.');
     })],
     ['Land-only map keeps oceans transparent, theme colors correct and dimensions stable',()=>fixture({cachedMapBackground:true},async({view,document,state})=>{
       view.location.hash='/map';
