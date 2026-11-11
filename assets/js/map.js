@@ -24,6 +24,8 @@
   let mapResizeObserver;
   let redrawActiveMap=()=>{};
   let countryNames;
+  let shutterSequence=0;
+  const shutterAnimations=new WeakSet();
   const countryCodes='AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' ');
   const presetCountries={shanghai:'CN',hangzhou:'CN',arashiyama:'JP',osaka:'JP',kyoto:'JP',nice:'FR',compiegne:'FR'};
 
@@ -113,6 +115,60 @@
       const value = localStorage.getItem(cachePrefix + normalize(location));
       return value ? JSON.parse(value) : null;
     } catch { return null; }
+  }
+  function drawShutter(svg,aperture=10,twist=0) {
+    const point=(radius,degrees)=>{
+      const radians=degrees*Math.PI/180;
+      return `${(radius*Math.cos(radians)).toFixed(3)},${(radius*Math.sin(radians)).toFixed(3)}`;
+    };
+    svg.querySelectorAll('[data-shutter-blade]').forEach((blade,index)=>{
+      const angle=index*60-90;
+      blade.setAttribute('d',`M ${point(31,angle)} L ${point(31,angle+60)} L ${point(aperture,angle+115+twist)} L ${point(aperture,angle+55+twist)} Z`);
+    });
+  }
+  function createShutter() {
+    const id=`map-shutter-${++shutterSequence}`;
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('class','map-marker-logo');
+    svg.setAttribute('viewBox','-26 -26 52 52');
+    svg.setAttribute('aria-hidden','true');
+    svg.setAttribute('focusable','false');
+    const references=Array.from({length:6},(_,index)=>`<use href="#${id}-blade-${index}"/>`).join('');
+    svg.innerHTML=`<defs>${Array.from({length:6},(_,index)=>`<path id="${id}-blade-${index}" data-shutter-blade/>`).join('')}<mask id="${id}-cutout" maskUnits="userSpaceOnUse" x="-26" y="-26" width="52" height="52" style="mask-type:luminance"><g fill="white">${references}</g><g fill="none" stroke="black" stroke-width="1.3" stroke-linejoin="round">${references}</g></mask></defs><circle r="24" fill="currentColor" mask="url(#${id}-cutout)"/>`;
+    drawShutter(svg);
+    return svg;
+  }
+  function shutterClick(event) {
+    const marker=event.currentTarget;
+    if (event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || marker.hasAttribute('target') || marker.hasAttribute('download')) return;
+    const svg=marker.querySelector('.map-marker-logo');
+    const href=marker.getAttribute('href');
+    if (!svg || svg.getAttribute('display')==='none' || !href?.startsWith('#')) return;
+    event.preventDefault();
+    if (shutterAnimations.has(svg)) return;
+    shutterAnimations.add(svg);
+    const finish=()=>{
+      shutterAnimations.delete(svg);
+      if (!svg.isConnected) return;
+      drawShutter(svg);
+      window.location.hash=href;
+    };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      drawShutter(svg,2,8);
+      setTimeout(finish,160);
+      return;
+    }
+    let started;
+    const frame=now=>{
+      if (!svg.isConnected) { shutterAnimations.delete(svg); return; }
+      started??=now;
+      const progress=Math.min((now-started)/280,1);
+      const closure=Math.sin(Math.PI*progress);
+      drawShutter(svg,10-closure*8,closure*8);
+      if (progress<1) requestAnimationFrame(frame);
+      else finish();
+    };
+    requestAnimationFrame(frame);
   }
   function linkPlaces(svg,list,markers) {
     const targets=new Map();
@@ -532,7 +588,8 @@
         .attr('transform',place=>`translate(${place.point[0]},${place.point[1]})`);
       markers.append('circle').attr('class','map-marker-hit').attr('fill','transparent').attr('pointer-events','all');
       markers.append('circle').attr('class','map-marker-dot');
-      markers.append('image').attr('class','map-marker-logo').attr('href','assets/branding/logo.svg').attr('preserveAspectRatio','xMidYMid meet').attr('aria-hidden','true');
+      markers.append(()=>createShutter());
+      markers.on('click.shutter',shutterClick);
       markers.append('text').text(place=>place.name);
       markerUpdater=(zoom,view)=>{
         const scale=svg.getBoundingClientRect().width/1100*zoom;

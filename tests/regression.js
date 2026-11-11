@@ -1330,6 +1330,93 @@
       marker.dispatchEvent(click);
       assert(clickAllowed,'A normal marker click was canceled with native dragging.');
     })],
+    ['Map shutter replaces only the avatar at its original size and animates once on click before navigation',()=>fixture({},async({view,document})=>{
+      view.location.hash='/map';
+      await waitFor(()=>document.querySelector('.map-marker-logo'));
+      const marker=document.querySelector('.map-marker');
+      const icon=marker.querySelector('.map-marker-logo');
+      const href=marker.getAttribute('href');
+      assert(icon.localName==='svg' && icon.querySelectorAll('[data-shutter-blade]').length===6,'Avatar was not replaced with a six-blade shutter.');
+      assert(icon.getAttribute('display')==='none','Original low-zoom dot behavior changed.');
+      assert(document.querySelector('.map-leaders') && !document.querySelector('.map-cluster,.map-cluster-dialog'),'Original marker layout was replaced.');
+      for (let step=0;step<3;step++) document.querySelector('[data-map-zoom="in"]').click();
+      const svg=document.querySelector('#world-map');
+      const screenSize=()=>icon.width.baseVal.value*svg.getBoundingClientRect().width/svg.viewBox.baseVal.width;
+      assert(icon.getAttribute('display')!=='none' && Math.abs(screenSize()-32)<1,'Shutter does not retain the 32px avatar viewport.');
+      for (let step=0;step<12;step++) document.querySelector('[data-map-zoom="in"]').click();
+      assert(Math.abs(screenSize()-32)<1,'Zooming resized the shutter.');
+      const pixels=async expected=>{
+        const copy=icon.cloneNode(true);
+        copy.setAttribute('xmlns','http://www.w3.org/2000/svg');
+        copy.setAttribute('width','260');copy.setAttribute('height','260');
+        copy.removeAttribute('x');copy.removeAttribute('y');
+        copy.style.color=view.getComputedStyle(icon).color;
+        const url=view.URL.createObjectURL(new view.Blob([new view.XMLSerializer().serializeToString(copy)],{type:'image/svg+xml'}));
+        try {
+          const image=new view.Image();image.src=url;await image.decode();
+          const canvas=document.createElement('canvas');canvas.width=260;canvas.height=260;
+          const context=canvas.getContext('2d',{willReadFrequently:true});context.drawImage(image,0,0);
+          for (const [horizontal,vertical] of [[130,130],[0,0],[150,38]]) assert(context.getImageData(horizontal,vertical,1,1).data[3]===0,'Shutter center, exterior or gap is opaque.');
+          const data=context.getImageData(0,0,260,260).data;
+          let opaque=0;
+          for (let offset=0;offset<data.length;offset+=4) {
+            if (data[offset+3]!==255) continue;
+            opaque++;
+            assert([0,1,2].every(channel=>Math.abs(data[offset+channel]-expected)<=1),'Shutter blades have the wrong theme color.');
+          }
+          assert(opaque>25000,'Shutter blades are not filled.');
+        } finally { view.URL.revokeObjectURL(url); }
+      };
+      await pixels(25);
+      document.querySelector('#theme-toggle').click();
+      await pixels(242);
+      const originalFrame=view.requestAnimationFrame;
+      const originalTimeout=view.setTimeout;
+      const originalMedia=view.matchMedia;
+      const blade=icon.querySelector('[data-shutter-blade]');
+      const initial=blade.getAttribute('d');
+      let nextFrame;
+      let finish;
+      let frames=0;
+      let timers=0;
+      let reduced=true;
+      try {
+        view.requestAnimationFrame=callback=>{nextFrame=callback;return ++frames;};
+        view.setTimeout=(callback,delay)=>{assert(delay===160,'Reduced-motion feedback duration changed.');finish=callback;return ++timers;};
+        view.matchMedia=query=>query==='(prefers-reduced-motion: reduce)'?{matches:reduced}:originalMedia(query);
+        marker.dispatchEvent(new view.PointerEvent('pointerenter',{pointerType:'mouse'}));
+        marker.dispatchEvent(new view.FocusEvent('focus'));
+        assert(!nextFrame && !finish && blade.getAttribute('d')===initial,'Hover or focus animated the shutter.');
+        marker.setAttribute('href','#/map');
+        marker.dispatchEvent(new view.MouseEvent('click',{bubbles:true,cancelable:true}));
+        assert(finish && !nextFrame && blade.getAttribute('d')!==initial,'Reduced-motion click has no feedback.');
+        marker.dispatchEvent(new view.MouseEvent('click',{bubbles:true,cancelable:true}));
+        assert(timers===1,'Repeated click restarted the feedback.');
+        finish();
+        assert(blade.getAttribute('d')===initial,'Reduced-motion click did not reopen the shutter.');
+        marker.setAttribute('href',href);
+        reduced=false;
+        const modified=new view.MouseEvent('click',{ctrlKey:true,bubbles:true,cancelable:true});
+        marker.addEventListener('click',event=>{assert(!event.defaultPrevented,'Modified click was intercepted.');event.preventDefault();},{once:true});
+        marker.dispatchEvent(modified);
+        assert(!nextFrame,'Modified click started an animation.');
+        const click=new view.MouseEvent('click',{bubbles:true,cancelable:true});
+        marker.dispatchEvent(click);
+        assert(click.defaultPrevented && frames===1 && view.location.hash==='#/map','Click did not wait for the shutter animation.');
+        marker.dispatchEvent(new view.MouseEvent('click',{bubbles:true,cancelable:true}));
+        assert(frames===1,'Repeated click restarted the animation.');
+        nextFrame(1000);
+        nextFrame(1140);
+        assert(blade.getAttribute('d')!==initial && view.location.hash==='#/map','Click did not close the shutter before navigation.');
+        nextFrame(1300);
+        assert(blade.getAttribute('d')===initial && view.location.hash===href,'Shutter did not reopen and follow the original place link.');
+      } finally {
+        view.requestAnimationFrame=originalFrame;
+        view.setTimeout=originalTimeout;
+        view.matchMedia=originalMedia;
+        marker.setAttribute('href',href);
+      }
+    })],
     ['Land-only map keeps oceans transparent, theme colors correct and dimensions stable',()=>fixture({cachedMapBackground:true},async({view,document,state})=>{
       view.location.hash='/map';
       await waitFor(()=>document.querySelector('.map-marker'));
