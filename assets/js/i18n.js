@@ -203,6 +203,8 @@
     'No location data yet': {zh:'暂时没有地点信息',fr:'Aucune donnée de localisation pour le moment'},
     'Add a city or region to a published photograph to place it on the map.': {zh:'为已发布的照片填写城市或地区，即可在地图上标记。',fr:'Ajoutez une ville ou une région à une photo publiée pour la placer sur la carte.'},
     'Map data © OpenStreetMap contributors': {zh:'地图数据 © OpenStreetMap 贡献者',fr:'Données cartographiques © contributeurs OpenStreetMap'},
+    'Switch to 3D globe': {zh:'切换到三维地球',fr:'Passer au globe 3D'},
+    'Switch to flat map': {zh:'切换到平面地图',fr:'Passer à la carte 2D'},
     'Zoom in': {zh:'放大地图',fr:'Zoom avant'},
     'Zoom out': {zh:'缩小地图',fr:'Zoom arrière'},
     'Photograph detail': {zh:'照片细节',fr:'Détail de la photographie'},

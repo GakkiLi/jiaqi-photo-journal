@@ -499,6 +499,10 @@ function render() {
     link.classList.toggle('active', active);
     if (active) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
   });
+  if (current.isMap) {
+    const globePreview=new URLSearchParams(location.hash.split('?')[1] || '').get('globe')==='1';
+    $('[data-nav="map"]').setAttribute('href',globePreview?'#/map?globe=1':'#/map');
+  }
   $('.brand-name').innerHTML = `${escapeHTML(profile.name)}<span>PHOTOGRAPHY</span>`;
   $('.footer-name').textContent = profile.name;
   document.title = siteI18n.t(`${current.isHome ? 'Jiaqi LI · Photo Journal' : current.isAbout ? 'About · Jiaqi LI' : current.isMap ? 'Map · Jiaqi LI' : current.tag ? '#' + current.tag + ' · Jiaqi LI' : current.location ? current.location + ' · Jiaqi LI' : current.category === 'all' ? 'Works · Jiaqi LI' : `${categoryName(current.category)} · Jiaqi LI`}`);

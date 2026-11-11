@@ -57,9 +57,12 @@
         return code==='KR' && this.resolvedOptions().locale.startsWith('en')?'Korea, South':originalRegionName.call(this,code);
       };
     }
-    if (options.countryPlaces || options.countryEdgeCases || options.koreanAliases) {
+    if (options.globePlaces || options.countryPlaces || options.countryEdgeCases || options.koreanAliases) {
       const base=records[0];
-      state.placeSpecs=options.koreanAliases?[
+      state.placeSpecs=options.globePlaces?[
+        ['Shanghai, China',1],['Shanghai East, China',1],['Shanghai South, China',1],
+        ['Shanghai West, China',1],['Kyoto, Japan',1],['Tokyo, Japan',1]
+      ]:options.koreanAliases?[
         ['Seoul, South Korea',1],['Busan, Republic of Korea',1],['Incheon, Korea (South)',1],
         ['Daegu, Korea, Republic of',1],['Daejeon, South\u00a0Korea',1],['Gwangju, South-Korea',1],
         ['Jeju，韩国',1],['Suwon, 韓國',1],['Ulsan, 대한민국',1],['Sejong, 한국',1],
@@ -80,10 +83,19 @@
       records.splice(0,records.length,...state.placeSpecs.flatMap(([location,count],placeIndex)=>
         Array.from({length:count},(_,photoIndex)=>({...base,id:`country-${placeIndex}-${photoIndex}`,
           location,sort_order:placeIndex*100+photoIndex}))));
+      if (options.globePlaces) {
+        const coordinates=[[31.2304,121.4737],[31.231,121.4742],[31.2297,121.4728],
+          [31.2301,121.475],[35.0116,135.7681],[35.6762,139.6503]];
+        records.forEach((photo,index)=>{
+          [photo.location_latitude,photo.location_longitude]=coordinates[index];
+        });
+      }
       records.push({...base,id:'country-draft',location:'Private city, France',published:false,sort_order:9000});
       records.push({...base,id:'country-pending',location:'Pending city, Japan',location_status:'pending',
         location_latitude:null,location_longitude:null,sort_order:9010});
-      const displayNames=options.koreanAliases?
+      const displayNames=options.globePlaces?
+        ['Shanghai','Hangzhou','Suzhou','Nanjing','Kyoto','Tokyo']:
+        options.koreanAliases?
         ['Seoul','Busan','Incheon','Daegu','Daejeon','Gwangju','Jeju','Suwon','Ulsan','Sejong','Pyongyang','Custom studio']:
         options.countryEdgeCases?['Shanghai','Compiègne','Hangzhou, 浙江','Busan','A very long district <img src=x onerror=alert(1)>','Studio, District','My studio']:
         ['Dongying, Shandong Province','Shanghai','Hangzhou, Zhejiang','Kyoto, Kyoto Prefecture','Arashiyama, Kyoto, Kyoto Prefecture','Seoul','Compiègne, Hauts-de-France','Osaka, Osaka Prefecture','Dunhuang, Gansu Province','Wuzhen, Jiaxing, Zhejiang',"Marseille, Provence-Alpes-Côte d'Azur","Nice, Provence-Alpes-Côte d'Azur",'Wuxi, Jiangsu Province','Hiroshima, Hiroshima Prefecture','Xinchang, Shaoxing, Zhejiang','Yandangshan, Wenzhou, Zhejiang'];
@@ -1350,15 +1362,19 @@
       assert(icon.localName==='svg' && icon.querySelectorAll('[data-shutter-blade]').length===6,'Avatar was not replaced with a six-blade shutter.');
       assert(icon.getAttribute('display')==='none','Original low-zoom dot behavior changed.');
       assert(document.querySelector('.map-leaders') && !document.querySelector('.map-cluster,.map-cluster-dialog'),'Original marker layout was replaced.');
-      for (let step=0;step<3;step++) document.querySelector('[data-map-zoom="in"]').click();
+      document.querySelector('[data-map-zoom="in"]').click();
+      assert(icon.getAttribute('display')==='none','Flat-map avatars appeared before 200% zoom.');
+      document.querySelector('[data-map-zoom="in"]').click();
+      assert(icon.getAttribute('display')==='none','Flat-map avatars appeared below the shared 200% threshold.');
+      document.querySelector('[data-map-zoom="in"]').click();
       const svg=document.querySelector('#world-map');
       const screenSize=()=>icon.width.baseVal.value*svg.getBoundingClientRect().width/svg.viewBox.baseVal.width;
-      assert(icon.getAttribute('display')!=='none' && Math.abs(screenSize()-32)<1,'Shutter does not retain the 32px avatar viewport.');
+      assert(icon.getAttribute('display')!=='none' && Math.abs(screenSize()-22.4)<1,'Flat-map shutter does not use the shared 70% size.');
       assert(!marker.querySelector('text'),'A map marker still renders an overlapping place label.');
       const tooltip=marker.querySelector('title')?.textContent || '';
       assert(tooltip.includes('Shanghai') && tooltip.includes('1 photograph'),'The marker tooltip lost its place name or photo count.');
       for (let step=0;step<12;step++) document.querySelector('[data-map-zoom="in"]').click();
-      assert(Math.abs(screenSize()-32)<1,'Zooming resized the shutter.');
+      assert(Math.abs(screenSize()-22.4)<1,'Zooming resized the shared-size shutter.');
       const pixels=async expected=>{
         const copy=icon.cloneNode(true);
         copy.setAttribute('xmlns','http://www.w3.org/2000/svg');
@@ -1430,6 +1446,108 @@
         view.matchMedia=originalMedia;
         marker.setAttribute('href',href);
       }
+    })],
+    ['3D globe preview renders at the map size and supports rotation and zoom',()=>fixture({globePlaces:true},async({view,document})=>{
+      view.location.hash='/map?globe=1';
+      await waitFor(()=>document.querySelector('.map-marker[data-map-place="Shanghai, China"]') &&
+        document.querySelector('#world-map-globe') && !document.querySelector('#world-map-globe').hidden &&
+        document.querySelector('#world-map-globe').width>500,'3D globe render');
+      const svg=document.querySelector('#world-map');
+      const canvas=document.querySelector('#world-map-globe');
+      const flatCanvas=document.querySelector('#world-map-dots');
+      assert(flatCanvas.hidden,'3D preview did not hide the flat-map canvas.');
+      const svgBounds=svg.getBoundingClientRect();
+      const globeBounds=canvas.getBoundingClientRect();
+      assert(Math.abs(svgBounds.width-globeBounds.width)<1 && Math.abs(svgBounds.height-globeBounds.height)<1,'Globe canvas changed the map dimensions.');
+      view.dispatchEvent(new view.Event('resize'));
+      const ratio=Math.min(view.devicePixelRatio || 1,2);
+      assert(Math.abs(canvas.width-svgBounds.width*ratio)<2 && Math.abs(canvas.height-svgBounds.height*ratio)<2,'Globe drawing resolution did not follow the viewport size.');
+      const gl=canvas.getContext('webgl2');
+      assert(gl,'Three.js did not initialize a WebGL2 renderer.');
+      const pixels=new Uint8Array(canvas.width*canvas.height*4);
+      gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+      let opaquePixels=0;
+      for (let index=3;index<pixels.length;index+=4) if (pixels[index]>200) opaquePixels++;
+      assert(opaquePixels>10000,'The globe canvas rendered no visible sphere pixels.');
+      const baseLandDots=Number(canvas.dataset.landPointCount);
+      assert(canvas.dataset.landLevel==='coarse' && baseLandDots>0,'The globe did not start with its coarse land-dot layer.');
+      const marker=document.querySelector('.map-marker[data-map-place="Shanghai, China"]');
+      const allAvatarsHidden=()=>[...document.querySelectorAll('.map-marker-logo')].every(icon=>icon.getAttribute('display')==='none');
+      assert(allAvatarsHidden(),'Map markers should all be dots at the initial 100% zoom.');
+      assert([...document.querySelectorAll('.map-leaders line')].every(line=>view.getComputedStyle(line).opacity==='0'),
+        'Dense-layout leader lines should be hidden at the initial zoom.');
+      const markerBounds=marker.getBoundingClientRect();
+      assert(Math.abs(markerBounds.left+markerBounds.width/2-(svgBounds.left+svgBounds.width/2))<svgBounds.width*.25,
+        'The initial globe view does not center the Shanghai photo region.');
+      assert(Math.abs(markerBounds.top+markerBounds.height/2-(svgBounds.top+svgBounds.height/2))<svgBounds.height*.25,
+        'The initial globe view does not vertically center the Shanghai photo region.');
+      document.querySelector('[data-map-zoom="in"]').click();
+      assert(document.querySelector('#map-zoom-level').textContent==='140%','Globe zoom controls did not update the zoom level.');
+      const mediumLandDots=Number(canvas.dataset.landPointCount);
+      assert(canvas.dataset.landLevel==='medium' && mediumLandDots>baseLandDots,'Land-dot density did not increase with zoom.');
+      assert(allAvatarsHidden(),'Map avatars appeared before the previous zoom threshold.');
+      for (let step=0;step<2;step++) document.querySelector('[data-map-zoom="in"]').click();
+      const cameraDistance=Number(canvas.dataset.cameraDistance);
+      for (let step=0;step<8;step++) document.querySelector('[data-map-zoom="in"]').click();
+      assert(document.querySelector('#map-zoom-level').textContent==='800%','Globe did not reach the maximum zoom.');
+      assert(Number(canvas.dataset.cameraDistance)===cameraDistance && cameraDistance>1,'Zooming moved the camera inside the globe.');
+      assert(canvas.dataset.landLevel==='fine' && Number(canvas.dataset.landPointCount)>mediumLandDots,'High zoom did not use the fine land-dot layer.');
+      const visibleMarkers=[...document.querySelectorAll('.map-marker')].filter(node=>node.getAttribute('display')!=='none');
+      assert(visibleMarkers.length>0 && visibleMarkers.every(node=>node.querySelector('.map-marker-logo').getAttribute('display')!=='none'),
+        'Some front-facing locations still use dots at maximum zoom.');
+      const nearbyAvatars=[...document.querySelectorAll('.map-marker-logo')].filter(icon=>
+        ['Shanghai, China','Shanghai East, China','Shanghai South, China','Shanghai West, China']
+          .includes(icon.closest('.map-marker').dataset.mapPlace) && icon.getAttribute('display')!=='none');
+      assert(nearbyAvatars.length>0,'Dense nearby locations still have no visible shutter icons at maximum zoom.');
+      const avatarBounds=nearbyAvatars[0].getBoundingClientRect();
+      assert(Math.abs(avatarBounds.width-32*48/52*0.7)<1,'Globe shutter artwork is not 70% of its original visible size.');
+      const centers=visibleMarkers.map(node=>{
+        const bounds=node.getBoundingClientRect();
+        return [bounds.left+bounds.width/2,bounds.top+bounds.height/2];
+      });
+      for (let first=0;first<centers.length;first++) for (let second=first+1;second<centers.length;second++) {
+        assert(Math.hypot(centers[first][0]-centers[second][0],centers[first][1]-centers[second][1])>=29,
+          'Maximum-zoom shutter icons overlap.');
+      }
+      assert(document.querySelectorAll('.map-leaders line[opacity="1"]').length>0,'Offset maximum-zoom markers have no connector lines.');
+      document.querySelector('[data-map-zoom="reset"]').click();
+      assert(document.querySelector('#map-zoom-level').textContent==='100%','Globe reset did not restore the initial zoom.');
+      assert(allAvatarsHidden() && canvas.dataset.landLevel==='coarse','Globe reset did not restore dots and the coarse land layer.');
+      const original=marker.getAttribute('transform');
+      const x=svgBounds.left+svgBounds.width/2;
+      const y=svgBounds.top+svgBounds.height/2;
+      const pointer=(type,clientX,clientY)=>svg.dispatchEvent(new view.PointerEvent(type,{
+        pointerId:7,pointerType:'mouse',isPrimary:true,button:0,buttons:type==='pointerup'?0:1,
+        clientX,clientY,bubbles:true,cancelable:true
+      }));
+      pointer('pointerdown',x,y);
+      pointer('pointermove',x+45,y+16);
+      pointer('pointerup',x+45,y+16);
+      assert(marker.getAttribute('transform')!==original,'Dragging the globe did not rotate its locations.');
+      const mapLink=document.querySelector('[data-nav="map"]');
+      const globeHash=mapLink.getAttribute('href');
+      assert(globeHash==='#/map?globe=1','The Map navigation link dropped the local globe mode.');
+      view.location.hash=marker.getAttribute('href');
+      await waitFor(()=>document.querySelector('#photo-grid'),'marker destination');
+      assert(mapLink.getAttribute('href')===globeHash,'Leaving the globe reset the Map navigation target.');
+      view.location.hash=globeHash;
+      await waitFor(()=>document.querySelector('#world-map-globe') && !document.querySelector('#world-map-globe').hidden &&
+        document.querySelector('#world-map-globe').width>500,'globe return navigation');
+      const modeToggle=document.querySelector('[data-map-mode-toggle]');
+      assert(modeToggle?.dataset.mapMode==='flat' && modeToggle.title==='Switch to flat map' && modeToggle.querySelector('svg'),
+        '3D mode does not offer a labelled flat-map toggle.');
+      assert(modeToggle.querySelector('svg').getAttribute('data-lucide')==='map','3D mode toggle icon is incorrect.');
+      assert(document.querySelectorAll('.map-controls [data-map-zoom]').length===3,'Right-side map controls changed.');
+      modeToggle.click();
+      await waitFor(()=>view.location.hash==='#/map' && document.querySelector('#world-map-dots') &&
+        !document.querySelector('#world-map-dots').hidden,'flat-map toggle');
+      const flatToggle=document.querySelector('[data-map-mode-toggle]');
+      assert(flatToggle.dataset.mapMode==='globe' && flatToggle.title==='Switch to 3D globe','Flat mode does not offer a labelled globe toggle.');
+      assert(flatToggle.querySelector('svg').getAttribute('data-lucide')==='orbit','Flat-map toggle repeats the language globe icon.');
+      assert(document.querySelectorAll('.map-controls [data-map-zoom]').length===3,'Right-side map controls changed after switching.');
+      flatToggle.click();
+      await waitFor(()=>view.location.hash==='#/map?globe=1' && document.querySelector('#world-map-globe') &&
+        !document.querySelector('#world-map-globe').hidden,'globe toggle');
     })],
     ['Land-only map keeps oceans transparent, theme colors correct and dimensions stable',()=>fixture({cachedMapBackground:true},async({view,document,state})=>{
       view.location.hash='/map';

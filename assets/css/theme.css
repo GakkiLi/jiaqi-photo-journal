@@ -32,6 +32,8 @@
 :root[data-theme="light"] .world-map-wrap,:root[data-theme="dark"] .world-map-wrap{background:transparent}
 :root[data-theme="light"] .map-marker:hover circle.map-marker-dot,:root[data-theme="light"] .map-marker:focus circle.map-marker-dot{fill:#bbb}
 :root[data-theme="light"] .map-controls{background:#fafaf8e8;border-color:#aaa}
+:root[data-theme="light"] .map-mode-toggle{background:#fafaf8e8;border-color:#aaa;color:#222}
+:root[data-theme="light"] .map-mode-toggle:hover{background:#e8e8e4;border-color:#777}
 :root[data-theme="light"] .map-controls button{border-color:#aaa;color:#222}
 :root[data-theme="light"] .map-controls button:hover{background:#e8e8e4;border-color:#777}
 :root[data-theme="light"] .map-controls span{color:#555}
@@ -80,6 +82,7 @@
 	:root #language-toggle,:root #theme-toggle,:root .slide-controls .icon-button,:root .detail-arrow,:root .close-dialog{width:44px;height:44px}
 	:root .language-menu button{min-height:44px}
 	:root .map-controls button{min-width:44px;min-height:44px}
+	:root .map-mode-toggle{min-width:44px;min-height:44px}
 	:root .admin-form input,:root .admin-form select,:root .search-box input{font-size:16px}
 	:root .filter-control{height:44px}
 }

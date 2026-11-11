@@ -180,7 +180,13 @@
 :root .map-shell{padding-bottom:60px}
 :root .world-map-wrap{position:relative;min-height:250px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:transparent}
 :root #world-map-dots{position:absolute;inset:0 auto auto 0;display:block;width:100%;height:auto;aspect-ratio:1100/540;pointer-events:none}
+:root #world-map-globe{position:absolute;inset:0 auto auto 0;display:block;width:100%;height:auto;aspect-ratio:1100/540;pointer-events:none}
+:root #world-map-dots[hidden],:root #world-map-globe[hidden]{display:none}
 :root #world-map{position:relative;z-index:1;display:block;width:100%;height:auto;aspect-ratio:1100/540;overflow:hidden;background:transparent}
+:root .map-mode-toggle{position:absolute;z-index:2;top:12px;left:12px;display:grid;place-items:center;width:34px;height:34px;padding:8px;border:1px solid #444;background:#0b0b0be8;color:#eee;cursor:pointer}
+:root .map-mode-toggle:hover{background:#292929;border-color:#888}
+:root .map-mode-toggle svg{width:16px;height:16px}
+:root .map-mode-toggle:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 :root .map-marker{cursor:pointer;outline:none;pointer-events:all}
 :root .location-picker{min-width:0;margin:0;padding:16px 0;display:grid;gap:12px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 :root .tag-picker{min-width:0;margin:0;padding:16px 0;display:grid;gap:12px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
@@ -215,7 +221,8 @@
 :root .map-marker:hover circle.map-marker-dot,:root .map-marker:focus circle.map-marker-dot{fill:#777}
 :root .map-marker:focus-visible{outline:none}
 :root .map-leaders{pointer-events:none}
-:root .map-leaders line{stroke:var(--muted);stroke-width:1;vector-effect:non-scaling-stroke;opacity:.8}
+:root .map-leaders line{stroke:var(--muted);stroke-width:1;vector-effect:non-scaling-stroke}
+:root .map-leaders .map-leader-line{stroke:var(--ink);stroke-width:1.2;stroke-opacity:.55}
 :root .map-leader-anchor{fill:var(--ink);stroke:var(--paper);stroke-width:1.5;vector-effect:non-scaling-stroke}
 :root #world-map{cursor:grab;touch-action:none}
 :root #world-map.is-dragging{cursor:grabbing}

@@ -11,6 +11,7 @@ Keep the accompanying licenses when deploying or updating them.
 | d3-array | 3.2.4 | https://www.npmjs.com/package/d3-array/v/3.2.4 |
 | d3-geo | 3.1.1 | https://www.npmjs.com/package/d3-geo/v/3.1.1 |
 | d3-selection | 3.0.0 | https://www.npmjs.com/package/d3-selection/v/3.0.0 |
+| three | 0.180.0 | https://www.npmjs.com/package/three/v/0.180.0 |
 | topojson-client | 3.1.0 | https://www.npmjs.com/package/topojson-client/v/3.1.0 |
 
 Sources: `https://cdn.jsdelivr.net/npm/<package>@<version>/<distribution>`.
