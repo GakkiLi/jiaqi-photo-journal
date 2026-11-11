@@ -590,7 +590,6 @@
       markers.append('circle').attr('class','map-marker-dot');
       markers.append(()=>createShutter());
       markers.on('click.shutter',shutterClick);
-      markers.append('text').text(place=>place.name);
       markerUpdater=(zoom,view)=>{
         const scale=svg.getBoundingClientRect().width/1100*zoom;
         for (const group of groupNearbyPlaces(places,50/scale)) {
@@ -616,7 +615,7 @@
           });
         }
         for (const place of places) {
-          place.showLogo=zoom>=2 && places.every(other=>other===place || Math.hypot(place.markerPoint[0]-other.markerPoint[0],place.markerPoint[1]-other.markerPoint[1])*scale>=40);
+          place.showLogo=zoom>=2 && places.every(other=>other===place || Math.hypot(place.markerPoint[0]-other.markerPoint[0],place.markerPoint[1]-other.markerPoint[1])*scale>=32);
         }
         markers.attr('transform',place=>`translate(${place.markerPoint[0]},${place.markerPoint[1]})`);
         leaderLines
@@ -633,30 +632,6 @@
           .attr('display',place=>place.showLogo?null:'none')
           .attr('x',-16/scale).attr('y',-16/scale)
           .attr('width',32/scale).attr('height',32/scale);
-        markers.select('text')
-          .attr('font-size',13/scale)
-          .attr('x',place=>{
-            const left=place.markerPoint[0]-view.x;
-            const right=view.x+view.width-place.markerPoint[0];
-            const halfLabelWidth=place.name.length*4/scale;
-            if (right<halfLabelWidth+10/scale) return -10/scale;
-            if (left<halfLabelWidth+10/scale) return 10/scale;
-            return 0;
-          })
-          .attr('text-anchor',place=>{
-            const left=place.markerPoint[0]-view.x;
-            const right=view.x+view.width-place.markerPoint[0];
-            const halfLabelWidth=place.name.length*4/scale;
-            if (right<halfLabelWidth+10/scale) return 'end';
-            if (left<halfLabelWidth+10/scale) return 'start';
-            return 'middle';
-          })
-          .attr('y',place=>{
-            const top=place.markerPoint[1]-view.y;
-            const bottom=view.y+view.height-place.markerPoint[1];
-            const offset=place.showLogo?32:22;
-            return top<(offset+6)/scale && bottom>top ? (offset+4)/scale : -offset/scale;
-          });
       };
       setMapView(updateMap);
       markers.append('title').text(place=>`${place.name} · ${siteI18n.countPhotos(place.count)}`);

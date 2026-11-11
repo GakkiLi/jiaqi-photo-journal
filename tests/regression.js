@@ -1329,6 +1329,17 @@
       },{once:true});
       marker.dispatchEvent(click);
       assert(clickAllowed,'A normal marker click was canceled with native dragging.');
+      for (let step=0;step<3;step++) document.querySelector('[data-map-zoom="in"]').click();
+      const kyoto=document.querySelector('.map-marker[data-map-place="Kyoto, Kyoto Prefecture, Japan"] .map-marker-logo');
+      const hiroshima=document.querySelector('.map-marker[data-map-place="Hiroshima, Hiroshima Prefecture, Japan"] .map-marker-logo');
+      assert(kyoto?.getAttribute('display')!=='none' && hiroshima?.getAttribute('display')!=='none','Nearby Kyoto and Hiroshima markers unexpectedly fell back to dots.');
+      const center=icon=>{
+        const bounds=icon.getBoundingClientRect();
+        return [bounds.left+bounds.width/2,bounds.top+bounds.height/2];
+      };
+      const [kyotoX,kyotoY]=center(kyoto);
+      const [hiroshimaX,hiroshimaY]=center(hiroshima);
+      assert(Math.hypot(kyotoX-hiroshimaX,kyotoY-hiroshimaY)>=32,'Nearby marker avatars overlap.');
     })],
     ['Map shutter replaces only the avatar at its original size and animates once on click before navigation',()=>fixture({},async({view,document})=>{
       view.location.hash='/map';
@@ -1343,11 +1354,9 @@
       const svg=document.querySelector('#world-map');
       const screenSize=()=>icon.width.baseVal.value*svg.getBoundingClientRect().width/svg.viewBox.baseVal.width;
       assert(icon.getAttribute('display')!=='none' && Math.abs(screenSize()-32)<1,'Shutter does not retain the 32px avatar viewport.');
-      const label=marker.querySelector('text');
-      const labelBounds=label.getBoundingClientRect();
-      const iconBounds=icon.getBoundingClientRect();
-      const labelGap=Math.max(iconBounds.top-labelBounds.bottom,labelBounds.top-iconBounds.bottom);
-      assert(labelGap>=8,'The marker label overlaps or crowds the avatar.');
+      assert(!marker.querySelector('text'),'A map marker still renders an overlapping place label.');
+      const tooltip=marker.querySelector('title')?.textContent || '';
+      assert(tooltip.includes('Shanghai') && tooltip.includes('1 photograph'),'The marker tooltip lost its place name or photo count.');
       for (let step=0;step<12;step++) document.querySelector('[data-map-zoom="in"]').click();
       assert(Math.abs(screenSize()-32)<1,'Zooming resized the shutter.');
       const pixels=async expected=>{
