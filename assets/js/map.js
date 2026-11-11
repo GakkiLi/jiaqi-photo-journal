@@ -313,7 +313,7 @@
     }
     flatCanvas.hidden=true;
     globeCanvas.hidden=false;
-    const {mountGlobe}=await import(new URL('assets/js/map-globe.js?v=globe-dense-layout-2',document.baseURI));
+    const {mountGlobe}=await import(new URL('assets/js/map-globe.js?v=globe-dense-layout-4',document.baseURI));
     if (currentRender!==renderId || !svg.isConnected) return;
     const controls=mapWrap.querySelector('.map-controls');
     const zoomLevel=controls.querySelector('#map-zoom-level');
@@ -700,12 +700,13 @@
     try {
       const topology = await loadTopology();
       if (currentRender !== renderId || !svg.isConnected) return;
-      const geometries = topology.objects.countries.geometries.filter(country=>country.id !== '010');
-      const land = topojson.merge(topology,geometries);
       if (new URLSearchParams(location.hash.split('?')[1] || '').get('globe')==='1') {
-        await renderGlobe(svg,empty,locations,locationHref,land,currentRender);
+        const globeLand=topojson.merge(topology,topology.objects.countries.geometries);
+        await renderGlobe(svg,empty,locations,locationHref,globeLand,currentRender);
         return;
       }
+      const geometries = topology.objects.countries.geometries.filter(country=>country.id !== '010');
+      const land = topojson.merge(topology,geometries);
       const globeCanvas=svg.parentElement.querySelector('#world-map-globe');
       if (globeCanvas) globeCanvas.hidden=true;
       const projection = d3.geoNaturalEarth1().fitExtent([[18,20],[1082,520]],land);

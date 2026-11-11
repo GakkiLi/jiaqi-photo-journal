@@ -168,7 +168,14 @@
       if (url.hostname === 'cdn.jsdelivr.net') {
         state.topologyReads++;
         if (state.topologyReads <= (options.topologyFailures || 0)) return Response.json({},{status:503});
-        state.topology={type:'Topology',objects:{countries:{type:'GeometryCollection',geometries:[{type:'Polygon',id:'001',arcs:[[0]]}]}},arcs:[[[-15,-20],[-15,45],[55,45],[55,-20],[-15,-20]]]};
+        const geometries=[{type:'Polygon',id:'001',arcs:[[0]]}];
+        const arcs=[[[-15,-20],[-15,45],[55,45],[55,-20],[-15,-20]]];
+        if (options.globePlaces) {
+          geometries.push({type:'Polygon',id:'010',arcs:[[1]]});
+          arcs.push([[-180,-60],[-120,-65],[-60,-70],[0,-72],[60,-70],[120,-65],[180,-60],
+            [180,-90],[-180,-90],[-180,-60]]);
+        }
+        state.topology={type:'Topology',objects:{countries:{type:'GeometryCollection',geometries}},arcs};
         return Response.json(state.topology);
       }
       if (url.hostname === 'photon.komoot.io') {
@@ -1470,7 +1477,9 @@
       for (let index=3;index<pixels.length;index+=4) if (pixels[index]>200) opaquePixels++;
       assert(opaquePixels>10000,'The globe canvas rendered no visible sphere pixels.');
       const baseLandDots=Number(canvas.dataset.landPointCount);
-      assert(canvas.dataset.landLevel==='coarse' && baseLandDots>0,'The globe did not start with its coarse land-dot layer.');
+      assert(canvas.dataset.landLevel==='coarse' && baseLandDots>1000 && Number(canvas.dataset.oceanPointCount)>800,
+        `The globe does not start with the denser coarse dot layers (land ${baseLandDots}, ocean ${canvas.dataset.oceanPointCount}).`);
+      assert(Number(canvas.dataset.antarcticaPointCount)>0,'The 3D globe land-dot layer omitted Antarctica.');
       const marker=document.querySelector('.map-marker[data-map-place="Shanghai, China"]');
       const allAvatarsHidden=()=>[...document.querySelectorAll('.map-marker-logo')].every(icon=>icon.getAttribute('display')==='none');
       assert(allAvatarsHidden(),'Map markers should all be dots at the initial 100% zoom.');

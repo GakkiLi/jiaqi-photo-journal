@@ -41,16 +41,19 @@ function createLandLookup(land,d3) {
 
 function sampleSurface(isLand,step,radius,landOnly) {
   const positions=[];
+  let antarcticaPoints=0;
   for (let latitude=-84;latitude<=84;latitude+=step) {
     const cosine=Math.max(Math.cos(THREE.MathUtils.degToRad(latitude)),0.24);
     const longitudeStep=step/cosine;
     for (let longitude=-180;longitude<180;longitude+=longitudeStep) {
       if (isLand(longitude,latitude)!==landOnly) continue;
       positions.push(...surfacePoint(longitude,latitude,radius));
+      if (landOnly && latitude<=-60) antarcticaPoints++;
     }
   }
   const geometry=new THREE.BufferGeometry();
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geometry.userData.antarcticaPoints=antarcticaPoints;
   return geometry;
 }
 
@@ -93,7 +96,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   globe.add(surface);
   const dotTexture=createDotTexture();
 
-  const oceanGeometry=sampleSurface(isLand,8,1.004,false);
+  const oceanGeometry=sampleSurface(isLand,6.5,1.004,false);
   const oceanMaterial=new THREE.PointsMaterial({
     color:cssColor('--muted','#888888'),
     size:1.5,
@@ -115,7 +118,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     alphaTest:0.12,
     transparent:true
   });
-  const landLayers=[2.4,0.8,0.4].map(step=>{
+  const landLayers=[2,0.64,0.32].map(step=>{
     const geometry=sampleSurface(isLand,step,1.008,true);
     const points=new THREE.Points(geometry,landMaterial);
     globe.add(points);
@@ -133,6 +136,8 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     landLayers.forEach((layer,index)=>{layer.points.visible=index===detailIndex;});
     canvas.dataset.landLevel=['coarse','medium','fine'][detailIndex];
     canvas.dataset.landPointCount=String(landLayers[detailIndex].geometry.attributes.position.count);
+    canvas.dataset.oceanPointCount=String(oceanGeometry.attributes.position.count);
+    canvas.dataset.antarcticaPointCount=String(landLayers[detailIndex].geometry.userData.antarcticaPoints);
     canvas.dataset.cameraDistance=String(cameraDistance);
     zoomLevel.textContent=`${Math.round(zoom*100)}%`;
   };
