@@ -1343,6 +1343,11 @@
       const svg=document.querySelector('#world-map');
       const screenSize=()=>icon.width.baseVal.value*svg.getBoundingClientRect().width/svg.viewBox.baseVal.width;
       assert(icon.getAttribute('display')!=='none' && Math.abs(screenSize()-32)<1,'Shutter does not retain the 32px avatar viewport.');
+      const label=marker.querySelector('text');
+      const labelBounds=label.getBoundingClientRect();
+      const iconBounds=icon.getBoundingClientRect();
+      const labelGap=Math.max(iconBounds.top-labelBounds.bottom,labelBounds.top-iconBounds.bottom);
+      assert(labelGap>=8,'The marker label overlaps or crowds the avatar.');
       for (let step=0;step<12;step++) document.querySelector('[data-map-zoom="in"]').click();
       assert(Math.abs(screenSize()-32)<1,'Zooming resized the shutter.');
       const pixels=async expected=>{

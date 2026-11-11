@@ -654,7 +654,7 @@
           .attr('y',place=>{
             const top=place.markerPoint[1]-view.y;
             const bottom=view.y+view.height-place.markerPoint[1];
-            const offset=place.showLogo?24:14;
+            const offset=place.showLogo?32:22;
             return top<(offset+6)/scale && bottom>top ? (offset+4)/scale : -offset/scale;
           });
       };
