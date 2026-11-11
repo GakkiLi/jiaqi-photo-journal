@@ -110,16 +110,22 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   const oceanDots=new THREE.Points(oceanGeometry,oceanMaterial);
   globe.add(oceanDots);
 
-  const landMaterial=new THREE.PointsMaterial({
-    color:cssColor('--ink','#151515'),
-    size:2.8,
-    sizeAttenuation:false,
-    map:dotTexture,
-    alphaTest:0.12,
-    transparent:true
+  const landColor=cssColor('--ink','#151515');
+  const landLayers=[0.64,0.32].map(step=>{
+    const geometry=sampleSurface(isLand,step,1.008,true);
+    const material=new THREE.PointsMaterial({
+      color:landColor,
+      size:2.8,
+      sizeAttenuation:false,
+      map:dotTexture,
+      alphaTest:0.12,
+      transparent:true,
+      depthWrite:false
+    });
+    const points=new THREE.Points(geometry,material);
+    globe.add(points);
+    return {geometry,material,points};
   });
-  const landGeometry=sampleSurface(isLand,0.64,1.008,true);
-  globe.add(new THREE.Points(landGeometry,landMaterial));
 
   let zoom=1;
   let drag=null;
@@ -128,10 +134,18 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   const applyZoom=()=>{
     camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov/2))/zoom)*180/Math.PI;
     camera.updateProjectionMatrix();
-    canvas.dataset.landLevel='medium';
-    canvas.dataset.landPointCount=String(landGeometry.attributes.position.count);
+    const fineMix=THREE.MathUtils.clamp((zoom-3.5),0,1);
+    const mediumOpacity=1-fineMix;
+    landLayers[0].material.opacity=mediumOpacity;
+    landLayers[1].material.opacity=fineMix;
+    landLayers.forEach(layer=>{layer.points.visible=layer.material.opacity>0.001;});
+    const detailIndex=fineMix>=1?1:0;
+    canvas.dataset.landLevel=fineMix<=0?'medium':fineMix>=1?'fine':'transition';
+    canvas.dataset.mediumOpacity=String(mediumOpacity);
+    canvas.dataset.fineOpacity=String(fineMix);
+    canvas.dataset.landPointCount=String(landLayers[detailIndex].geometry.attributes.position.count);
     canvas.dataset.oceanPointCount=String(oceanGeometry.attributes.position.count);
-    canvas.dataset.antarcticaPointCount=String(landGeometry.userData.antarcticaPoints);
+    canvas.dataset.antarcticaPointCount=String(landLayers[detailIndex].geometry.userData.antarcticaPoints);
     canvas.dataset.cameraDistance=String(cameraDistance);
     zoomLevel.textContent=`${Math.round(zoom*100)}%`;
   };
@@ -227,7 +241,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   const handleTheme=()=>{
     surfaceMaterial.color.set(cssColor('--paper','#fafaf8'));
     oceanMaterial.color.set(cssColor('--muted','#888888'));
-    landMaterial.color.set(cssColor('--ink','#151515'));
+    landLayers.forEach(layer=>layer.material.color.set(cssColor('--ink','#151515')));
     draw();
   };
   const zoomButtons=[...controls.querySelectorAll('[data-map-zoom]')];
@@ -264,8 +278,10 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       dotTexture.dispose();
       oceanGeometry.dispose();
       oceanMaterial.dispose();
-      landGeometry.dispose();
-      landMaterial.dispose();
+      landLayers.forEach(layer=>{
+        layer.geometry.dispose();
+        layer.material.dispose();
+      });
       renderer.dispose();
     }
   };

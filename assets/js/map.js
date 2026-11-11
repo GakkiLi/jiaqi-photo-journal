@@ -313,7 +313,7 @@
     }
     flatCanvas.hidden=true;
     globeCanvas.hidden=false;
-    const {mountGlobe}=await import(new URL('assets/js/map-globe.js?v=globe-dense-layout-4',document.baseURI));
+    const {mountGlobe}=await import(new URL('assets/js/map-globe.js?v=globe-medium-fade-1',document.baseURI));
     if (currentRender!==renderId || !svg.isConnected) return;
     const controls=mapWrap.querySelector('.map-controls');
     const zoomLevel=controls.querySelector('#map-zoom-level');

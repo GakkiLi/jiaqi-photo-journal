@@ -1477,8 +1477,8 @@
       for (let index=3;index<pixels.length;index+=4) if (pixels[index]>200) opaquePixels++;
       assert(opaquePixels>10000,'The globe canvas rendered no visible sphere pixels.');
       const baseLandDots=Number(canvas.dataset.landPointCount);
-      assert(canvas.dataset.landLevel==='coarse' && baseLandDots>1000 && Number(canvas.dataset.oceanPointCount)>800,
-        `The globe does not start with the denser coarse dot layers (land ${baseLandDots}, ocean ${canvas.dataset.oceanPointCount}).`);
+      assert(canvas.dataset.landLevel==='medium' && baseLandDots>1000 && Number(canvas.dataset.oceanPointCount)>800,
+        `The globe does not start with the medium land-dot layer (land ${baseLandDots}, ocean ${canvas.dataset.oceanPointCount}).`);
       assert(Number(canvas.dataset.antarcticaPointCount)>0,'The 3D globe land-dot layer omitted Antarctica.');
       const marker=document.querySelector('.map-marker[data-map-place="Shanghai, China"]');
       const allAvatarsHidden=()=>[...document.querySelectorAll('.map-marker-logo')].every(icon=>icon.getAttribute('display')==='none');
@@ -1496,6 +1496,13 @@
       assert(canvas.dataset.landLevel==='medium' && mediumLandDots===baseLandDots,'Medium land-dot density changed at 140% zoom.');
       assert(allAvatarsHidden(),'Map avatars appeared before the previous zoom threshold.');
       for (let step=0;step<2;step++) document.querySelector('[data-map-zoom="in"]').click();
+      document.querySelector('[data-map-zoom="in"]').click();
+      assert(document.querySelector('#map-zoom-level').textContent==='384%','Globe did not reach the LOD transition test zoom.');
+      const mediumOpacity=Number(canvas.dataset.mediumOpacity);
+      const fineOpacity=Number(canvas.dataset.fineOpacity);
+      assert(canvas.dataset.landLevel==='transition' && mediumOpacity>0 && mediumOpacity<1 &&
+        fineOpacity>0 && fineOpacity<1 && Math.abs(mediumOpacity+fineOpacity-1)<.01,
+        'Medium and fine land dots did not crossfade smoothly in the transition band.');
       const cameraDistance=Number(canvas.dataset.cameraDistance);
       for (let step=0;step<8;step++) document.querySelector('[data-map-zoom="in"]').click();
       assert(document.querySelector('#map-zoom-level').textContent==='800%','Globe did not reach the maximum zoom.');
@@ -1521,7 +1528,8 @@
       assert(document.querySelectorAll('.map-leaders line[opacity="1"]').length>0,'Offset maximum-zoom markers have no connector lines.');
       document.querySelector('[data-map-zoom="reset"]').click();
       assert(document.querySelector('#map-zoom-level').textContent==='100%','Globe reset did not restore the initial zoom.');
-      assert(allAvatarsHidden() && canvas.dataset.landLevel==='coarse','Globe reset did not restore dots and the coarse land layer.');
+      assert(allAvatarsHidden() && canvas.dataset.landLevel==='medium' && Number(canvas.dataset.landPointCount)===baseLandDots,
+        'Globe reset did not restore dots and the medium land layer.');
       const original=marker.getAttribute('transform');
       const x=svgBounds.left+svgBounds.width/2;
       const y=svgBounds.top+svgBounds.height/2;
