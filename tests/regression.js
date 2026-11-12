@@ -1456,8 +1456,8 @@
         marker.setAttribute('href',href);
       }
     })],
-    ['3D moon follows lunar phases and avoids covering the globe',async()=>{
-      const {celestialDirections,moonSurfaceOrientation,loadMoonAlbedo,moonObscuresGlobe}=await import(new URL('assets/js/map-globe.js',root));
+    ['3D moon follows lunar phases and remains renderable',async()=>{
+      const {celestialDirections,moonSurfaceOrientation,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js',root));
       const THREE=await import(new URL('vendor/three.module.js',root));
       const illumination=date=>{
         const {sun,moon}=celestialDirections(new Date(date));
@@ -1495,19 +1495,79 @@
         return albedo.pixels[(y*albedo.width+x)*4];
       };
       assert(sample(-20,20)<sample(0,-30)*0.8,'The lunar albedo map lost its mare/highland contrast.');
-      const camera=new THREE.PerspectiveCamera(40,1100/540,0.1,30);
-      camera.position.set(0,0,3.15);
-      camera.updateMatrixWorld();
-      assert(moonObscuresGlobe(new THREE.Vector3(0,0,2.3),camera),'Foreground moon was not hidden over Earth.');
-      assert(!moonObscuresGlobe(new THREE.Vector3(0,0,-2.3),camera),'Background moon should be occluded naturally.');
-      assert(moonObscuresGlobe(new THREE.Vector3(0,0,0.2),camera),'A partially foreground moon could cover Earth.');
-      assert(!moonObscuresGlobe(new THREE.Vector3(2.3,0,0.1),camera),'Moon beside Earth was incorrectly hidden.');
     }],
-    ['3D globe idle simulation pauses and resumes continuously on input',()=>fixture({globePlaces:true},async({view,document})=>{
+    ['3D automatic mode occasionally draws a dotted comet',()=>fixture({globePlaces:true},async({view,document})=>{
+      const originalRandom=view.Math.random;
+      const originalFrame=view.requestAnimationFrame;
+      const frames=[];
+      view.Math.random=()=>0;
+      view.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
+      Object.defineProperty(document,'hidden',{value:false,configurable:true});
       view.location.hash='/map?globe=1';
       await waitFor(()=>document.querySelector('#world-map-globe')?.dataset.landLevel==='medium','3D globe');
-      const clock=document.querySelector('.globe-simulation-clock');
-      const time=clock.querySelector('time');
+      const canvas=document.querySelector('#world-map-globe');
+      assert(canvas.dataset.cometVisible==='false','The comet appeared outside automatic mode.');
+      await waitFor(()=>frames.length,'automatic animation');
+      const base=view.performance.now();
+      const renderAt=elapsed=>{
+        const frame=frames.shift();
+        assert(frame,'Automatic animation did not schedule its next frame.');
+        frame(base+elapsed);
+        return {visible:canvas.dataset.cometVisible==='true',
+          progress:Number(canvas.dataset.cometProgress)};
+      };
+      const comet=renderAt(45100);
+      assert(comet.visible && Number(canvas.dataset.cometPointCount)>=16 &&
+        Number.isFinite(comet.progress),'The scheduled comet was not rendered as a dotted trail.');
+      const moving=renderAt(46000);
+      assert(moving.visible && moving.progress>comet.progress,
+        'The comet trail did not move across the globe.');
+      assert(!renderAt(50000).visible,'The comet remained visible after its flyby.');
+      assert(!renderAt(94900).visible,'A second comet appeared too soon.');
+      assert(renderAt(95100).visible,'Automatic playback did not schedule the next occasional comet.');
+      view.requestAnimationFrame=originalFrame;
+      view.Math.random=originalRandom;
+    })],
+    ['3D globe idle simulation pauses and resumes continuously on input',()=>fixture({globePlaces:true},async({view,document})=>{
+      Object.defineProperty(document,'hidden',{value:false,configurable:true});
+      const originalFrame=view.requestAnimationFrame;
+      const originalCancelFrame=view.cancelAnimationFrame;
+      const originalTimeout=view.setTimeout;
+      const originalClearTimeout=view.clearTimeout;
+      const frames=new Map();
+      const idleTimers=new Map();
+      let nextFrameId=0;
+      let nextTimerId=-1;
+      view.requestAnimationFrame=callback=>{
+        const id=++nextFrameId;
+        frames.set(id,callback);
+        return id;
+      };
+      view.cancelAnimationFrame=id=>frames.delete(id);
+      view.setTimeout=(callback,delay,...args)=>{
+        if (delay!==3000) return originalTimeout(callback,delay,...args);
+        const id=nextTimerId--;
+        idleTimers.set(id,()=>callback(...args));
+        return id;
+      };
+      view.clearTimeout=id=>{
+        if (idleTimers.delete(id)) return;
+        originalClearTimeout(id);
+      };
+      const fireIdleTimer=()=>{
+        const [id,callback]=[...idleTimers.entries()].pop() || [];
+        assert(callback,'The three-second idle timer was not scheduled.');
+        idleTimers.delete(id);
+        callback();
+      };
+      const advanceFrame=elapsed=>{
+        const [id,callback]=frames.entries().next().value || [];
+        assert(callback,'The animation did not schedule a frame.');
+        frames.delete(id);
+        callback(view.performance.now()+elapsed);
+      };
+      view.location.hash='/map?globe=1';
+      await waitFor(()=>document.querySelector('#world-map-globe')?.dataset.landLevel==='medium','3D globe');
       const marker=document.querySelector('.map-marker[data-map-place="Shanghai, China"]');
       const canvas=document.querySelector('#world-map-globe');
       const gl=canvas.getContext('webgl2');
@@ -1518,58 +1578,68 @@
         return pixels;
       };
       const original=marker.getAttribute('transform');
-      assert(clock.hidden,'Simulation started immediately.');
-      await new Promise(resolve=>setTimeout(resolve,2400));
-      assert(clock.hidden,'Simulation started before three seconds of inactivity.');
-      await waitFor(()=>!clock.hidden && time.dateTime,'idle simulation');
-      assert(clock.textContent.includes('Moon accelerated'),'The simulation did not disclose the accelerated Moon.');
-      await waitFor(()=>Date.parse(time.dateTime)>Date.now()+60000,'accelerated simulated clock');
+      assert(idleTimers.size===1 && frames.size===0,'Automatic mode did not wait for its idle timer.');
+      fireIdleTimer();
+      assert(frames.size===1,'The idle timer did not start automatic mode.');
+      advanceFrame(2500);
       assert(marker.getAttribute('transform')!==original,'The Earth did not rotate during simulation.');
-      const pausedTime=time.dateTime;
       const pausedMarker=marker.getAttribute('transform');
       const pausedPixels=renderedPixels();
       document.dispatchEvent(new view.PointerEvent('pointermove',{
         pointerId:23,pointerType:'mouse',isPrimary:true,bubbles:true,cancelable:true
       }));
-      assert(!clock.hidden && time.dateTime===pausedTime,
-        'Mouse movement did not preserve the last simulated time.');
+      assert(frames.size===0,'Mouse movement did not pause the simulation.');
       await new Promise(resolve=>setTimeout(resolve,500));
-      assert(time.dateTime===pausedTime && marker.getAttribute('transform')===pausedMarker,
-        'The simulated Earth-Moon system moved while paused.');
+      assert(marker.getAttribute('transform')===pausedMarker,
+        'The Earth-Moon system moved while paused.');
       const stillPixels=renderedPixels();
       assert(pausedPixels.every((pixel,index)=>pixel===stillPixels[index]),
         'The globe changed visually while paused.');
       await new Promise(resolve=>setTimeout(resolve,2400));
-      assert(time.dateTime===pausedTime,'The simulation resumed before three seconds of inactivity.');
-      await waitFor(()=>Date.parse(time.dateTime)>Date.parse(pausedTime),'continuous simulation resume');
-      assert(Math.abs(Date.parse(time.dateTime)-Date.parse(pausedTime))<3600000,
-        'The simulation jumped instead of resuming from the paused time.');
+      assert(marker.getAttribute('transform')===pausedMarker,
+        'The simulation resumed before three seconds of inactivity.');
+      fireIdleTimer();
+      advanceFrame(1000);
+      const resumedMarker=marker.getAttribute('transform');
+      const markerPosition=transform=>transform.match(/translate\(([-\d.]+),([-\d.]+)\)/).slice(1).map(Number);
+      const markerDistance=(first,second)=>{
+        const [firstX,firstY]=markerPosition(first);
+        const [secondX,secondY]=markerPosition(second);
+        return Math.hypot(firstX-secondX,firstY-secondY);
+      };
+      assert(resumedMarker!==pausedMarker && markerDistance(pausedMarker,resumedMarker)<markerDistance(original,pausedMarker),
+        'The simulation did not resume continuously from its paused position.');
       document.querySelector('#world-map').dispatchEvent(new view.PointerEvent('pointerdown',{
         pointerId:23,pointerType:'mouse',isPrimary:true,button:0,bubbles:true,cancelable:true
       }));
-      const lastSimulatedTime=time.dateTime;
-      assert(!clock.hidden && Math.abs(Date.parse(lastSimulatedTime)-Date.now())>60000,
-        'Input did not retain the simulated time.');
+      const lastSimulatedMarker=marker.getAttribute('transform');
       document.querySelector('#world-map').dispatchEvent(new view.PointerEvent('pointerup',{
         pointerId:23,pointerType:'mouse',isPrimary:true,button:0,bubbles:true,cancelable:true
       }));
-      await new Promise(resolve=>setTimeout(resolve,3100));
-      assert(Date.parse(time.dateTime)>Date.parse(lastSimulatedTime),
+      fireIdleTimer();
+      advanceFrame(1000);
+      assert(marker.getAttribute('transform')!==lastSimulatedMarker,
         'The simulation did not continue after a second idle period.');
-      const hiddenTime=time.dateTime;
+      const hiddenMarker=marker.getAttribute('transform');
       Object.defineProperty(document,'hidden',{value:true,configurable:true});
       document.dispatchEvent(new view.Event('visibilitychange'));
-      assert(clock.hidden && time.dateTime===hiddenTime,
+      assert(frames.size===0 && marker.getAttribute('transform')===hiddenMarker,
         'Hiding the page did not pause the simulation.');
       delete document.hidden;
       view.location.hash='/map?globe=0';
-      await waitFor(()=>!document.querySelector('.globe-simulation-clock'),'simulation cleanup');
+      await waitFor(()=>!document.querySelector('#world-map-globe'),'simulation cleanup');
+      view.requestAnimationFrame=originalFrame;
+      view.cancelAnimationFrame=originalCancelFrame;
+      view.setTimeout=originalTimeout;
+      view.clearTimeout=originalClearTimeout;
     })],
     ['3D globe respects reduced motion',()=>fixture({globePlaces:true,reducedMotion:true},async({view,document})=>{
+      const frames=[];
+      view.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
       view.location.hash='/map?globe=1';
       await waitFor(()=>document.querySelector('#world-map-globe')?.dataset.landLevel==='medium','3D globe');
       await new Promise(resolve=>setTimeout(resolve,3500));
-      assert(document.querySelector('.globe-simulation-clock').hidden,'Reduced motion did not prevent automatic simulation.');
+      assert(frames.length===0,'Reduced motion did not prevent automatic simulation.');
     })],
     ['3D globe opens by default and supports rotation, zoom and mode switching',()=>fixture({globePlaces:true},async({view,document})=>{
       view.location.hash='/map';
@@ -1579,6 +1649,8 @@
       const svg=document.querySelector('#world-map');
       const canvas=document.querySelector('#world-map-globe');
       const flatCanvas=document.querySelector('#world-map-dots');
+      assert(!document.querySelector('.globe-simulation-clock'),'The accelerated simulation prompt is still visible.');
+      assert(canvas.dataset.moonVisible==='true','The Moon was hidden instead of being depth-tested against the globe.');
       assert(document.querySelector('.map-credit a[href="https://svs.gsfc.nasa.gov/4720/"]'),
         'The lunar imagery attribution is missing in globe mode.');
       assert(flatCanvas.hidden,'3D preview did not hide the flat-map canvas.');
@@ -1666,7 +1738,7 @@
       assert(globeHash==='#/map','The Map navigation link dropped the default globe mode.');
       view.location.hash=marker.getAttribute('href');
       await waitFor(()=>document.querySelector('#photo-grid'),'marker destination');
-      assert(!globeWrap.querySelector('.globe-simulation-clock'),'Leaving the map did not dispose the globe.');
+      assert(!document.querySelector('#world-map-globe'),'Leaving the map did not dispose the globe.');
       assert(mapLink.getAttribute('href')===globeHash,'Leaving the globe reset the Map navigation target.');
       view.location.hash=globeHash;
       await waitFor(()=>document.querySelector('#world-map-globe') && !document.querySelector('#world-map-globe').hidden &&

@@ -187,9 +187,6 @@
 :root .map-mode-toggle:hover{background:#292929;border-color:#888}
 :root .map-mode-toggle svg{width:16px;height:16px}
 :root .map-mode-toggle:focus-visible{outline:2px solid currentColor;outline-offset:2px}
-:root .globe-simulation-clock{position:absolute;z-index:2;left:12px;bottom:12px;display:grid;gap:3px;padding:7px 10px;background:var(--paper);border:1px solid var(--line);color:var(--ink);font-size:10px;font-variant-numeric:tabular-nums;pointer-events:none}
-:root .globe-simulation-clock[hidden]{display:none}
-:root .globe-simulation-clock span{color:var(--muted)}
 :root .map-marker{cursor:pointer;outline:none;pointer-events:all}
 :root .location-picker{min-width:0;margin:0;padding:16px 0;display:grid;gap:12px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 :root .tag-picker{min-width:0;margin:0;padding:16px 0;display:grid;gap:12px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}

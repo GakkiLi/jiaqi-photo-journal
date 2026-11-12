@@ -205,7 +205,6 @@
     'Map data © OpenStreetMap contributors': {zh:'地图数据 © OpenStreetMap 贡献者',fr:'Données cartographiques © contributeurs OpenStreetMap'},
     'Switch to 3D globe': {zh:'切换到三维地球',fr:'Passer au globe 3D'},
     'Switch to flat map': {zh:'切换到平面地图',fr:'Passer à la carte 2D'},
-    'Simulated time (Moon accelerated)': {zh:'模拟时间（月球额外加速）',fr:'Heure simulée (Lune accélérée)'},
     'Zoom in': {zh:'放大地图',fr:'Zoom avant'},
     'Zoom out': {zh:'缩小地图',fr:'Zoom arrière'},
     'Photograph detail': {zh:'照片细节',fr:'Détail de la photographie'},

@@ -70,18 +70,6 @@ export async function loadMoonAlbedo() {
     pixels:context.getImageData(0,0,canvas.width,canvas.height).data};
 }
 
-export function moonObscuresGlobe(center,camera) {
-  if (center.z+moonRadius<=1/cameraDistance) return false;
-  const depth=cameraDistance-center.z;
-  const projected=center.clone().project(camera);
-  const focal=height/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)));
-  const earthScreenRadius=focal/Math.sqrt(cameraDistance*cameraDistance-1);
-  const moonScreenRadius=focal*moonRadius/(depth-moonRadius)*
-    (1+Math.hypot(center.x,center.y)/depth);
-  const screenDistance=Math.hypot(projected.x*width/2,projected.y*height/2);
-  return screenDistance<=earthScreenRadius+moonScreenRadius+2;
-}
-
 function surfacePoint(longitude,latitude,radius) {
   const longitudeRadians=THREE.MathUtils.degToRad(longitude);
   const latitudeRadians=THREE.MathUtils.degToRad(latitude);
@@ -232,6 +220,29 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     moon.add(new THREE.Points(geometry,material));
     return {geometry,material,mare};
   });
+  const cometDotCount=20;
+  const cometGeometry=new THREE.BufferGeometry();
+  cometGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(cometDotCount*3),3));
+  const cometPointScale=new Float32Array(cometDotCount);
+  for (let index=0;index<cometDotCount;index++) {
+    cometPointScale[index]=0.35+1.0*(1-index/(cometDotCount-1));
+  }
+  cometGeometry.setAttribute('cometPointScale',new THREE.BufferAttribute(cometPointScale,1));
+  const cometMaterial=new THREE.PointsMaterial({
+    color:landColor,size:2.8,sizeAttenuation:false,map:dotTexture,alphaTest:0.12,
+    transparent:true,opacity:0.9,depthWrite:false
+  });
+  cometMaterial.onBeforeCompile=shader=>{
+    shader.vertexShader=shader.vertexShader
+      .replace('#include <common>','#include <common>\nattribute float cometPointScale;')
+      .replace('gl_PointSize = size;','gl_PointSize = size * cometPointScale;');
+  };
+  const cometTrail=new THREE.Points(cometGeometry,cometMaterial);
+  cometTrail.name='comet-trail';
+  cometTrail.visible=false;
+  canvas.dataset.cometVisible='false';
+  canvas.dataset.cometPointCount=String(cometDotCount);
+  scene.add(cometTrail);
   const updateMoonDots=sunDirection=>{
     const normal=new THREE.Vector3();
     for (const {geometry} of moonLayers) {
@@ -296,8 +307,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   const draw=()=>{
     globe.updateMatrixWorld(true);
     camera.updateMatrixWorld();
-    const center=moon.getWorldPosition(new THREE.Vector3());
-    moon.visible=!moonObscuresGlobe(center,camera);
+    canvas.dataset.moonVisible=String(moon.visible);
     renderer.render(scene,camera);
     projectMarkers();
   };
@@ -373,17 +383,11 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     oceanMaterial.color.set(cssColor('--muted','#888888'));
     landLayers.forEach(layer=>layer.material.color.set(cssColor('--ink','#151515')));
     moonSurfaceMaterial.color.set(cssColor('--paper','#fafaf8'));
+    cometMaterial.color.set(cssColor('--ink','#151515'));
     moonLayers.forEach(layer=>layer.material.color.set(layer.mare?
       cssColor('--ink','#151515'):cssColor('--muted','#888888')));
     draw();
   };
-  const clock=document.createElement('div');
-  clock.className='globe-simulation-clock';
-  clock.hidden=true;
-  const clockLabel=document.createElement('span');
-  const clockTime=document.createElement('time');
-  clock.append(clockLabel,clockTime);
-  svg.parentElement.append(clock);
   const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
   let idleTimer=0;
   let animationFrame=0;
@@ -393,15 +397,41 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   let animationStart=0;
   let rotationStart=0;
   let lastCelestialUpdate=0;
-  let lastClockUpdate=0;
-  let displayedTime=new Date();
-  const updateClock=date=>{
-    displayedTime=date;
-    clockLabel.textContent=globalThis.siteI18n.t('Simulated time (Moon accelerated)');
-    clockTime.dateTime=date.toISOString();
-    clockTime.textContent=new Intl.DateTimeFormat(globalThis.siteI18n.language,{
-      year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZoneName:'short'
-    }).format(date);
+  let nextCometAt=0;
+  let cometStartedAt=0;
+  let cometDirection=1;
+  let cometOffset=0;
+  let cometSlope=0;
+  const nextCometDelay=()=>45000+Math.random()*30000;
+  const updateComet=elapsed=>{
+    if (!cometStartedAt && elapsed>=nextCometAt) {
+      cometStartedAt=nextCometAt;
+      cometDirection=Math.random()<0.5?1:-1;
+      cometOffset=(Math.random()-0.5)*0.7;
+      cometSlope=(Math.random()-0.5)*0.3;
+    }
+    if (!cometStartedAt) return;
+    const progress=(elapsed-cometStartedAt)/4500;
+    if (progress>=1) {
+      cometTrail.visible=false;
+      canvas.dataset.cometVisible='false';
+      canvas.dataset.cometProgress='';
+      cometStartedAt=0;
+      nextCometAt=elapsed+nextCometDelay();
+      return;
+    }
+    cometTrail.visible=true;
+    canvas.dataset.cometVisible='true';
+    canvas.dataset.cometProgress=String(progress);
+    const headX=cometDirection===1?-2.15+progress*4.3:2.15-progress*4.3;
+    const positions=cometGeometry.attributes.position;
+    for (let index=0;index<cometDotCount;index++) {
+      const x=headX-cometDirection*index*0.028;
+      const along=Math.max(0,Math.min(1,(x+2.15)/4.3));
+      positions.setXYZ(index,x,cometOffset+(along-0.5)*cometSlope,
+        1.02+0.09*Math.sin(along*Math.PI));
+    }
+    positions.needsUpdate=true;
   };
   const animate=now=>{
     const runElapsed=now-animationStart;
@@ -414,10 +444,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     if (updateLighting) {
       lastCelestialUpdate=now;
     }
-    if (now-lastClockUpdate>=1000) {
-      updateClock(date);
-      lastClockUpdate=now;
-    }
+    updateComet(simulationElapsed);
     draw();
     animationFrame=requestAnimationFrame(animate);
   };
@@ -437,9 +464,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       animationStart=performance.now();
       rotationStart=globe.rotation.y;
       lastCelestialUpdate=0;
-      lastClockUpdate=0;
-      updateClock(new Date(simulationEpoch+simulationElapsed*1800));
-      clock.hidden=false;
+      if (!nextCometAt) nextCometAt=simulationElapsed+nextCometDelay();
       animationFrame=requestAnimationFrame(animate);
     },3000);
   };
@@ -449,15 +474,12 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   };
   const handleVisibility=()=>{
     stopSimulation();
-    if (document.hidden) clock.hidden=true;
     scheduleSimulation();
   };
   const handleMotionPreference=()=>{
     stopSimulation();
-    if (reducedMotion.matches) clock.hidden=true;
     scheduleSimulation();
   };
-  const handleLanguage=()=>updateClock(displayedTime);
   const zoomButtons=[...controls.querySelectorAll('[data-map-zoom]')];
   zoomButtons.forEach(button=>button.addEventListener('click',handleZoomButton));
   svg.addEventListener('wheel',handleWheel,{passive:false});
@@ -469,7 +491,6 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   svg.addEventListener('dragstart',handleDragStart,true);
   window.addEventListener('themechange',handleTheme);
   window.addEventListener('resize',resize);
-  window.addEventListener('languagechange',handleLanguage);
   document.addEventListener('pointerdown',handleActivity,true);
   document.addEventListener('pointermove',handleActivity,true);
   document.addEventListener('pointerup',handleActivity,true);
@@ -505,7 +526,6 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       svg.removeEventListener('dragstart',handleDragStart,true);
       window.removeEventListener('themechange',handleTheme);
       window.removeEventListener('resize',resize);
-      window.removeEventListener('languagechange',handleLanguage);
       document.removeEventListener('pointerdown',handleActivity,true);
       document.removeEventListener('pointermove',handleActivity,true);
       document.removeEventListener('pointerup',handleActivity,true);
@@ -514,7 +534,6 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       document.removeEventListener('keydown',handleActivity,true);
       document.removeEventListener('visibilitychange',handleVisibility);
       reducedMotion.removeEventListener('change',handleMotionPreference);
-      clock.remove();
       surface.geometry.dispose();
       surfaceMaterial.dispose();
       dotTexture.dispose();
