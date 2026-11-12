@@ -291,6 +291,12 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     canvas.dataset.cameraDistance=String(cameraDistance);
     zoomLevel.textContent=`${Math.round(zoom*100)}%`;
   };
+  const moonWorldPosition=new THREE.Vector3();
+  const moonProjection=new THREE.Vector3();
+  const cameraToMoon=new THREE.Vector3();
+  const moonSphere=new THREE.Sphere(new THREE.Vector3(),moonRadius);
+  const markerRay=new THREE.Ray(camera.position.clone(),new THREE.Vector3());
+  const moonIntersectionPoint=new THREE.Vector3();
   const projectMarkers=()=>{
     const bounds=svg.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
@@ -298,24 +304,28 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     const projection=places.map(place=>{
       const point=new THREE.Vector3(...surfacePoint(place.coordinates[1],place.coordinates[0],1.018));
       point.applyQuaternion(globe.quaternion);
+      markerRay.direction.copy(point).sub(camera.position).normalize();
+      const pointDepth=point.distanceToSquared(camera.position);
+      const moonIntersection=markerRay.intersectSphere(moonSphere,moonIntersectionPoint);
+      const occludedByMoon=moonIntersection!==null &&
+        moonIntersectionPoint.distanceToSquared(camera.position)<pointDepth;
       const front=point.z/1.018>1/cameraDistance;
       point.project(camera);
       return {
         place,
-        visible:front && point.z>=-1 && point.z<=1 && Math.abs(point.x)<=1.1 && Math.abs(point.y)<=1.1,
+        visible:front && !occludedByMoon && point.z>=-1 && point.z<=1 &&
+          Math.abs(point.x)<=1.1 && Math.abs(point.y)<=1.1,
         x:(point.x+1)*width/2,
         y:(1-point.y)*height/2
       };
     });
     onProject(projection,scale,zoom);
   };
-  const moonWorldPosition=new THREE.Vector3();
-  const moonProjection=new THREE.Vector3();
-  const cameraToMoon=new THREE.Vector3();
   const draw=()=>{
     globe.updateMatrixWorld(true);
     camera.updateMatrixWorld();
     moon.getWorldPosition(moonWorldPosition);
+    moonSphere.center.copy(moonWorldPosition);
     moonProjection.copy(moonWorldPosition).project(camera);
     cameraToMoon.copy(moonWorldPosition).sub(camera.position);
     const moonDepth=cameraToMoon.length();
