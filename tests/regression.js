@@ -1496,6 +1496,41 @@
       };
       assert(sample(-20,20)<sample(0,-30)*0.8,'The lunar albedo map lost its mare/highland contrast.');
     }],
+    ['3D Moon enters view during automatic playback without dragging',()=>fixture({globePlaces:true},async({view,document})=>{
+      const originalFrame=view.requestAnimationFrame;
+      const originalCancelFrame=view.cancelAnimationFrame;
+      const frames=[];
+      view.requestAnimationFrame=callback=>{frames.push(callback);return frames.length;};
+      view.cancelAnimationFrame=()=>{};
+      Object.defineProperty(document,'hidden',{value:false,configurable:true});
+      view.location.hash='/map?globe=1';
+      await waitFor(()=>document.querySelector('#world-map-globe')?.dataset.landLevel==='medium','3D globe');
+      const canvas=document.querySelector('#world-map-globe');
+      await waitFor(()=>frames.length,'automatic playback');
+      const base=view.performance.now();
+      let moonInViewAt=-1;
+      const positions=[];
+      for (let elapsed=0;elapsed<=15000;elapsed+=500) {
+        const frame=frames.shift();
+        assert(frame,'Automatic playback stopped before the Moon crossed the view.');
+        frame(base+elapsed);
+        const x=Number(canvas.dataset.moonScreenX);
+        const y=Number(canvas.dataset.moonScreenY);
+        const z=Number(canvas.dataset.moonScreenZ);
+        positions.push({elapsed,x,y,z,occluded:canvas.dataset.moonOccludedByEarth});
+        if (x>=0 && x<=1100 && y>=0 && y<=540 && z>=-1 && z<=1 &&
+          canvas.dataset.moonOccludedByEarth==='false') {
+          moonInViewAt=elapsed;
+          break;
+        }
+      }
+      view.requestAnimationFrame=originalFrame;
+      view.cancelAnimationFrame=originalCancelFrame;
+      const closestToView=positions.reduce((closest,position)=>
+        Math.abs(position.y-270)<Math.abs(closest.y-270)?position:closest);
+      assert(moonInViewAt>=0 && moonInViewAt<=5000,
+        `The Moon did not enter the view promptly: ${moonInViewAt<0?JSON.stringify(closestToView):moonInViewAt+'ms'}`);
+    })],
     ['3D automatic mode occasionally draws a dotted comet',()=>fixture({globePlaces:true},async({view,document})=>{
       const originalRandom=view.Math.random;
       const originalFrame=view.requestAnimationFrame;
@@ -1585,7 +1620,20 @@
       assert(marker.getAttribute('transform')!==original,'The Earth did not rotate during simulation.');
       const pausedMarker=marker.getAttribute('transform');
       const pausedPixels=renderedPixels();
-      document.dispatchEvent(new view.PointerEvent('pointermove',{
+      const outsidePointer=(target,type,x,y)=>target.dispatchEvent(new view.PointerEvent(type,{
+        pointerId:23,pointerType:'mouse',isPrimary:true,bubbles:true,cancelable:true,
+        clientX:x,clientY:y,button:0
+      }));
+      const pageRoot=document.documentElement;
+      outsidePointer(document.querySelector('.site-header'),'pointermove',5,5);
+      outsidePointer(document.body,'pointermove',5,view.innerHeight/2);
+      outsidePointer(document.querySelector('.site-footer'),'pointermove',5,view.innerHeight-5);
+      outsidePointer(pageRoot,'pointerdown',view.innerWidth-1,view.innerHeight/2);
+      outsidePointer(pageRoot,'pointermove',view.innerWidth-1,view.innerHeight/2+40);
+      outsidePointer(pageRoot,'pointerup',view.innerWidth-1,view.innerHeight/2+40);
+      document.body.dispatchEvent(new view.WheelEvent('wheel',{deltaY:120,bubbles:true,cancelable:true}));
+      assert(frames.size===1,'Activity outside the map stopped automatic playback.');
+      document.querySelector('#world-map').dispatchEvent(new view.PointerEvent('pointermove',{
         pointerId:23,pointerType:'mouse',isPrimary:true,bubbles:true,cancelable:true
       }));
       assert(frames.size===0,'Mouse movement did not pause the simulation.');
@@ -1650,7 +1698,6 @@
       const canvas=document.querySelector('#world-map-globe');
       const flatCanvas=document.querySelector('#world-map-dots');
       assert(!document.querySelector('.globe-simulation-clock'),'The accelerated simulation prompt is still visible.');
-      assert(canvas.dataset.moonVisible==='true','The Moon was hidden instead of being depth-tested against the globe.');
       assert(document.querySelector('.map-credit a[href="https://svs.gsfc.nasa.gov/4720/"]'),
         'The lunar imagery attribution is missing in globe mode.');
       assert(flatCanvas.hidden,'3D preview did not hide the flat-map canvas.');

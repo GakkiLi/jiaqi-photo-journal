@@ -5,8 +5,10 @@ const height = 540;
 const baseFov = 40;
 const cameraDistance = 3.15;
 const initialRotation = {x:0.53,y:-2.094};
-const moonDistance = 2.3;
-const moonRadius = 0.22;
+const celestialFrameCorrection = new THREE.Quaternion()
+  .setFromAxisAngle(new THREE.Vector3(1,0,0),-initialRotation.x);
+const moonDistance = 1.6;
+const moonRadius = 0.12;
 
 export function celestialDirections(date,moonDate=date) {
   const days=date.getTime()/86400000-10957.5;
@@ -258,9 +260,12 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   };
   const updateCelestialPositions=(date,moonDate=date,updateLighting=true)=>{
     const directions=celestialDirections(date,moonDate);
-    moon.position.copy(directions.moon).multiplyScalar(moonDistance);
-    moon.quaternion.copy(moonSurfaceOrientation(directions.moon,directions.moonPole));
-    if (updateLighting) updateMoonDots(directions.sun.clone().applyQuaternion(moon.quaternion.clone().invert()));
+    const sunDirection=directions.sun.clone().applyQuaternion(celestialFrameCorrection);
+    const moonDirection=directions.moon.clone().applyQuaternion(celestialFrameCorrection);
+    const moonPole=directions.moonPole.clone().applyQuaternion(celestialFrameCorrection);
+    moon.position.copy(moonDirection).multiplyScalar(moonDistance);
+    moon.quaternion.copy(moonSurfaceOrientation(moonDirection,moonPole));
+    if (updateLighting) updateMoonDots(sunDirection.applyQuaternion(moon.quaternion.clone().invert()));
   };
   updateCelestialPositions(new Date());
 
@@ -304,10 +309,25 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     });
     onProject(projection,scale,zoom);
   };
+  const moonWorldPosition=new THREE.Vector3();
+  const moonProjection=new THREE.Vector3();
+  const cameraToMoon=new THREE.Vector3();
   const draw=()=>{
     globe.updateMatrixWorld(true);
     camera.updateMatrixWorld();
-    canvas.dataset.moonVisible=String(moon.visible);
+    moon.getWorldPosition(moonWorldPosition);
+    moonProjection.copy(moonWorldPosition).project(camera);
+    cameraToMoon.copy(moonWorldPosition).sub(camera.position);
+    const moonDepth=cameraToMoon.length();
+    cameraToMoon.divideScalar(moonDepth);
+    const rayOriginProjection=camera.position.dot(cameraToMoon);
+    const earthIntersection=rayOriginProjection*rayOriginProjection-(cameraDistance*cameraDistance-1);
+    const earthSurfaceDepth=earthIntersection>=0?
+      -rayOriginProjection-Math.sqrt(earthIntersection):Infinity;
+    canvas.dataset.moonScreenX=String((moonProjection.x+1)*width/2);
+    canvas.dataset.moonScreenY=String((1-moonProjection.y)*height/2);
+    canvas.dataset.moonScreenZ=String(moonProjection.z);
+    canvas.dataset.moonOccludedByEarth=String(earthSurfaceDepth>=0 && earthSurfaceDepth<moonDepth-moonRadius);
     renderer.render(scene,camera);
     projectMarkers();
   };
@@ -491,11 +511,14 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   svg.addEventListener('dragstart',handleDragStart,true);
   window.addEventListener('themechange',handleTheme);
   window.addEventListener('resize',resize);
-  document.addEventListener('pointerdown',handleActivity,true);
-  document.addEventListener('pointermove',handleActivity,true);
-  document.addEventListener('pointerup',handleActivity,true);
-  document.addEventListener('pointercancel',handleActivity,true);
-  document.addEventListener('wheel',handleActivity,{capture:true,passive:true});
+  const activityTargets=[svg,controls];
+  for (const target of activityTargets) {
+    target.addEventListener('pointerdown',handleActivity,true);
+    target.addEventListener('pointerup',handleActivity,true);
+    target.addEventListener('pointercancel',handleActivity,true);
+    target.addEventListener('wheel',handleActivity,{passive:true});
+  }
+  svg.addEventListener('pointermove',handleActivity,true);
   document.addEventListener('keydown',handleActivity,true);
   document.addEventListener('visibilitychange',handleVisibility);
   reducedMotion.addEventListener('change',handleMotionPreference);
@@ -526,11 +549,13 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       svg.removeEventListener('dragstart',handleDragStart,true);
       window.removeEventListener('themechange',handleTheme);
       window.removeEventListener('resize',resize);
-      document.removeEventListener('pointerdown',handleActivity,true);
-      document.removeEventListener('pointermove',handleActivity,true);
-      document.removeEventListener('pointerup',handleActivity,true);
-      document.removeEventListener('pointercancel',handleActivity,true);
-      document.removeEventListener('wheel',handleActivity,true);
+      for (const target of activityTargets) {
+        target.removeEventListener('pointerdown',handleActivity,true);
+        target.removeEventListener('pointerup',handleActivity,true);
+        target.removeEventListener('pointercancel',handleActivity,true);
+        target.removeEventListener('wheel',handleActivity);
+      }
+      svg.removeEventListener('pointermove',handleActivity,true);
       document.removeEventListener('keydown',handleActivity,true);
       document.removeEventListener('visibilitychange',handleVisibility);
       reducedMotion.removeEventListener('change',handleMotionPreference);
