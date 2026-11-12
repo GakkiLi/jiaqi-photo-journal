@@ -1503,34 +1503,64 @@
       assert(moonObscuresGlobe(new THREE.Vector3(0,0,0.2),camera),'A partially foreground moon could cover Earth.');
       assert(!moonObscuresGlobe(new THREE.Vector3(2.3,0,0.1),camera),'Moon beside Earth was incorrectly hidden.');
     }],
-    ['3D globe idle simulation resumes real time on input',()=>fixture({globePlaces:true},async({view,document})=>{
+    ['3D globe idle simulation pauses and resumes continuously on input',()=>fixture({globePlaces:true},async({view,document})=>{
       view.location.hash='/map?globe=1';
       await waitFor(()=>document.querySelector('#world-map-globe')?.dataset.landLevel==='medium','3D globe');
       const clock=document.querySelector('.globe-simulation-clock');
       const time=clock.querySelector('time');
       const marker=document.querySelector('.map-marker[data-map-place="Shanghai, China"]');
+      const canvas=document.querySelector('#world-map-globe');
+      const gl=canvas.getContext('webgl2');
+      assert(gl,'The globe renderer is unavailable.');
+      const renderedPixels=()=>{
+        const pixels=new Uint8Array(canvas.width*canvas.height*4);
+        gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        return pixels;
+      };
       const original=marker.getAttribute('transform');
       assert(clock.hidden,'Simulation started immediately.');
-      await new Promise(resolve=>setTimeout(resolve,9000));
-      assert(clock.hidden,'Simulation started before ten seconds of inactivity.');
+      await new Promise(resolve=>setTimeout(resolve,2400));
+      assert(clock.hidden,'Simulation started before three seconds of inactivity.');
       await waitFor(()=>!clock.hidden && time.dateTime,'idle simulation');
       assert(clock.textContent.includes('Moon accelerated'),'The simulation did not disclose the accelerated Moon.');
-      const first=Date.parse(time.dateTime);
-      await waitFor(()=>Date.parse(time.dateTime)-first>=1800000,'accelerated simulated clock');
+      await waitFor(()=>Date.parse(time.dateTime)>Date.now()+60000,'accelerated simulated clock');
       assert(marker.getAttribute('transform')!==original,'The Earth did not rotate during simulation.');
+      const pausedTime=time.dateTime;
+      const pausedMarker=marker.getAttribute('transform');
+      const pausedPixels=renderedPixels();
+      document.dispatchEvent(new view.PointerEvent('pointermove',{
+        pointerId:23,pointerType:'mouse',isPrimary:true,bubbles:true,cancelable:true
+      }));
+      assert(!clock.hidden && time.dateTime===pausedTime,
+        'Mouse movement did not preserve the last simulated time.');
+      await new Promise(resolve=>setTimeout(resolve,500));
+      assert(time.dateTime===pausedTime && marker.getAttribute('transform')===pausedMarker,
+        'The simulated Earth-Moon system moved while paused.');
+      const stillPixels=renderedPixels();
+      assert(pausedPixels.every((pixel,index)=>pixel===stillPixels[index]),
+        'The globe changed visually while paused.');
+      await new Promise(resolve=>setTimeout(resolve,2400));
+      assert(time.dateTime===pausedTime,'The simulation resumed before three seconds of inactivity.');
+      await waitFor(()=>Date.parse(time.dateTime)>Date.parse(pausedTime),'continuous simulation resume');
+      assert(Math.abs(Date.parse(time.dateTime)-Date.parse(pausedTime))<3600000,
+        'The simulation jumped instead of resuming from the paused time.');
       document.querySelector('#world-map').dispatchEvent(new view.PointerEvent('pointerdown',{
         pointerId:23,pointerType:'mouse',isPrimary:true,button:0,bubbles:true,cancelable:true
       }));
-      assert(clock.hidden && Math.abs(Date.parse(time.dateTime)-Date.now())<5000,
-        'Input did not stop the simulation and restore real time.');
+      const lastSimulatedTime=time.dateTime;
+      assert(!clock.hidden && Math.abs(Date.parse(lastSimulatedTime)-Date.now())>60000,
+        'Input did not retain the simulated time.');
       document.querySelector('#world-map').dispatchEvent(new view.PointerEvent('pointerup',{
         pointerId:23,pointerType:'mouse',isPrimary:true,button:0,bubbles:true,cancelable:true
       }));
-      await waitFor(()=>!clock.hidden,'simulation restart after inactivity');
+      await new Promise(resolve=>setTimeout(resolve,3100));
+      assert(Date.parse(time.dateTime)>Date.parse(lastSimulatedTime),
+        'The simulation did not continue after a second idle period.');
+      const hiddenTime=time.dateTime;
       Object.defineProperty(document,'hidden',{value:true,configurable:true});
       document.dispatchEvent(new view.Event('visibilitychange'));
-      assert(clock.hidden && Math.abs(Date.parse(time.dateTime)-Date.now())<5000,
-        'Hiding the page did not stop the simulation and restore real time.');
+      assert(clock.hidden && time.dateTime===hiddenTime,
+        'Hiding the page did not pause the simulation.');
       delete document.hidden;
       view.location.hash='/map?globe=0';
       await waitFor(()=>!document.querySelector('.globe-simulation-clock'),'simulation cleanup');
@@ -1538,7 +1568,7 @@
     ['3D globe respects reduced motion',()=>fixture({globePlaces:true,reducedMotion:true},async({view,document})=>{
       view.location.hash='/map?globe=1';
       await waitFor(()=>document.querySelector('#world-map-globe')?.dataset.landLevel==='medium','3D globe');
-      await new Promise(resolve=>setTimeout(resolve,10500));
+      await new Promise(resolve=>setTimeout(resolve,3500));
       assert(document.querySelector('.globe-simulation-clock').hidden,'Reduced motion did not prevent automatic simulation.');
     })],
     ['3D globe opens by default and supports rotation, zoom and mode switching',()=>fixture({globePlaces:true},async({view,document})=>{

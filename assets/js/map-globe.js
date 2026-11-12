@@ -387,7 +387,9 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
   let idleTimer=0;
   let animationFrame=0;
-  let simulationStart=0;
+  let simulationEpoch=0;
+  let simulationElapsed=0;
+  let animationElapsed=0;
   let animationStart=0;
   let rotationStart=0;
   let lastCelestialUpdate=0;
@@ -402,10 +404,11 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     }).format(date);
   };
   const animate=now=>{
-    const elapsed=now-animationStart;
-    const date=new Date(simulationStart+elapsed*1800);
-    globe.rotation.y=rotationStart+elapsed*1800/86400000*2*Math.PI*1.00273790935;
-    const moonDate=new Date(simulationStart+elapsed*1800*10);
+    const runElapsed=now-animationStart;
+    simulationElapsed=animationElapsed+runElapsed;
+    const date=new Date(simulationEpoch+simulationElapsed*1800);
+    globe.rotation.y=rotationStart+runElapsed*1800/86400000*2*Math.PI*1.00273790935;
+    const moonDate=new Date(simulationEpoch+simulationElapsed*1800*10);
     const updateLighting=now-lastCelestialUpdate>=200;
     updateCelestialPositions(date,moonDate,updateLighting);
     if (updateLighting) {
@@ -422,26 +425,23 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     if (!animationFrame) return;
     cancelAnimationFrame(animationFrame);
     animationFrame=0;
-    clock.hidden=true;
-    const now=new Date();
-    updateCelestialPositions(now);
-    updateClock(now);
-    draw();
+    animationElapsed=simulationElapsed;
   };
   const scheduleSimulation=()=>{
     clearTimeout(idleTimer);
     if (document.hidden || reducedMotion.matches) return;
     idleTimer=setTimeout(()=>{
       if (drag || document.hidden || reducedMotion.matches) return;
-      simulationStart=Date.now();
+      if (!simulationEpoch) simulationEpoch=Date.now();
+      animationElapsed=simulationElapsed;
       animationStart=performance.now();
       rotationStart=globe.rotation.y;
       lastCelestialUpdate=0;
       lastClockUpdate=0;
-      updateClock(new Date(simulationStart));
+      updateClock(new Date(simulationEpoch+simulationElapsed*1800));
       clock.hidden=false;
       animationFrame=requestAnimationFrame(animate);
-    },10000);
+    },3000);
   };
   const handleActivity=()=>{
     stopSimulation();
@@ -449,10 +449,12 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   };
   const handleVisibility=()=>{
     stopSimulation();
+    if (document.hidden) clock.hidden=true;
     scheduleSimulation();
   };
   const handleMotionPreference=()=>{
     stopSimulation();
+    if (reducedMotion.matches) clock.hidden=true;
     scheduleSimulation();
   };
   const handleLanguage=()=>updateClock(displayedTime);
