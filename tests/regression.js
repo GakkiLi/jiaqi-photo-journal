@@ -19,7 +19,9 @@
     globalThis.regressionState = state;
     const nativeMatchMedia=globalThis.matchMedia.bind(globalThis);
     globalThis.matchMedia=query=>query==='(display-mode: standalone)'?
-      {matches:Boolean(options.standalone),addEventListener:()=>{}}:nativeMatchMedia(query);
+      {matches:Boolean(options.standalone),addEventListener:()=>{}}:
+      query==='(prefers-reduced-motion: reduce)'?
+        {matches:Boolean(options.reducedMotion),addEventListener:()=>{},removeEventListener:()=>{}}:nativeMatchMedia(query);
     Object.defineProperty(navigator,'standalone',{value:Boolean(options.standalone),configurable:true});
     Object.defineProperty(navigator,'onLine',{get:()=>!state.offline,configurable:true});
     state.errors=[];
@@ -1292,7 +1294,7 @@
       assert(svg.getAttribute('viewBox')===bounds,'Unchanged country data reset zoom.');
     })],
     ['Map interaction links pointer and keyboard highlights without changing navigation or zoom',()=>fixture({countryPlaces:true},async({view,document,state})=>{
-      view.location.hash='/map';
+      view.location.hash='/map?globe=0';
       await waitFor(()=>document.querySelectorAll('.map-marker').length===16,'linked map markers');
       const list=document.querySelector('.map-place-link');
       const marker=[...document.querySelectorAll('.map-marker')].find(node=>node.dataset.mapPlace===list.dataset.mapPlace);
@@ -1330,7 +1332,7 @@
       list.dispatchEvent(new view.PointerEvent('pointerenter',{pointerType:'touch'}));
       assert(!marker.classList.contains('is-linked'),'A touch hover left a sticky highlight.');
       assert(list.getAttribute('href')===href && marker.getAttribute('href')===href,'Highlighting changed exact location links.');
-      assert(svg.getAttribute('viewBox')===bounds && view.location.hash==='#/map','Highlighting changed map navigation or zoom.');
+      assert(svg.getAttribute('viewBox')===bounds && view.location.hash==='#/map?globe=0','Highlighting changed map navigation or zoom.');
       const previous=state.reads;
       enter(list);
       view.dispatchEvent(new view.Event('online'));
@@ -1361,7 +1363,7 @@
       assert(Math.hypot(kyotoX-hiroshimaX,kyotoY-hiroshimaY)>=32,'Nearby marker avatars overlap.');
     })],
     ['Map shutter replaces only the avatar at its original size and animates once on click before navigation',()=>fixture({},async({view,document})=>{
-      view.location.hash='/map';
+      view.location.hash='/map?globe=0';
       await waitFor(()=>document.querySelector('.map-marker-logo'));
       const marker=document.querySelector('.map-marker');
       const icon=marker.querySelector('.map-marker-logo');
@@ -1424,7 +1426,7 @@
         marker.dispatchEvent(new view.PointerEvent('pointerenter',{pointerType:'mouse'}));
         marker.dispatchEvent(new view.FocusEvent('focus'));
         assert(!nextFrame && !finish && blade.getAttribute('d')===initial,'Hover or focus animated the shutter.');
-        marker.setAttribute('href','#/map');
+        marker.setAttribute('href','#/map?globe=0');
         marker.dispatchEvent(new view.MouseEvent('click',{bubbles:true,cancelable:true}));
         assert(finish && !nextFrame && blade.getAttribute('d')!==initial,'Reduced-motion click has no feedback.');
         marker.dispatchEvent(new view.MouseEvent('click',{bubbles:true,cancelable:true}));
@@ -1439,12 +1441,12 @@
         assert(!nextFrame,'Modified click started an animation.');
         const click=new view.MouseEvent('click',{bubbles:true,cancelable:true});
         marker.dispatchEvent(click);
-        assert(click.defaultPrevented && frames===1 && view.location.hash==='#/map','Click did not wait for the shutter animation.');
+        assert(click.defaultPrevented && frames===1 && view.location.hash==='#/map?globe=0','Click did not wait for the shutter animation.');
         marker.dispatchEvent(new view.MouseEvent('click',{bubbles:true,cancelable:true}));
         assert(frames===1,'Repeated click restarted the animation.');
         nextFrame(1000);
         nextFrame(1140);
-        assert(blade.getAttribute('d')!==initial && view.location.hash==='#/map','Click did not close the shutter before navigation.');
+        assert(blade.getAttribute('d')!==initial && view.location.hash==='#/map?globe=0','Click did not close the shutter before navigation.');
         nextFrame(1300);
         assert(blade.getAttribute('d')===initial && view.location.hash===href,'Shutter did not reopen and follow the original place link.');
       } finally {
@@ -1454,14 +1456,101 @@
         marker.setAttribute('href',href);
       }
     })],
-    ['3D globe preview renders at the map size and supports rotation and zoom',()=>fixture({globePlaces:true},async({view,document})=>{
+    ['3D moon follows lunar phases and avoids covering the globe',async()=>{
+      const {celestialDirections,moonSurfaceOrientation,loadMoonAlbedo,moonObscuresGlobe}=await import(new URL('assets/js/map-globe.js',root));
+      const THREE=await import(new URL('vendor/three.module.js',root));
+      const illumination=date=>{
+        const {sun,moon}=celestialDirections(new Date(date));
+        return (1-sun.dot(moon))/2;
+      };
+      assert(illumination('2026-11-09T07:02:00Z')<0.01,'The reference new moon is not dark.');
+      assert(illumination('2026-11-24T14:53:00Z')>0.99,'The reference full moon is not illuminated.');
+      const earlier=celestialDirections(new Date('2026-11-12T00:00:00Z'));
+      const later=celestialDirections(new Date('2026-11-12T06:00:00Z'));
+      assert(Math.abs(earlier.sun.dot(later.sun))<0.2 && earlier.moon.distanceTo(later.moon)>1,
+        'Celestial positions did not follow Earth rotation.');
+      const start=new Date('2026-11-12T00:00:00Z');
+      const earthTime=new Date(start.getTime()+5*3600000);
+      const moonTime=new Date(start.getTime()+50*3600000);
+      const accelerated=celestialDirections(earthTime,moonTime);
+      const ordinary=celestialDirections(earthTime);
+      const spin=THREE.MathUtils.degToRad(360.9856235*5/24);
+      const acceleratedInSpace=accelerated.moon.clone().applyAxisAngle(new THREE.Vector3(0,1,0),spin);
+      const normalInSpace=ordinary.moon.clone().applyAxisAngle(new THREE.Vector3(0,1,0),spin);
+      assert(accelerated.sun.distanceTo(ordinary.sun)<1e-10 &&
+        earlier.moon.angleTo(acceleratedInSpace)>THREE.MathUtils.degToRad(20) &&
+        earlier.moon.angleTo(normalInSpace)<THREE.MathUtils.degToRad(4),
+        'The separately accelerated Moon did not move visibly while keeping the Sun on Earth time.');
+      for (const directions of [earlier,later]) {
+        const rotation=moonSurfaceOrientation(directions.moon,directions.moonPole);
+        const nearSide=new THREE.Vector3(0,0,1).applyQuaternion(rotation);
+        const north=new THREE.Vector3(0,1,0).applyQuaternion(rotation);
+        assert(nearSide.dot(directions.moon)<-0.9999 && north.dot(directions.moonPole)>0.98,
+          'The Moon near side and north pole do not follow the Earth-Moon orientation.');
+      }
+      const albedo=await loadMoonAlbedo();
+      const sample=(longitude,latitude)=>{
+        const x=Math.floor((longitude+180)/360*albedo.width);
+        const y=Math.floor((90-latitude)/180*albedo.height);
+        return albedo.pixels[(y*albedo.width+x)*4];
+      };
+      assert(sample(-20,20)<sample(0,-30)*0.8,'The lunar albedo map lost its mare/highland contrast.');
+      const camera=new THREE.PerspectiveCamera(40,1100/540,0.1,30);
+      camera.position.set(0,0,3.15);
+      camera.updateMatrixWorld();
+      assert(moonObscuresGlobe(new THREE.Vector3(0,0,2.3),camera),'Foreground moon was not hidden over Earth.');
+      assert(!moonObscuresGlobe(new THREE.Vector3(0,0,-2.3),camera),'Background moon should be occluded naturally.');
+      assert(moonObscuresGlobe(new THREE.Vector3(0,0,0.2),camera),'A partially foreground moon could cover Earth.');
+      assert(!moonObscuresGlobe(new THREE.Vector3(2.3,0,0.1),camera),'Moon beside Earth was incorrectly hidden.');
+    }],
+    ['3D globe idle simulation resumes real time on input',()=>fixture({globePlaces:true},async({view,document})=>{
       view.location.hash='/map?globe=1';
+      await waitFor(()=>document.querySelector('#world-map-globe')?.dataset.landLevel==='medium','3D globe');
+      const clock=document.querySelector('.globe-simulation-clock');
+      const time=clock.querySelector('time');
+      const marker=document.querySelector('.map-marker[data-map-place="Shanghai, China"]');
+      const original=marker.getAttribute('transform');
+      assert(clock.hidden,'Simulation started immediately.');
+      await new Promise(resolve=>setTimeout(resolve,9000));
+      assert(clock.hidden,'Simulation started before ten seconds of inactivity.');
+      await waitFor(()=>!clock.hidden && time.dateTime,'idle simulation');
+      assert(clock.textContent.includes('Moon accelerated'),'The simulation did not disclose the accelerated Moon.');
+      const first=Date.parse(time.dateTime);
+      await waitFor(()=>Date.parse(time.dateTime)-first>=1800000,'accelerated simulated clock');
+      assert(marker.getAttribute('transform')!==original,'The Earth did not rotate during simulation.');
+      document.querySelector('#world-map').dispatchEvent(new view.PointerEvent('pointerdown',{
+        pointerId:23,pointerType:'mouse',isPrimary:true,button:0,bubbles:true,cancelable:true
+      }));
+      assert(clock.hidden && Math.abs(Date.parse(time.dateTime)-Date.now())<5000,
+        'Input did not stop the simulation and restore real time.');
+      document.querySelector('#world-map').dispatchEvent(new view.PointerEvent('pointerup',{
+        pointerId:23,pointerType:'mouse',isPrimary:true,button:0,bubbles:true,cancelable:true
+      }));
+      await waitFor(()=>!clock.hidden,'simulation restart after inactivity');
+      Object.defineProperty(document,'hidden',{value:true,configurable:true});
+      document.dispatchEvent(new view.Event('visibilitychange'));
+      assert(clock.hidden && Math.abs(Date.parse(time.dateTime)-Date.now())<5000,
+        'Hiding the page did not stop the simulation and restore real time.');
+      delete document.hidden;
+      view.location.hash='/map?globe=0';
+      await waitFor(()=>!document.querySelector('.globe-simulation-clock'),'simulation cleanup');
+    })],
+    ['3D globe respects reduced motion',()=>fixture({globePlaces:true,reducedMotion:true},async({view,document})=>{
+      view.location.hash='/map?globe=1';
+      await waitFor(()=>document.querySelector('#world-map-globe')?.dataset.landLevel==='medium','3D globe');
+      await new Promise(resolve=>setTimeout(resolve,10500));
+      assert(document.querySelector('.globe-simulation-clock').hidden,'Reduced motion did not prevent automatic simulation.');
+    })],
+    ['3D globe opens by default and supports rotation, zoom and mode switching',()=>fixture({globePlaces:true},async({view,document})=>{
+      view.location.hash='/map';
       await waitFor(()=>document.querySelector('.map-marker[data-map-place="Shanghai, China"]') &&
         document.querySelector('#world-map-globe') && !document.querySelector('#world-map-globe').hidden &&
         document.querySelector('#world-map-globe').width>500,'3D globe render');
       const svg=document.querySelector('#world-map');
       const canvas=document.querySelector('#world-map-globe');
       const flatCanvas=document.querySelector('#world-map-dots');
+      assert(document.querySelector('.map-credit a[href="https://svs.gsfc.nasa.gov/4720/"]'),
+        'The lunar imagery attribution is missing in globe mode.');
       assert(flatCanvas.hidden,'3D preview did not hide the flat-map canvas.');
       const svgBounds=svg.getBoundingClientRect();
       const globeBounds=canvas.getBoundingClientRect();
@@ -1542,10 +1631,12 @@
       pointer('pointerup',x+45,y+16);
       assert(marker.getAttribute('transform')!==original,'Dragging the globe did not rotate its locations.');
       const mapLink=document.querySelector('[data-nav="map"]');
+      const globeWrap=svg.parentElement;
       const globeHash=mapLink.getAttribute('href');
-      assert(globeHash==='#/map?globe=1','The Map navigation link dropped the local globe mode.');
+      assert(globeHash==='#/map','The Map navigation link dropped the default globe mode.');
       view.location.hash=marker.getAttribute('href');
       await waitFor(()=>document.querySelector('#photo-grid'),'marker destination');
+      assert(!globeWrap.querySelector('.globe-simulation-clock'),'Leaving the map did not dispose the globe.');
       assert(mapLink.getAttribute('href')===globeHash,'Leaving the globe reset the Map navigation target.');
       view.location.hash=globeHash;
       await waitFor(()=>document.querySelector('#world-map-globe') && !document.querySelector('#world-map-globe').hidden &&
@@ -1556,18 +1647,30 @@
       assert(modeToggle.querySelector('svg').getAttribute('data-lucide')==='map','3D mode toggle icon is incorrect.');
       assert(document.querySelectorAll('.map-controls [data-map-zoom]').length===3,'Right-side map controls changed.');
       modeToggle.click();
-      await waitFor(()=>view.location.hash==='#/map' && document.querySelector('#world-map-dots') &&
+      await waitFor(()=>view.location.hash==='#/map?globe=0' && document.querySelector('#world-map-dots') &&
         !document.querySelector('#world-map-dots').hidden,'flat-map toggle');
+      assert(!document.querySelector('.map-credit a[href="https://svs.gsfc.nasa.gov/4720/"]'),
+        'The lunar imagery attribution remained in flat mode.');
       const flatToggle=document.querySelector('[data-map-mode-toggle]');
       assert(flatToggle.dataset.mapMode==='globe' && flatToggle.title==='Switch to 3D globe','Flat mode does not offer a labelled globe toggle.');
       assert(flatToggle.querySelector('svg').getAttribute('data-lucide')==='orbit','Flat-map toggle repeats the language globe icon.');
       assert(document.querySelectorAll('.map-controls [data-map-zoom]').length===3,'Right-side map controls changed after switching.');
-      flatToggle.click();
-      await waitFor(()=>view.location.hash==='#/map?globe=1' && document.querySelector('#world-map-globe') &&
+      assert(mapLink.getAttribute('href')==='#/map?globe=0','The Map navigation link dropped the flat mode.');
+      view.location.hash='/about';
+      await waitFor(()=>document.querySelector('#contact'),'flat-map leave navigation');
+      assert(mapLink.getAttribute('href')==='#/map?globe=0','Leaving the flat map reset the navigation target.');
+      view.location.hash=mapLink.getAttribute('href');
+      await waitFor(()=>document.querySelector('[data-map-mode-toggle]')?.dataset.mapMode==='globe','flat-map return navigation');
+      document.querySelector('[data-map-mode-toggle]').click();
+      await waitFor(()=>view.location.hash==='#/map' && document.querySelector('#world-map-globe') &&
         !document.querySelector('#world-map-globe').hidden,'globe toggle');
+      view.location.hash='/map?globe=1';
+      await waitFor(()=>mapLink.getAttribute('href')==='#/map?globe=1' &&
+        document.querySelector('#world-map-globe')?.dataset.landLevel==='medium','legacy globe link');
+      assert(mapLink.getAttribute('href')==='#/map?globe=1','The legacy globe link did not preserve its navigation target.');
     })],
     ['Land-only map keeps oceans transparent, theme colors correct and dimensions stable',()=>fixture({cachedMapBackground:true},async({view,document,state})=>{
-      view.location.hash='/map';
+      view.location.hash='/map?globe=0';
       await waitFor(()=>document.querySelector('.map-marker'));
       const svg=document.querySelector('#world-map');
       const canvas=document.querySelector('#world-map-dots');
@@ -1635,11 +1738,11 @@
     })],
     ['Map dependencies load on demand and topology failures can be retried',()=>fixture({topologyFailures:1},async({view,document,state})=>{
       assert(!document.querySelector('script[src*="d3-"]'),'Homepage loaded map scripts.');
-      view.location.hash='/map';
+      view.location.hash='/map?globe=0';
       await waitFor(()=>document.querySelector('.map-error'));
       view.location.hash='/about';
       await waitFor(()=>document.querySelector('#contact'));
-      view.location.hash='/map';
+      view.location.hash='/map?globe=0';
       await waitFor(()=>document.querySelector('.map-marker'));
       assert(state.topologyReads===2,'Failed topology remained cached.');
       assert(document.querySelectorAll('script[src*="d3-"]').length===3,'Map scripts were duplicated.');

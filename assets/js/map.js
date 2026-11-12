@@ -238,6 +238,7 @@
     }
     return new Map(arranged.map(point=>[point.point,{x:point.x,y:point.y}]));
   }
+  const isGlobeMode=()=>new URLSearchParams(location.hash.split('?')[1] || '').get('globe')!=='0';
   function installMapModeToggle(svg) {
     const mapWrap=svg.parentElement;
     let button=mapWrap.querySelector('[data-map-mode-toggle]');
@@ -247,19 +248,19 @@
       button.className='map-mode-toggle';
       button.dataset.mapModeToggle='';
       button.addEventListener('click',()=>{
-        location.hash=button.dataset.mapMode==='globe'?'/map?globe=1':'/map';
+        location.hash=button.dataset.mapMode==='globe'?'/map':'/map?globe=0';
       });
       mapWrap.prepend(button);
     }
-    const globePreview=new URLSearchParams(location.hash.split('?')[1] || '').get('globe')==='1';
-    const nextMode=globePreview?'flat':'globe';
-    const label=globePreview?'Switch to flat map':'Switch to 3D globe';
+    const globeMode=isGlobeMode();
+    const nextMode=globeMode?'flat':'globe';
+    const label=globeMode?'Switch to flat map':'Switch to 3D globe';
     button.dataset.mapMode=nextMode;
     button.dataset.i18nTitle=label;
     button.dataset.i18nAriaLabel=label;
     button.setAttribute('aria-label',label);
     button.title=label;
-    button.innerHTML=`<i data-lucide="${globePreview?'map':'orbit'}" aria-hidden="true"></i>`;
+    button.innerHTML=`<i data-lucide="${globeMode?'map':'orbit'}" aria-hidden="true"></i>`;
     globalThis.lucide?.createIcons();
   }
   async function renderGlobe(svg,empty,locations,locationHref,land,currentRender) {
@@ -313,7 +314,8 @@
     }
     flatCanvas.hidden=true;
     globeCanvas.hidden=false;
-    const {mountGlobe}=await import(new URL('assets/js/map-globe.js?v=globe-medium-fade-1',document.baseURI));
+    const {mountGlobe,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js?v=moon-preview-12',document.baseURI));
+    const moonAlbedo=await loadMoonAlbedo();
     if (currentRender!==renderId || !svg.isConnected) return;
     const controls=mapWrap.querySelector('.map-controls');
     const zoomLevel=controls.querySelector('#map-zoom-level');
@@ -325,6 +327,7 @@
       d3,
       controls,
       zoomLevel,
+      moonAlbedo,
       onProject:(projected,scale,zoom)=>{
         const byPlace=new Map(projected.map(point=>[point.place,point]));
         const dense=zoom>=8;
@@ -359,7 +362,16 @@
           .attr('width',markerSize/scale).attr('height',markerSize/scale);
       }
     });
-    activeGlobeCleanup=controller.dispose;
+    const moonCredit=document.createElement('span');
+    const moonCreditLink=document.createElement('a');
+    moonCreditLink.href='https://svs.gsfc.nasa.gov/4720/';
+    moonCreditLink.textContent='NASA / LRO';
+    moonCredit.append(' · ',moonCreditLink);
+    mapWrap.parentElement.querySelector('.map-credit').append(moonCredit);
+    activeGlobeCleanup=()=>{
+      controller.dispose();
+      moonCredit.remove();
+    };
     redrawActiveMap=controller.redraw;
     mapResizeObserver=new ResizeObserver(controller.resize);
     mapResizeObserver.observe(svg);
@@ -678,12 +690,16 @@
     svg.addEventListener('pointercancel',endDrag);
     return callback=>{onView=callback;onView(zoom,view);};
   }
-  async function render(svg,empty,photos,locationHref) {
-    const currentRender = ++renderId;
+  function dispose() {
+    ++renderId;
     mapResizeObserver?.disconnect();
     activeGlobeCleanup();
     activeGlobeCleanup=()=>{};
     redrawActiveMap=()=>{};
+  }
+  async function render(svg,empty,photos,locationHref) {
+    dispose();
+    const currentRender = renderId;
     installMapModeToggle(svg);
     const locations = new Map();
     for (const photo of photos) {
@@ -700,7 +716,7 @@
     try {
       const topology = await loadTopology();
       if (currentRender !== renderId || !svg.isConnected) return;
-      if (new URLSearchParams(location.hash.split('?')[1] || '').get('globe')==='1') {
+      if (isGlobeMode()) {
         const globeLand=topojson.merge(topology,topology.objects.countries.geometries);
         await renderGlobe(svg,empty,locations,locationHref,globeLand,currentRender);
         return;
@@ -826,5 +842,5 @@
     }
   }
   window.addEventListener('themechange',()=>redrawActiveMap());
-  window.siteMap = {render,searchLocations,locationPreview,validCoordinates};
+  window.siteMap = {render,dispose,searchLocations,locationPreview,validCoordinates};
 })();
