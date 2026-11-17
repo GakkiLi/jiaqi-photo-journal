@@ -1,47 +1,21 @@
 (() => {
-  const defaults=[
-    {name:'Shanghai',coordinates:[31.2304,121.4737]},
-    {name:'Hangzhou',coordinates:[30.2741,120.1551]},
-    {name:'Arashiyama',coordinates:[35.0094,135.6668]},
-    {name:'Osaka',coordinates:[34.6937,135.5023]},
-    {name:'Kyoto',coordinates:[35.0116,135.7681]},
-    {name:'Nice',coordinates:[43.7102,7.262]},
-    {name:'Compiegne',coordinates:[49.4179,2.8261]}
-  ];
-  const hiddenPlacesKey='jiaqi-photo-journal.hidden-saved-places.v1';
-  const defaultNames=new Set(defaults.map(place=>place.name));
+  const excludedSavedPlaceNames=new Set(['Shanghai','Hangzhou','Arashiyama','Osaka','Kyoto','Nice','Compiegne']);
   const translate=text=>globalThis.siteI18n?siteI18n.t(text):text;
-  function hiddenPlaces() {
-    try {
-      const saved=localStorage.getItem(hiddenPlacesKey);
-      if (!saved) return new Set();
-      const names=JSON.parse(saved);
-      if (!Array.isArray(names) || names.some(name=>typeof name!=='string')) {
-        throw new Error('Saved-place exclusions are invalid.');
-      }
-      return new Set(names);
-    } catch (error) {
-      console.warn('Saved-place exclusions could not be loaded:',error);
-      return new Set();
-    }
-  }
   function markup(photo={},records=[]) {
     const coordinates=[photo.location_latitude,photo.location_longitude];
     const confirmed=siteMap.validCoordinates(coordinates);
-    const common=new Map(defaults.map(place=>[place.name,place]));
+    const common=new Map();
     for (const record of records) {
       const point=[record.location_latitude,record.location_longitude];
-      if (record.location && record.location_status==='confirmed' && siteMap.validCoordinates(point)) {
-        common.set(record.location,{name:record.location,coordinates:point,removable:!defaultNames.has(record.location)});
+      if (record.location && !excludedSavedPlaceNames.has(record.location) &&
+        record.location_status==='confirmed' && siteMap.validCoordinates(point)) {
+        common.set(record.location,{name:record.location,coordinates:point});
       }
     }
-    const hidden=hiddenPlaces();
-    const places=[...common.values()].filter(place=>!hidden.has(place.name) || defaultNames.has(place.name));
     return `<fieldset class="location-picker">
       <legend>Location</legend>
       <label>Place name<input name="location" maxlength="80" autocomplete="off" value="${escapeHTML(photo.location || '')}"></label>
-      <label>Saved places<select class="location-saved"><option value="">Choose a place</option>${places.map(place=>`<option data-place-name="${escapeHTML(place.name)}" data-removable="${place.removable?'true':'false'}" value="${escapeHTML(JSON.stringify(place))}">${escapeHTML(place.name)}</option>`).join('')}</select></label>
-      <button class="button button-outline location-delete" type="button" data-i18n="Remove saved place" disabled>Remove saved place</button>
+      <label>Saved places<select class="location-saved"><option value="">Choose a place</option>${[...common.values()].map(place=>`<option value="${escapeHTML(JSON.stringify(place))}">${escapeHTML(place.name)}</option>`).join('')}</select></label>
       <button class="button button-outline location-search" type="button">Search locations</button>
       <div class="location-results" aria-label="Location candidates"></div>
       <p class="location-status" role="status">${confirmed?'Location confirmed':photo.location?'Location not confirmed':'No location selected'}</p>
@@ -66,7 +40,6 @@
       const latitude=picker.querySelector('[name="location_latitude"]');
       const longitude=picker.querySelector('[name="location_longitude"]');
       const savedSelect=picker.querySelector('.location-saved');
-      const deleteButton=picker.querySelector('.location-delete');
       const state={timer:null,controller:null,updatePreview:()=>{}};
       const say=text=>{status.textContent=translate(text);};
       const invalidate=()=>{
@@ -127,7 +100,6 @@
       input.addEventListener('input',()=>{
         invalidate();
         savedSelect.value='';
-        deleteButton.disabled=true;
         say(input.value?'Location not confirmed':'No location selected');
         if (input.value.trim().length>=2) state.timer=setTimeout(search,600);
       });
@@ -137,45 +109,12 @@
       picker.querySelector('.location-search').addEventListener('click',search);
       savedSelect.addEventListener('change',event=>{
         if (!event.target.value) return;
-        const option=event.target.selectedOptions[0];
         const place=JSON.parse(event.target.value);
-        deleteButton.disabled=option.dataset.removable!=='true';
         select(place.coordinates,place.name);
-      });
-      deleteButton.addEventListener('click',()=>{
-        const option=savedSelect.selectedOptions[0];
-        if (!option || option.dataset.removable!=='true') return;
-        const name=option.dataset.placeName;
-        const first=translate('Remove “{place}” from Saved places on this device? Existing photo locations will not change.')
-          .replace('{place}',()=>name);
-        if (!confirm(first)) return;
-        const second=translate('Confirm removal of “{place}” from Saved places? Photo data and the map will remain unchanged.')
-          .replace('{place}',()=>name);
-        if (!confirm(second)) return;
-        try {
-          const hidden=hiddenPlaces();
-          hidden.add(name);
-          localStorage.setItem(hiddenPlacesKey,JSON.stringify([...hidden]));
-        } catch (error) {
-          console.error('Saved place could not be removed:',error);
-          say('This saved place could not be removed. Check browser storage and try again.');
-          return;
-        }
-        document.querySelectorAll('.location-saved').forEach(selectElement=>{
-          for (const savedOption of [...selectElement.options]) {
-            if (savedOption.dataset.placeName===name && savedOption.dataset.removable==='true') savedOption.remove();
-          }
-          if (selectElement.selectedOptions[0]?.dataset.placeName===name) selectElement.value='';
-          const currentOption=selectElement.selectedOptions[0];
-          selectElement.closest('.location-picker').querySelector('.location-delete').disabled=
-            currentOption?.dataset.removable!=='true';
-        });
-        say('Saved-place suggestion removed. Existing photo locations were not changed.');
       });
       picker.querySelector('.location-clear').addEventListener('click',()=>{
         invalidate();
         savedSelect.value='';
-        deleteButton.disabled=true;
         say('Location not confirmed');
       });
       picker.querySelector('.location-set').addEventListener('click',()=>{

@@ -49,8 +49,8 @@
       {id:'test-second',title:'Second photo',category:'nature',tags:['Nature'],location:'',taken_on:null,bundled_filename:'L1000011.jpg',published:true,sort_order:20},
       {id:'test-draft',title:'Private draft',category:'life',tags:[],location:'',taken_on:null,bundled_filename:'L1000014.jpg',published:false,sort_order:30}
     ].map(record=>({...record,edit_version:1}));
-    if (options.savedPlaceDelete) Object.assign(records[0],{
-      location:'Custom saved place',location_status:'confirmed',location_latitude:12.3456,location_longitude:78.9012
+    if (options.savedPlaceCandidates) Object.assign(records[1],{
+      location:'Marseille, France',location_status:'confirmed',location_latitude:43.2965,location_longitude:5.3698
     });
     if (options.weeklyUpdate) {
       records[0].created_at=new Date().toISOString();
@@ -152,12 +152,7 @@
     globalThis.Image.prototype=NativeImage.prototype;
     const storage = new Map();
     Object.defineProperty(globalThis,'localStorage',{value:{getItem:key=>storage.get(key) ?? null,setItem:(key,value)=>storage.set(key,String(value))}});
-    state.confirmMessages=[];
-    globalThis.confirm = message=>{
-      state.confirmations++;
-      state.confirmMessages.push(String(message));
-      return state.confirmResponses?.length?state.confirmResponses.shift():state.accept;
-    };
+    globalThis.confirm = ()=>{state.confirmations++;return state.accept;};
     const nativeFetch = globalThis.fetch.bind(globalThis);
     globalThis.fetch = async (input,init)=>{
       const url = new URL(input instanceof Request ? input.url : input,location.href);
@@ -1290,53 +1285,16 @@
       const values=view.siteLocations.values(new view.FormData(document.querySelector('#cloud-upload')));
       assert(values.location===input.value && values.location_latitude===35.01 && values.location_longitude===135.77,'Saved form values differ from the selected candidate.');
     })],
-    ['Removing a saved-place suggestion requires two confirmations and preserves photo locations',()=>fixture({admin:true,savedPlaceDelete:true},async({view,document,state})=>{
-      view.siteI18n.set('zh');
-      view.location.hash='/admin';
-      await waitFor(()=>document.querySelector('[data-edit-id="test-first"]'));
-      document.querySelector('[data-edit-id="test-first"]').click();
-      const picker=document.querySelector('#cloud-edit .location-picker');
-      const saved=picker.querySelector('.location-saved');
-      const defaultOption=[...saved.options].find(item=>item.dataset.placeName==='Shanghai');
-      assert(defaultOption,'Built-in saved place was not available.');
-      saved.value=defaultOption.value;
-      saved.dispatchEvent(new view.Event('change',{bubbles:true}));
-      assert(picker.querySelector('.location-delete').disabled,'A built-in saved place could be deleted.');
-      const option=[...saved.options].find(item=>item.dataset.placeName==='Custom saved place');
-      assert(option,'Custom saved place was not available.');
-      saved.value=option.value;
-      saved.dispatchEvent(new view.Event('change',{bubbles:true}));
-      const deleteButton=picker.querySelector('.location-delete');
-      assert(deleteButton.textContent==='删除常用地点','Saved-place removal control was not localized.');
-      const input=picker.querySelector('[name="location"]');
-      assert(input.value==='Custom saved place','Selecting a saved place did not fill the photo location.');
-      state.confirmResponses=[true,false];
-      deleteButton.click();
-      assert(state.confirmations===2,'Deletion did not require two confirmations.');
-      assert(state.confirmMessages.every(message=>message.includes('常用地点') && message.includes('照片')),
-        'The confirmation did not explain the effect on saved places and photo locations.');
-      assert([...saved.options].some(item=>item.dataset.placeName==='Custom saved place'),
-        'The candidate was removed after only one accepted confirmation.');
-      assert(input.value==='Custom saved place' && state.records[0].location==='Custom saved place',
-        'Cancelling deletion changed the photo location.');
-      state.confirmResponses=[true,true];
-      deleteButton.click();
-      assert(state.confirmations===4,'The second deletion attempt did not ask for two confirmations.');
-      assert(![...saved.options].some(item=>item.dataset.placeName==='Custom saved place'),
-        'Confirmed deletion did not remove the saved-place candidate.');
-      assert(input.value==='Custom saved place' && state.records[0].location==='Custom saved place' &&
-        state.records[0].location_latitude===12.3456 && state.records[0].location_longitude===78.9012,
-      'Removing the candidate changed the saved photo location or coordinates.');
-      assert(JSON.parse(view.localStorage.getItem('jiaqi-photo-journal.hidden-saved-places.v1'))
-        .includes('Custom saved place'),'Removed candidate was not persisted on this device.');
-      state.accept=true;
-      view.location.hash='/works';
-      await waitFor(()=>document.querySelector('#photo-grid'));
+    ['Saved places omit single-word city presets but retain other saved locations',()=>fixture({admin:true,savedPlaceCandidates:true},async({view,document})=>{
       view.location.hash='/admin';
       await waitFor(()=>document.querySelector('#cloud-upload .location-picker'));
-      assert(![...document.querySelector('#cloud-upload .location-saved').options]
-        .some(item=>item.dataset.placeName==='Custom saved place'),
-      'Removed saved place returned after reopening the admin page.');
+      const options=[...document.querySelector('#cloud-upload .location-saved').options]
+        .map(option=>option.value?JSON.parse(option.value).name:'');
+      for (const name of ['Shanghai','Hangzhou','Arashiyama','Osaka','Kyoto','Nice','Compiegne']) {
+        assert(!options.includes(name),`${name} remained in Saved places.`);
+      }
+      assert(options.includes('Marseille, France'),'Other saved places were removed.');
+      assert(!document.querySelector('.location-delete'),'The saved-place deletion control was not removed.');
     })],
     ['Country groups keep all sixteen exact location links, totals and alphabetical rows',()=>fixture({countryPlaces:true},async({view,document,state})=>{
       view.location.hash='/map';
