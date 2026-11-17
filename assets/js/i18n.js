@@ -65,6 +65,7 @@
     'Upload a new photograph': {zh:'上传新照片',fr:'Ajouter une photo'},
     'Photographs': {zh:'张照片',fr:'photos'},
     'Title': {zh:'标题',fr:'Titre'},
+    'English title capitalization is corrected when you leave this field.': {zh:'离开此输入框时，会自动规范英文标题的大小写。',fr:'La casse des titres anglais est corrigée lorsque vous quittez ce champ.'},
     'Category': {zh:'分类',fr:'Catégorie'},
     'Tags (comma separated)': {zh:'标签（用逗号分隔）',fr:'Tags (séparés par des virgules)'},
     'Find existing tags': {zh:'搜索已有标签',fr:'Rechercher les tags existants'},

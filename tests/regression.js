@@ -540,6 +540,30 @@
       assert(title.value==='Edited title','Cancelled navigation lost the edited title.');
       assert(!document.querySelector('#cloud-edit [name="published"]').checked,'Publication checkbox was reset.');
     })],
+    ['Photo titles are normalized on blur without changing mixed-case names or Chinese',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#cloud-upload [name="title"]'));
+      const uploadTitle=document.querySelector('#cloud-upload [name="title"]');
+      uploadTitle.value='the light of the moon: a study in the city';
+      uploadTitle.dispatchEvent(new view.FocusEvent('focusout',{bubbles:true}));
+      assert(uploadTitle.value==='The Light of the Moon: A Study in the City','Upload title did not use English title capitalization.');
+      uploadTitle.value='the iPhone in the city';
+      uploadTitle.dispatchEvent(new view.FocusEvent('focusout',{bubbles:true}));
+      assert(uploadTitle.value==='The iPhone in the City','Mixed-case proper name was changed.');
+      uploadTitle.value='中文标题';
+      uploadTitle.dispatchEvent(new view.FocusEvent('focusout',{bubbles:true}));
+      assert(uploadTitle.value==='中文标题','Chinese title was changed.');
+      await waitFor(()=>document.querySelector('[data-edit-id="test-first"]'),'existing photo edit button');
+      state.accept=true;
+      document.querySelector('[data-edit-id="test-first"]').click();
+      await waitFor(()=>document.querySelector('#cloud-edit [name="title"]'),'existing photo title input');
+      const editTitle=document.querySelector('#cloud-edit [name="title"]');
+      editTitle.value='a day at the lake';
+      editTitle.dispatchEvent(new view.FocusEvent('focusout',{bubbles:true}));
+      assert(editTitle.value==='A Day at the Lake','Existing photo title was not normalized.');
+      document.querySelector('#cloud-edit').requestSubmit();
+      await waitFor(()=>state.records[0].title==='A Day at the Lake','normalized photo title save');
+    })],
     ['Busy admin operations block navigation until completion',()=>fixture({admin:true},async({view,document,state})=>{
       view.location.hash='/admin';
       await waitFor(()=>document.querySelector('#cloud-upload'));

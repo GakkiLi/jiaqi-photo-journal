@@ -174,7 +174,7 @@ const cloud = (() => {
     if (!photo) return '';
     return `<form id="cloud-edit" class="admin-form">
       <h2>Edit photograph</h2>
-      <label>Title<input name="title" maxlength="80" required value="${escapeHTML(photo.title)}"></label>
+      <label>Title<input name="title" maxlength="80" required value="${escapeHTML(photo.title)}"><small data-i18n="English title capitalization is corrected when you leave this field.">English title capitalization is corrected when you leave this field.</small></label>
       <label>Category<select name="category">${categories.filter(c=>c.id!=='all').map(c=>`<option value="${c.id}" ${c.id===photo.category?'selected':''}>${c.name}</option>`).join('')}</select></label>
       ${tagPicker(photo.tags)}
       ${siteLocations.markup(photo,adminRows)}
@@ -190,6 +190,22 @@ const cloud = (() => {
   function tagPicker(selected = []) {
     const available=[...new Set(adminRows.flatMap(photo=>photo.tags))].sort((first,second)=>first.localeCompare(second,undefined,{sensitivity:'base'}));
     return `<fieldset class="tag-picker"><legend>Tags</legend><label>Tags (comma separated)<input name="tags" maxlength="480" value="${escapeHTML(selected.join(', '))}"></label><label>Find existing tags<input class="tag-search" type="search" autocomplete="off"></label><div class="tag-options">${available.map(tag=>`<label class="tag-option"><input type="checkbox" value="${escapeHTML(tag)}" ${selected.includes(tag)?'checked':''}><span>${escapeHTML(tag)}</span></label>`).join('')}</div></fieldset>`;
+  }
+  const minorTitleWords=new Set(['a','an','and','as','at','but','by','for','from','if','in','into','like','near','nor','of','off','on','onto','or','over','past','per','plus','so','the','than','to','up','upon','via','with','yet']);
+  const titleAcronyms=new Set(['BMW','DJI','DNA','NASA','NYC','TV','UK','USA']);
+  const titleWordPattern=/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu;
+  function formatEnglishTitle(value) {
+    return value.replace(titleWordPattern,(word,offset,text)=>{
+      const before=text.slice(0,offset);
+      const after=text.slice(offset+word.length);
+      const lower=word.toLocaleLowerCase('en-US');
+      const phraseStart=!/[\p{L}\p{N}]/u.test(before) || /[:.!?—–]\s*$/u.test(before);
+      const titleEnd=!/[\p{L}\p{N}]/u.test(after);
+      if (!phraseStart && !titleEnd && minorTitleWords.has(lower)) return lower;
+      if (word===word.toLocaleUpperCase('en-US') && titleAcronyms.has(word)) return word;
+      if (word!==lower && word!==word.toLocaleUpperCase('en-US')) return word;
+      return lower.replace(/^\p{L}/u,letter=>letter.toLocaleUpperCase('en-US'));
+    });
   }
   function parseTags(value) {
     return [...new Set(String(value || '').split(/[,，、;；\n#]+/).map(tag=>tag.trim()).filter(Boolean))];
@@ -270,7 +286,7 @@ const cloud = (() => {
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep the backup private. Restore/import from backups is not included yet.</p>
         <p>Use Published in the editor to publish or unpublish any work. New uploads start as private drafts; unpublished bundled images are not private files. Keep original photos backed up.</p>
         <p>Import adds metadata for the 25 bundled photographs without overwriting edits. Existing image files remain on Netlify.</p>
-        <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required></label>${tagPicker()}${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
+        <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required><small data-i18n="English title capitalization is corrected when you leave this field.">English title capitalization is corrected when you leave this field.</small></label>${tagPicker()}${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
         ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(adminPhoto).join('')}</div>`;
     }
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
@@ -628,6 +644,10 @@ const cloud = (() => {
   });
   document.addEventListener('input',event=>{
     if (event.target.matches('#cloud-edit [name="sort_order"]')) updateOrderStatus();
+  });
+  document.addEventListener('focusout',event=>{
+    const input=event.target;
+    if (input.matches('#cloud-edit [name="title"],#cloud-upload [name="title"]')) input.value=formatEnglishTitle(input.value);
   });
   window.addEventListener('beforeunload',event=>{
     if (!busy && !hasUnsavedEdits()) return;
