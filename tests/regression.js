@@ -537,7 +537,7 @@
       assert(document.querySelector('#cloud-edit [name="title"]')===title,'Language replaced the photo editor.');
       view.location.hash='/map';
       await waitFor(()=>state.confirmations===1 && view.location.hash==='#/admin');
-      assert(title.value==='Edited title','Cancelled navigation lost the edited title.');
+      assert(title.value==='Edited Title',`Cancelled navigation changed the edited title to ${JSON.stringify(title.value)}.`);
       assert(!document.querySelector('#cloud-edit [name="published"]').checked,'Publication checkbox was reset.');
     })],
     ['Photo titles are normalized on blur without changing mixed-case names or Chinese',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
@@ -596,7 +596,7 @@
       await waitFor(()=>document.querySelector('#admin-message').textContent.includes('another session'));
       assert(state.fixtureWrites===0,'Stale save changed the database fixture.');
       assert(state.records[0].title==='Saved in another window' && !state.records[0].published,'New content was overwritten.');
-      assert(document.querySelector('#cloud-edit [name="title"]').value==='Old editor input','Conflict discarded unsaved input.');
+      assert(document.querySelector('#cloud-edit [name="title"]').value==='Old Editor Input',`Conflict changed unsaved input to ${JSON.stringify(document.querySelector('#cloud-edit [name="title"]').value)}.`);
     })],
     ['Current photo versions can save metadata and publication state',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
       view.location.hash='/admin';
@@ -617,7 +617,7 @@
       document.querySelector('#cloud-edit').requestSubmit();
       await waitFor(()=>document.querySelector('#admin-message').textContent.includes('database/migrations/supabase-edit-conflicts.sql'));
       assert(state.fixtureWrites===0,'Unmigrated database received a write.');
-      assert(document.querySelector('#cloud-edit [name="title"]').value==='Do not save','Migration error discarded input.');
+      assert(document.querySelector('#cloud-edit [name="title"]').value==='Do Not Save',`Migration error changed input to ${JSON.stringify(document.querySelector('#cloud-edit [name="title"]').value)}.`);
     })],
     ['Upload, publish, unpublish and delete operate on fixture data only',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
       await submitUpload(view,document);
