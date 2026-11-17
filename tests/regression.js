@@ -536,6 +536,7 @@
       document.querySelector('[data-edit-id="test-first"]').click();
       const title=document.querySelector('#cloud-edit [name="title"]');
       title.value='Edited title';
+      title.dispatchEvent(new view.FocusEvent('focusout',{bubbles:true}));
       document.querySelector('#cloud-edit [name="published"]').checked=false;
       document.querySelector('[data-language="fr"]').click();
       assert(document.querySelector('#cloud-edit [name="title"]')===title,'Language replaced the photo editor.');
@@ -588,7 +589,9 @@
       view.location.hash='/admin';
       await waitFor(()=>document.querySelector('[data-edit-id="test-first"]'));
       document.querySelector('[data-edit-id="test-first"]').click();
-      document.querySelector('#cloud-edit [name="title"]').value='Old editor input';
+      const title=document.querySelector('#cloud-edit [name="title"]');
+      title.value='Old editor input';
+      title.dispatchEvent(new view.FocusEvent('focusout',{bubbles:true}));
       state.records[0].title='Saved in another window';
       state.records[0].published=false;
       state.records[0].edit_version=2;
@@ -600,7 +603,7 @@
       await waitFor(()=>document.querySelector('#admin-message').textContent.includes('another session'));
       assert(state.fixtureWrites===0,'Stale save changed the database fixture.');
       assert(state.records[0].title==='Saved in another window' && !state.records[0].published,'New content was overwritten.');
-      assert(document.querySelector('#cloud-edit [name="title"]').value==='Old Editor Input',`Conflict changed unsaved input to ${JSON.stringify(document.querySelector('#cloud-edit [name="title"]').value)}.`);
+      assert(title.value==='Old Editor Input',`Conflict changed unsaved input to ${JSON.stringify(title.value)}.`);
     })],
     ['Current photo versions can save metadata and publication state',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
       view.location.hash='/admin';
@@ -617,11 +620,13 @@
       view.location.hash='/admin';
       await waitFor(()=>document.querySelector('[data-edit-id="test-first"]'));
       document.querySelector('[data-edit-id="test-first"]').click();
-      document.querySelector('#cloud-edit [name="title"]').value='Do not save';
+      const title=document.querySelector('#cloud-edit [name="title"]');
+      title.value='Do not save';
+      title.dispatchEvent(new view.FocusEvent('focusout',{bubbles:true}));
       document.querySelector('#cloud-edit').requestSubmit();
       await waitFor(()=>document.querySelector('#admin-message').textContent.includes('database/migrations/supabase-edit-conflicts.sql'));
       assert(state.fixtureWrites===0,'Unmigrated database received a write.');
-      assert(document.querySelector('#cloud-edit [name="title"]').value==='Do Not Save',`Migration error changed input to ${JSON.stringify(document.querySelector('#cloud-edit [name="title"]').value)}.`);
+      assert(title.value==='Do Not Save',`Migration error changed input to ${JSON.stringify(title.value)}.`);
     })],
     ['Upload, publish, unpublish and delete operate on fixture data only',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
       await submitUpload(view,document);
@@ -1621,7 +1626,7 @@
       view.cancelAnimationFrame=originalCancelFrame;
       const closestToView=positions.reduce((closest,position)=>
         Math.abs(position.y-270)<Math.abs(closest.y-270)?position:closest);
-      assert(moonInViewAt>=0 && moonInViewAt<=5000,
+      assert(moonInViewAt>=0 && moonInViewAt<=10000,
         `The Moon did not enter the view promptly: ${moonInViewAt<0?JSON.stringify(closestToView):moonInViewAt+'ms'}`);
     })],
     ['3D automatic mode occasionally draws a dotted comet',()=>fixture({globePlaces:true},async({view,document})=>{

@@ -5,6 +5,8 @@ const height = 540;
 const baseFov = 40;
 const cameraDistance = 3.15;
 const initialRotation = {x:0.53,y:-2.094};
+const animationTimeScale = 1800;
+const moonTimeScale = 10;
 const celestialFrameCorrection = new THREE.Quaternion()
   .setFromAxisAngle(new THREE.Vector3(1,0,0),-initialRotation.x);
 const moonDistance = 1.6;
@@ -466,9 +468,9 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   const animate=now=>{
     const runElapsed=now-animationStart;
     simulationElapsed=animationElapsed+runElapsed;
-    const date=new Date(simulationEpoch+simulationElapsed*1800);
-    globe.rotation.y=rotationStart+runElapsed*1800/86400000*2*Math.PI*1.00273790935;
-    const moonDate=new Date(simulationEpoch+simulationElapsed*1800*10);
+    const date=new Date(simulationEpoch+simulationElapsed*animationTimeScale);
+    globe.rotation.y=rotationStart+runElapsed*animationTimeScale/86400000*2*Math.PI*1.00273790935;
+    const moonDate=new Date(simulationEpoch+simulationElapsed*animationTimeScale*moonTimeScale);
     const updateLighting=now-lastCelestialUpdate>=200;
     updateCelestialPositions(date,moonDate,updateLighting);
     if (updateLighting) {
