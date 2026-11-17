@@ -13,6 +13,7 @@ const cloud = (() => {
   let ready = false;
   let message = '';
   let selectedId = '';
+  let newlyUploadedId = '';
   let loadVersion = 0;
   let adminSnapshot = '';
   let started = false;
@@ -172,10 +173,13 @@ const cloud = (() => {
   function editor() {
     const photo = adminRows.find(row => row.id === selectedId);
     if (!photo) return '';
+    const categoryField=photo.id===newlyUploadedId
+      ? `<input type="hidden" name="category" value="${escapeHTML(photo.category)}">`
+      : `<label>Category<select name="category">${categories.filter(c=>c.id!=='all').map(c=>`<option value="${c.id}" ${c.id===photo.category?'selected':''}>${c.name}</option>`).join('')}</select></label>`;
     return `<form id="cloud-edit" class="admin-form">
       <h2>Edit photograph</h2>
       <label>Title<input name="title" maxlength="80" required value="${escapeHTML(photo.title)}"><small data-i18n="English title capitalization is corrected when you leave this field.">English title capitalization is corrected when you leave this field.</small></label>
-      <label>Category<select name="category">${categories.filter(c=>c.id!=='all').map(c=>`<option value="${c.id}" ${c.id===photo.category?'selected':''}>${c.name}</option>`).join('')}</select></label>
+      ${categoryField}
       ${tagPicker(photo.tags)}
       ${siteLocations.markup(photo,adminRows)}
       <label>Date taken<input name="taken_on" type="date" value="${escapeHTML(photo.date)}"></label>
@@ -286,7 +290,7 @@ const cloud = (() => {
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep the backup private. Restore/import from backups is not included yet.</p>
         <p>Use Published in the editor to publish or unpublish any work. New uploads start as private drafts; unpublished bundled images are not private files. Keep original photos backed up.</p>
         <p>Import adds metadata for the 25 bundled photographs without overwriting edits. Existing image files remain on Netlify.</p>
-        <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required><small data-i18n="English title capitalization is corrected when you leave this field.">English title capitalization is corrected when you leave this field.</small></label>${tagPicker()}${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
+        <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required><small data-i18n="English title capitalization is corrected when you leave this field.">English title capitalization is corrected when you leave this field.</small></label>${tagPicker()}<label>Category<select name="category" required>${categories.filter(c=>c.id!=='all').map(c=>`<option value="${c.id}" ${c.id==='street'?'selected':''}>${c.name}</option>`).join('')}</select></label>${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
         ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(adminPhoto).join('')}</div>`;
     }
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
@@ -468,6 +472,8 @@ const cloud = (() => {
     if (!title || title.length>80) throw new Error('Enter a title up to 80 characters.');
     const tags=parseTags(values.get('tags'));
     if (tags.length>12 || tags.join(',').length>480) throw new Error(siteI18n.t('Choose up to 12 tags, with 480 characters total.'));
+    const category=values.get('category');
+    if (!categories.some(item=>item.id===category && item.id!=='all')) throw new Error('Choose a valid photograph category.');
     report('Processing photograph...');
     const blob = await compressPhoto(file);
     if (blob.size>10*1024*1024) throw new Error('Compressed photo exceeds 10 MiB. Choose a smaller image.');
@@ -478,7 +484,7 @@ const cloud = (() => {
     fail(uploadError);
     try {
       report('Saving private draft...');
-      await uploadTagsRequest({p_photo_id:id,p_photo:{title,category:'street',storage_path:path,tags,...siteLocations.values(values)}});
+      await uploadTagsRequest({p_photo_id:id,p_photo:{title,category,storage_path:path,tags,...siteLocations.values(values)}});
     } catch (error) {
       // A lost response can mean the insert committed. Do not delete its image blindly.
       throw new Error(`Image uploaded, but metadata was not confirmed: ${error.message}. Refresh the list before retrying. If no draft exists, remove unused object ${path} in Storage.`);
@@ -493,6 +499,7 @@ const cloud = (() => {
     // Reset only after both storage and metadata have been saved.
     form.reset();
     selectedId = id;
+    newlyUploadedId = id;
     await changed();
     message = 'Private draft uploaded. Edit its details and check Published to release it.';
     if (optimizationFailed) message+=' '+siteI18n.t('Preview generation failed. Use Optimize existing images to retry.');
@@ -521,6 +528,7 @@ const cloud = (() => {
     }});
     if (!data) throw new Error('Nothing was saved. Check your permissions.');
     selectedId = '';
+    newlyUploadedId = '';
     await changed();
   }
   async function remove() {
@@ -532,6 +540,7 @@ const cloud = (() => {
     const {error} = await client.from('portfolio_photos').delete().eq('id',photo.id).select('id').single();
     fail(error);
     selectedId = '';
+    newlyUploadedId = '';
     const cleanup = await client.storage.from(bucket).remove([photo.storage_path,variantPath(photo.storage_path,'thumb'),variantPath(photo.storage_path,'display')]);
     await changed();
     if (cleanup.error) throw new Error(`Photo removed from the gallery, but file cleanup failed: ${cleanup.error.message}. Delete unused object ${photo.storage_path} in Storage.`);
@@ -564,6 +573,7 @@ const cloud = (() => {
         if (previous !== user?.id) {
           adminRows = [];
           selectedId = '';
+          newlyUploadedId = '';
           if (!busy) setTimeout(()=>action(async()=>{await refresh(isAdmin());}),0);
         }
       });
@@ -604,6 +614,7 @@ const cloud = (() => {
     if (edit && !busy) {
       if (!discardEdits()) return;
       selectedId = edit.dataset.editId;
+      if (selectedId!==newlyUploadedId) newlyUploadedId='';
       renderAdmin();
       $('#cloud-edit').scrollIntoView({block:'start'});
       $('#cloud-edit input').focus({preventScroll:true});
@@ -618,13 +629,13 @@ const cloud = (() => {
         case 'logout': {
           const {error} = await client.auth.signOut({scope:'local'});
           fail(error);
-          user=null; adminRows=[]; selectedId=''; message='Signed out.';
+          user=null; adminRows=[]; selectedId=''; newlyUploadedId=''; message='Signed out.';
           await refresh(false);
           break;
         }
         case 'refresh': requireAdmin(); await refresh(true); message='List refreshed.'; break;
         case 'import': await importBundled(); break;
-        case 'cancel': selectedId=''; break;
+        case 'cancel': selectedId=''; newlyUploadedId=''; break;
         case 'delete': await remove(); break;
         case 'export': await exportMetadata(); break;
         case 'optimize': await optimizeExistingImages(); break;

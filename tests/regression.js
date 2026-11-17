@@ -49,6 +49,9 @@
       {id:'test-second',title:'Second photo',category:'nature',tags:['Nature'],location:'',taken_on:null,bundled_filename:'L1000011.jpg',published:true,sort_order:20},
       {id:'test-draft',title:'Private draft',category:'life',tags:[],location:'',taken_on:null,bundled_filename:'L1000014.jpg',published:false,sort_order:30}
     ].map(record=>({...record,edit_version:1}));
+    if (options.savedPlaceDelete) Object.assign(records[0],{
+      location:'Custom saved place',location_status:'confirmed',location_latitude:12.3456,location_longitude:78.9012
+    });
     if (options.weeklyUpdate) {
       records[0].created_at=new Date().toISOString();
       records[1].created_at=new Date(Date.now()-8*86400000).toISOString();
@@ -149,7 +152,12 @@
     globalThis.Image.prototype=NativeImage.prototype;
     const storage = new Map();
     Object.defineProperty(globalThis,'localStorage',{value:{getItem:key=>storage.get(key) ?? null,setItem:(key,value)=>storage.set(key,String(value))}});
-    globalThis.confirm = ()=>{state.confirmations++;return state.accept;};
+    state.confirmMessages=[];
+    globalThis.confirm = message=>{
+      state.confirmations++;
+      state.confirmMessages.push(String(message));
+      return state.confirmResponses?.length?state.confirmResponses.shift():state.accept;
+    };
     const nativeFetch = globalThis.fetch.bind(globalThis);
     globalThis.fetch = async (input,init)=>{
       const url = new URL(input instanceof Request ? input.url : input,location.href);
@@ -335,7 +343,7 @@
       frame.remove();
     }
   }
-  async function submitUpload(view,document,title='Upload fixture') {
+  async function submitUpload(view,document,title='Upload fixture',category='street') {
     view.location.hash='/admin';
     await waitFor(()=>document.querySelector('#cloud-upload'));
     const canvas=document.createElement('canvas');
@@ -346,6 +354,7 @@
     transfer.items.add(new view.File([blob],'fixture.jpg',{type:'image/jpeg'}));
     document.querySelector('#cloud-upload [name="file"]').files=transfer.files;
     document.querySelector('#cloud-upload [name="title"]').value=title;
+    document.querySelector('#cloud-upload [name="category"]').value=category;
     document.querySelector('#cloud-upload').requestSubmit();
   }
   async function detailZoomFixture(view,document,width,height) {
@@ -715,11 +724,24 @@
       picker.querySelector('.tag-option input[value="Nature"]').click();
       const input=picker.querySelector('[name="tags"]');
       input.value+=', New tag';input.dispatchEvent(new view.Event('input',{bubbles:true}));
-      await submitUpload(view,document,'Tagged draft');
+      const category=document.querySelector('#cloud-upload [name="category"]');
+      const location=document.querySelector('#cloud-upload .location-picker');
+      assert((picker.compareDocumentPosition(category)&view.Node.DOCUMENT_POSITION_FOLLOWING)!==0 &&
+        (category.compareDocumentPosition(location)&view.Node.DOCUMENT_POSITION_FOLLOWING)!==0,
+      'Category was not placed between tags and location.');
+      await submitUpload(view,document,'Tagged draft','architecture');
       await waitFor(()=>state.records.some(record=>record.title==='Tagged draft') && document.querySelector('#cloud-edit'));
       const draft=state.records.find(record=>record.title==='Tagged draft');
-      assert(JSON.stringify(draft.tags)===JSON.stringify(['Nature','New tag']) && !draft.published,'Tags were not saved with the private draft.');
+      assert(JSON.stringify(draft.tags)===JSON.stringify(['Nature','New tag']) &&
+        draft.category==='architecture' && !draft.published,'Upload metadata was not saved with the private draft.');
       assert(document.querySelector('#cloud-edit [name="tags"]').value==='Nature, New tag','Draft editor did not show saved tags.');
+      assert(!document.querySelector('#cloud-edit select[name="category"]') &&
+        document.querySelector('#cloud-edit input[name="category"]').value==='architecture',
+      'The upload category was offered for selection again before publishing.');
+      document.querySelector('#cloud-edit [name="published"]').checked=true;
+      document.querySelector('#cloud-edit').requestSubmit();
+      await waitFor(()=>draft.published && !document.querySelector('#cloud-edit'));
+      assert(draft.category==='architecture','Publishing changed the selected category.');
     })],
     ['Tag picker checks upload migration before uploading a file',()=>fixture({admin:true,mutable:true,missingUploadTags:true},async({view,document,state})=>{
       await submitUpload(view,document,'No migration');
@@ -1267,6 +1289,54 @@
       assert(picker.querySelector('[name="location_status"]').value==='confirmed','Selected coordinates were not confirmed.');
       const values=view.siteLocations.values(new view.FormData(document.querySelector('#cloud-upload')));
       assert(values.location===input.value && values.location_latitude===35.01 && values.location_longitude===135.77,'Saved form values differ from the selected candidate.');
+    })],
+    ['Removing a saved-place suggestion requires two confirmations and preserves photo locations',()=>fixture({admin:true,savedPlaceDelete:true},async({view,document,state})=>{
+      view.siteI18n.set('zh');
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('[data-edit-id="test-first"]'));
+      document.querySelector('[data-edit-id="test-first"]').click();
+      const picker=document.querySelector('#cloud-edit .location-picker');
+      const saved=picker.querySelector('.location-saved');
+      const defaultOption=[...saved.options].find(item=>item.dataset.placeName==='Shanghai');
+      assert(defaultOption,'Built-in saved place was not available.');
+      saved.value=defaultOption.value;
+      saved.dispatchEvent(new view.Event('change',{bubbles:true}));
+      assert(picker.querySelector('.location-delete').disabled,'A built-in saved place could be deleted.');
+      const option=[...saved.options].find(item=>item.dataset.placeName==='Custom saved place');
+      assert(option,'Custom saved place was not available.');
+      saved.value=option.value;
+      saved.dispatchEvent(new view.Event('change',{bubbles:true}));
+      const deleteButton=picker.querySelector('.location-delete');
+      assert(deleteButton.textContent==='删除常用地点','Saved-place removal control was not localized.');
+      const input=picker.querySelector('[name="location"]');
+      assert(input.value==='Custom saved place','Selecting a saved place did not fill the photo location.');
+      state.confirmResponses=[true,false];
+      deleteButton.click();
+      assert(state.confirmations===2,'Deletion did not require two confirmations.');
+      assert(state.confirmMessages.every(message=>message.includes('常用地点') && message.includes('照片')),
+        'The confirmation did not explain the effect on saved places and photo locations.');
+      assert([...saved.options].some(item=>item.dataset.placeName==='Custom saved place'),
+        'The candidate was removed after only one accepted confirmation.');
+      assert(input.value==='Custom saved place' && state.records[0].location==='Custom saved place',
+        'Cancelling deletion changed the photo location.');
+      state.confirmResponses=[true,true];
+      deleteButton.click();
+      assert(state.confirmations===4,'The second deletion attempt did not ask for two confirmations.');
+      assert(![...saved.options].some(item=>item.dataset.placeName==='Custom saved place'),
+        'Confirmed deletion did not remove the saved-place candidate.');
+      assert(input.value==='Custom saved place' && state.records[0].location==='Custom saved place' &&
+        state.records[0].location_latitude===12.3456 && state.records[0].location_longitude===78.9012,
+      'Removing the candidate changed the saved photo location or coordinates.');
+      assert(JSON.parse(view.localStorage.getItem('jiaqi-photo-journal.hidden-saved-places.v1'))
+        .includes('Custom saved place'),'Removed candidate was not persisted on this device.');
+      state.accept=true;
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('#photo-grid'));
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#cloud-upload .location-picker'));
+      assert(![...document.querySelector('#cloud-upload .location-saved').options]
+        .some(item=>item.dataset.placeName==='Custom saved place'),
+      'Removed saved place returned after reopening the admin page.');
     })],
     ['Country groups keep all sixteen exact location links, totals and alphabetical rows',()=>fixture({countryPlaces:true},async({view,document,state})=>{
       view.location.hash='/map';
