@@ -1152,7 +1152,7 @@
       view.dispatchEvent(new view.Event('online'));
       assert(banner.hidden && input.value==='Unsaved offline input','Reconnection discarded input or left stale offline status.');
     })],
-    ['PWA worker uses network-only navigation and never handles APIs, uploads or private image caches',async()=>{
+    ['PWA worker bounds network navigation and never handles APIs, uploads or private image caches',async()=>{
       const worker=new Worker(new URL('tests/pwa-worker.js',root));
       const pending=new Map();
       let sequence=0;
@@ -1175,6 +1175,9 @@
         assert(lifecycle.skip===1 && lifecycle.claim===1 && lifecycle.cacheAccess===0,'Worker lifecycle accessed caches or failed activation.');
         const online=await request({request:{method:'GET',mode:'navigate',url:new URL('index.html',root).href}});
         assert(online.handled && online.body==='network response' && online.requests[0].cache==='no-store','Navigation is not network-only.');
+        const stalled=await request({stall:true,request:{method:'GET',mode:'navigate',url:new URL('index.html',root).href}});
+        assert(stalled.status===503 && stalled.aborts===1 && stalled.timeoutMs===12000,'A stalled navigation did not abort and show the bounded-time fallback.');
+        assert(stalled.body.includes('could not be reached'),'The navigation fallback does not explain the connection failure.');
         const offline=await request({offline:true,request:{method:'GET',mode:'navigate',url:new URL('index.html#/admin',root).href}});
         assert(offline.status===503 && offline.headers['cache-control']==='no-store','Offline navigation is cached or pretends success.');
         assert(offline.body.includes('Jiaqi LI') && !/<script|<form|password|portfolio_photos/i.test(offline.body),'Offline page contains scripts, forms or private data.');

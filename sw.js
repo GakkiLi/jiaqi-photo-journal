@@ -1,13 +1,15 @@
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 
+const NAVIGATION_TIMEOUT_MS=12000;
+
 function offlineResponse() {
   const language=self.navigator.language || 'en';
   const locale=language.startsWith('zh')?'zh':language.startsWith('fr')?'fr':'en';
   const text={
-    en:{title:'You are offline',message:'Reconnect to open the site.',retry:'Retry'},
-    zh:{title:'当前离线',message:'请连接网络后重新打开网站。',retry:'重试'},
-    fr:{title:'Vous êtes hors ligne',message:'Reconnectez-vous pour ouvrir le site.',retry:'Réessayer'}
+    en:{title:'Connection problem',message:'The website could not be reached. Check your connection or try again later.',retry:'Retry'},
+    zh:{title:'暂时无法访问',message:'网站暂时无法访问。请检查网络连接或稍后重试。',retry:'重试'},
+    fr:{title:'Connexion indisponible',message:'Le site est injoignable. Vérifiez votre connexion ou réessayez plus tard.',retry:'Réessayer'}
   }[locale];
   const home=new URL('./#/',self.location.href);
   home.searchParams.set('pwa-retry',Date.now()+'-'+Math.random().toString(36).slice(2));
@@ -19,8 +21,28 @@ function offlineResponse() {
   }});
 }
 
+function navigateWithTimeout(request) {
+  const controller=new AbortController();
+  const abortOnCancel=()=>controller.abort();
+  request.signal?.addEventListener('abort',abortOnCancel,{once:true});
+  let timeout;
+  const timedOut=new Promise((resolve,reject)=>{
+    timeout=setTimeout(()=>{
+      controller.abort();
+      reject(new Error('Navigation timed out.'));
+    },NAVIGATION_TIMEOUT_MS);
+  });
+  return Promise.race([
+    fetch(request,{cache:'no-store',signal:controller.signal}),
+    timedOut
+  ]).catch(()=>offlineResponse()).finally(()=>{
+    clearTimeout(timeout);
+    request.signal?.removeEventListener('abort',abortOnCancel);
+  });
+}
+
 self.addEventListener('fetch',event=>{
   const request=event.request;
   if (request.method!=='GET' || request.mode!=='navigate' || new URL(request.url).origin!==self.location.origin) return;
-  event.respondWith(fetch(request,{cache:'no-store'}).catch(()=>offlineResponse()));
+  event.respondWith(navigateWithTimeout(request));
 });
