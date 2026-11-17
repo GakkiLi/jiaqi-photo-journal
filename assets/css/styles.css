@@ -60,6 +60,11 @@
 :root .home-selected{padding:0 5% 55px}
 :root .home-selected .section-heading{margin:12px 0 32px;padding-top:35px;border-top:1px solid #303030}
 :root .section-heading h2{font:400 21px var(--sans)}
+:root .home-section-title{display:flex;align-items:center;gap:14px;min-width:0}
+:root .weekly-update-link{display:inline-flex;align-items:center;gap:5px;padding:4px 0;border:0;background:transparent;color:var(--muted);font:500 10px var(--sans);white-space:nowrap;cursor:pointer}
+:root .weekly-update-link svg{width:13px;height:13px}
+:root .weekly-update-link:hover{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+:root .weekly-update-link:focus-visible{outline:2px solid currentColor;outline-offset:3px}
 :root .page-shell{max-width:1800px;padding:0 5%}
 :root .page-heading{padding:68px 0 45px;align-items:center}
 :root .page-heading h1{font:400 34px/1.3 var(--sans);margin-top:12px}
@@ -149,6 +154,21 @@
 :root .button-outline:hover{background:#242424;color:#fff}
 :root dialog{background:#141414;color:#eee;border:1px solid #353535;border-radius:0;box-shadow:0 20px 100px #0008}
 :root dialog::backdrop{background:#000b;backdrop-filter:blur(6px)}
+:root .weekly-update-dialog{width:min(760px,calc(100vw - 32px));max-width:760px;max-height:calc(100dvh - 32px);padding:0;overflow:auto}
+:root .weekly-update-content{padding:clamp(22px,4vw,36px)}
+:root .weekly-update-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:26px}
+:root .weekly-update-heading h2{margin:8px 0;font:400 clamp(22px,4vw,30px) var(--sans)}
+:root .weekly-update-heading p{margin:0;color:var(--muted);font-size:12px;line-height:1.7}
+:root .weekly-update-close{flex:0 0 38px}
+:root .weekly-update-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 16px}
+:root .weekly-update-card{min-width:0}
+:root .weekly-update-photo{display:block;width:100%;aspect-ratio:3/2;padding:0;overflow:hidden;border:0;background:var(--line);cursor:pointer}
+:root .weekly-update-photo img{display:block;width:100%;height:100%;object-fit:cover}
+:root .weekly-update-photo:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+:root .weekly-update-card h3{margin:10px 0 6px;font-size:12px;font-weight:500;overflow-wrap:anywhere}
+:root .weekly-update-card p{display:flex;align-items:flex-start;gap:5px;margin:0;color:var(--muted);font-size:10px;line-height:1.5}
+:root .weekly-update-card p svg{flex:0 0 12px;width:12px;height:12px;margin-top:1px}
+:root .weekly-update-card p span{min-width:0;overflow-wrap:anywhere}
 :root .form-dialog{background:#141414}
 :root .dialog-heading h2{font:400 24px var(--sans)}
 :root .form-dialog input:not([type=file]),:root .form-dialog select,:root .form-dialog textarea{background:#1c1c1c;border-color:#3a3a3a;color:#eee;border-radius:0}
@@ -171,6 +191,7 @@
 :root .detail-zoom-controls output{width:46px;text-align:center;font-size:11px;font-variant-numeric:tabular-nums}
 :root .detail-zoom-controls button:disabled{opacity:.35;cursor:default}
 @media(max-width:760px){:root .detail-viewport{height:48dvh}}
+@media(max-width:380px){:root:root .weekly-update-grid{grid-template-columns:1fr}}
 :root .detail-info h2{font:400 23px var(--sans)}
 :root .detail-info p{color:#999}
 :root .detail-info .delete-photo{color:#e0a4a4}
@@ -282,6 +303,9 @@
 	:root .home-selected{padding-bottom:40px}
 	:root .home-selected .section-heading{padding-top:25px;margin:0 0 25px;gap:10px}
 	:root .section-heading h2{font-size:17px}
+	:root .home-section-title{gap:9px;flex-wrap:wrap}
+	:root .weekly-update-link{font-size:9px}
+	:root .weekly-update-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}
 	:root .text-link{font-size:9px}
 	:root .page-heading{padding:35px 0 28px;gap:15px}
 	:root .page-heading h1{font-size:25px}

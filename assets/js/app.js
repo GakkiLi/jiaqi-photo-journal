@@ -39,6 +39,10 @@ let toastTimer;
 let slideIndex = 0;
 let slideRequest = 0;
 const slidePreloads = new Map();
+const weeklyUpdateTimeZone = 'Asia/Shanghai';
+let weeklyUpdatePromptTimer = 0;
+let weeklyUpdateSeenThisSession = '';
+let weeklyStorageWarningShown = false;
 function preloadSlide(url, priority = 'low') {
   if (slidePreloads.has(url)) {
     const cached = slidePreloads.get(url);
@@ -81,6 +85,127 @@ function preloadSlide(url, priority = 'low') {
 function icons() { if (globalThis.lucide) lucide.createIcons(); }
 function notify(message) { $('#toast').textContent = message; $('#toast').classList.add('visible'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('visible'), 3500); }
 function allPhotos() { return cloud.photos(); }
+function weeklyDateKey(date) {
+  const parts=new Intl.DateTimeFormat('en-CA',{
+    timeZone:weeklyUpdateTimeZone,year:'numeric',month:'2-digit',day:'2-digit'
+  }).formatToParts(date);
+  const values=Object.fromEntries(parts.map(part=>[part.type,part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+function weekStartKey(date=new Date()) {
+  const [year,month,day]=weeklyDateKey(date).split('-').map(Number);
+  const localDay=Date.UTC(year,month-1,day);
+  const daysSinceMonday=(new Date(localDay).getUTCDay()+6)%7;
+  return new Date(localDay-daysSinceMonday*86400000).toISOString().slice(0,10);
+}
+function weeklyUpdatePhotos(week=weekStartKey()) {
+  const start=Date.parse(`${week}T00:00:00+08:00`);
+  const end=start+7*86400000;
+  return allPhotos().filter(photo=>Number.isFinite(photo.created) &&
+    photo.created>=start && photo.created<end)
+    .sort((first,second)=>second.created-first.created || first.id.localeCompare(second.id))
+    .slice(0,6);
+}
+function weeklyUpdateStorageKey(week) { return `jiaqi-weekly-update:${week}`; }
+function weeklyUpdateSeen(week) {
+  if (weeklyUpdateSeenThisSession===week) return true;
+  try {
+    if (localStorage.getItem(weeklyUpdateStorageKey(week))==='seen') {
+      weeklyUpdateSeenThisSession=week;
+      return true;
+    }
+  } catch (error) {
+    if (!weeklyStorageWarningShown) {
+      console.warn('Weekly update preference could not be read:',error);
+      weeklyStorageWarningShown=true;
+    }
+  }
+  return false;
+}
+function rememberWeeklyUpdate(week) {
+  weeklyUpdateSeenThisSession=week;
+  try {
+    localStorage.setItem(weeklyUpdateStorageKey(week),'seen');
+  } catch (error) {
+    if (!weeklyStorageWarningShown) {
+      console.warn('Weekly update preference could not be saved:',error);
+      weeklyStorageWarningShown=true;
+    }
+  }
+}
+function renderWeeklyUpdateContent(photos,week) {
+  const dialog=$('#weekly-update-dialog');
+  dialog.dataset.weekStart=week;
+  dialog.dataset.language=siteI18n.language;
+  dialog.dataset.photoIds=photos.map(photo=>photo.id).join(',');
+  dialog.innerHTML=`<div class="weekly-update-content">
+    <header class="weekly-update-heading">
+      <div><span class="eyebrow">${escapeHTML(siteI18n.t('NEW THIS WEEK'))}</span><h2 id="weekly-update-title">${escapeHTML(siteI18n.t('This week in photographs'))}</h2>
+      <p>${escapeHTML(siteI18n.t('A few places, moments, and photographs from this week.'))}</p></div>
+      <button type="button" class="icon-button close-dialog weekly-update-close" data-weekly-update-close aria-label="${escapeHTML(siteI18n.t('Close weekly update'))}" title="${escapeHTML(siteI18n.t('Close weekly update'))}">${icon('x')}</button>
+    </header>
+    <div class="weekly-update-grid">${photos.map(photo=>`<article class="weekly-update-card">
+      <button type="button" class="weekly-update-photo" data-photo="${escapeHTML(photo.id)}" aria-label="View photograph: ${escapeHTML(photo.title)}">
+        ${photoMarkup(photo,'thumb','loading="lazy" decoding="async"')}
+      </button>
+      <h3>${escapeHTML(photo.title)}</h3>
+      <p>${icon('map-pin')}<span>${escapeHTML(photo.location || siteI18n.t('Location not specified'))}</span></p>
+    </article>`).join('')}</div>
+  </div>`;
+  icons();
+  siteI18n.apply(dialog);
+}
+function openWeeklyUpdate(week=weekStartKey()) {
+  clearTimeout(weeklyUpdatePromptTimer);
+  weeklyUpdatePromptTimer=0;
+  if ($('#weekly-update-dialog').open) return;
+  const photos=weeklyUpdatePhotos(week);
+  if (!photos.length) return;
+  renderWeeklyUpdateContent(photos,week);
+  const dialog=$('#weekly-update-dialog');
+  dialog.showModal();
+  hydratePhotoImages(dialog);
+}
+function syncWeeklyUpdate() {
+  const routeNow=route();
+  if (routeNow.isAdmin || !routeNow.valid) {
+    clearTimeout(weeklyUpdatePromptTimer);
+    weeklyUpdatePromptTimer=0;
+    return;
+  }
+  const dialog=$('#weekly-update-dialog');
+  const trigger=$('[data-weekly-update]');
+  if (trigger) trigger.setAttribute('aria-controls','weekly-update-dialog');
+  if (dialog.open) {
+    if (dialog.dataset.weekStart!==weekStartKey()) {
+      dialog.close();
+      return;
+    }
+    const photos=weeklyUpdatePhotos(dialog.dataset.weekStart);
+    if (dialog.dataset.language!==siteI18n.language ||
+      dialog.dataset.photoIds!==photos.map(photo=>photo.id).join(',')) {
+      const focusedClose=document.activeElement===dialog.querySelector('[data-weekly-update-close]');
+      renderWeeklyUpdateContent(photos,dialog.dataset.weekStart);
+      hydratePhotoImages(dialog);
+      if (focusedClose) dialog.querySelector('[data-weekly-update-close]').focus({preventScroll:true});
+    }
+    return;
+  }
+  const week=weekStartKey();
+  const photos=weeklyUpdatePhotos(week);
+  if (routeNow.isHome && !photos.length) trigger?.remove();
+  if (!photos.length || weeklyUpdateSeen(week)) {
+    clearTimeout(weeklyUpdatePromptTimer);
+    weeklyUpdatePromptTimer=0;
+    return;
+  }
+  if (weeklyUpdatePromptTimer) return;
+  weeklyUpdatePromptTimer=setTimeout(()=>{
+    weeklyUpdatePromptTimer=0;
+    if ($('#photo-dialog').open) return;
+    if (!weeklyUpdateSeen(week) && weeklyUpdatePhotos(week).length) openWeeklyUpdate(week);
+  },700);
+}
 function photoURL(photo, variant = 'original') {
   if (photo.storage_path) return '';
   if (variant !== 'original') {
@@ -516,7 +641,8 @@ function render() {
     $('#main').innerHTML = `<div class="page-shell map-shell"><div class="page-heading"><div><span class="eyebrow">LOCATION ARCHIVE</span><h1>Photographic places</h1><p>Explore the places behind the photographs.</p></div><span class="page-index">Map.</span></div><div class="world-map-wrap"><div class="map-controls" role="group" aria-label="Map controls"><button type="button" data-map-zoom="in" aria-label="Zoom in" title="Zoom in">${icon('plus')}</button><button type="button" data-map-zoom="out" aria-label="Zoom out" title="Zoom out">${icon('minus')}</button><button type="button" data-map-zoom="reset" aria-label="Reset map" title="Reset map">${icon('scan')}</button><span id="map-zoom-level" aria-live="polite">100%</span></div><canvas id="world-map-dots" aria-hidden="true"></canvas><svg id="world-map" viewBox="0 0 1100 540" role="group" aria-label="World map with photograph locations"></svg><p id="map-empty" class="map-empty">No location data yet<span>Add a city or region to a published photograph to place it on the map.</span></p></div><nav id="map-place-list" class="map-place-list" aria-label="Map locations"></nav><p class="map-credit">Map data © Natural Earth · Geocoding © OpenStreetMap contributors</p></div>`;
     siteMap.render($('#world-map'),$('#map-empty'),allPhotos(),worksHash);
   } else if (current.isHome) {
-    $('#main').innerHTML = `<div class="portfolio-home"><section class="slideshow" aria-label="Selected photographs" aria-roledescription="carousel" tabindex="0"><div class="slide-stage"><button type="button" class="slide-open" aria-label="View photograph" title="View photograph" disabled><img id="slideshow-image" alt="" fetchpriority="high"><span class="slide-zoom-hint" aria-hidden="true">${icon('zoom-in')}</span></button></div><div class="slide-bar"><span id="slide-title"></span><div class="slide-controls"><button class="icon-button" data-slide-step="-1" aria-label="Previous slide" title="Previous slide">${icon('arrow-left')}</button><span id="slide-counter" aria-live="polite"></span><button class="icon-button" data-slide-step="1" aria-label="Next slide" title="Next slide">${icon('arrow-right')}</button></div><a href="#/works" class="text-link">Explore the collection ${icon('arrow-up-right')}</a></div></section><section class="home-statement"><span class="eyebrow">${escapeHTML(profile.location)} / ${escapeHTML(profile.english)}</span><h1>${escapeHTML(profile.name)}</h1><p>${escapeHTML(profile.bio.split(/\.\s/)[0] + (profile.bio.includes('. ') ? '.' : ''))}</p><a href="#/about" class="text-link">About the photographer ${icon('arrow-up-right')}</a></section><section class="home-selected" aria-label="Recent photographs"><div class="section-heading"><h2>Selected photographs</h2><a href="#/works" class="text-link">All works ${icon('arrow-up-right')}</a></div><div class="photo-grid" id="photo-grid"></div></section></div>`;
+    const weeklyPhotos=weeklyUpdatePhotos();
+    $('#main').innerHTML = `<div class="portfolio-home"><section class="slideshow" aria-label="Selected photographs" aria-roledescription="carousel" tabindex="0"><div class="slide-stage"><button type="button" class="slide-open" aria-label="View photograph" title="View photograph" disabled><img id="slideshow-image" alt="" fetchpriority="high"><span class="slide-zoom-hint" aria-hidden="true">${icon('zoom-in')}</span></button></div><div class="slide-bar"><span id="slide-title"></span><div class="slide-controls"><button class="icon-button" data-slide-step="-1" aria-label="Previous slide" title="Previous slide">${icon('arrow-left')}</button><span id="slide-counter" aria-live="polite"></span><button class="icon-button" data-slide-step="1" aria-label="Next slide" title="Next slide">${icon('arrow-right')}</button></div><a href="#/works" class="text-link">Explore the collection ${icon('arrow-up-right')}</a></div></section><section class="home-statement"><span class="eyebrow">${escapeHTML(profile.location)} / ${escapeHTML(profile.english)}</span><h1>${escapeHTML(profile.name)}</h1><p>${escapeHTML(profile.bio.split(/\.\s/)[0] + (profile.bio.includes('. ') ? '.' : ''))}</p><a href="#/about" class="text-link">About the photographer ${icon('arrow-up-right')}</a></section><section class="home-selected" aria-label="Recent photographs"><div class="section-heading"><div class="home-section-title"><h2>Selected photographs</h2>${weeklyPhotos.length?`<button type="button" class="weekly-update-link" data-weekly-update aria-haspopup="dialog">${icon('calendar-days')}<span>This week</span></button>`:''}</div><a href="#/works" class="text-link">All works ${icon('arrow-up-right')}</a></div><div class="photo-grid" id="photo-grid"></div></section></div>`;
     renderSlide();
     renderGrid();
   } else if (current.isAbout) {
@@ -530,6 +656,7 @@ function render() {
   globalThis.sitePWA?.mount(document);
   icons();
   siteI18n.apply(document);
+  syncWeeklyUpdate();
   if (current.isAbout && new URLSearchParams(location.hash.split('?')[1]).get('section') === 'contact') scrollToContact();
 }
 function scrollToContact() {
@@ -627,6 +754,11 @@ document.addEventListener('pointerup',event=>{
   renderSlide(direction);
 });
 document.addEventListener('click', async event => {
+  const weeklyUpdate=event.target.closest('[data-weekly-update]');
+  if (weeklyUpdate) {
+    openWeeklyUpdate();
+    return;
+  }
   const copyAccount=event.target.closest('[data-copy-account]');
   if (copyAccount) {
     await copyContactAccount(copyAccount);
@@ -650,7 +782,10 @@ document.addEventListener('click', async event => {
   const homePhoto=event.target.closest('.slide-open[data-home-photo]');
   if (homePhoto) {showPhoto(homePhoto.dataset.homePhoto,false,true);return;}
   const photoButton = event.target.closest('[data-photo]');
-  if (photoButton) showPhoto(photoButton.dataset.photo);
+  if (photoButton) {
+    if (photoButton.closest('#weekly-update-dialog')) $('#weekly-update-dialog').close();
+    showPhoto(photoButton.dataset.photo);
+  }
   const step = event.target.closest('[data-step]');
   if (step) stepPhoto(Number(step.dataset.step));
   const tag = event.target.closest('#photo-dialog .tag');
@@ -674,6 +809,7 @@ function refreshGalleryTools() {
   siteI18n.apply($('#main .gallery-tools'));
 }
 function refreshPublicView(changed) {
+  syncWeeklyUpdate();
   if (changed) {
     if ($('#search') && $('#photo-grid')) {
       refreshGalleryTools();
@@ -715,6 +851,11 @@ document.querySelectorAll('dialog').forEach(dialog => {
   dialog.addEventListener('click',event => { if (event.target === dialog) { const bounds = dialog.getBoundingClientRect(); if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close(); } });
 });
 $('#photo-dialog').addEventListener('close',clearDetailZoom);
+$('#weekly-update-dialog').addEventListener('close',()=>{
+  const week=$('#weekly-update-dialog').dataset.weekStart;
+  if (week) rememberWeeklyUpdate(week);
+  syncWeeklyUpdate();
+});
 document.addEventListener('keydown',event => {
   if (event.target.closest('.slideshow') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
     event.preventDefault();

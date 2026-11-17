@@ -49,6 +49,11 @@
       {id:'test-second',title:'Second photo',category:'nature',tags:['Nature'],location:'',taken_on:null,bundled_filename:'L1000011.jpg',published:true,sort_order:20},
       {id:'test-draft',title:'Private draft',category:'life',tags:[],location:'',taken_on:null,bundled_filename:'L1000014.jpg',published:false,sort_order:30}
     ].map(record=>({...record,edit_version:1}));
+    if (options.weeklyUpdate) {
+      records[0].created_at=new Date().toISOString();
+      records[1].created_at=new Date(Date.now()-8*86400000).toISOString();
+      records[2].created_at=new Date().toISOString();
+    }
     if (options.cloudVariants) Object.assign(records[0],{
       bundled_filename:null,storage_path:'00000000-0000-0000-0000-000000000002.jpg',image_variants:true
     });
@@ -895,6 +900,39 @@
       view.siteI18n.set('zh');
       await waitFor(()=>!document.querySelector('.slide-open').disabled,'localized home photo button');
       assert(document.querySelector('.slide-open').getAttribute('aria-label').startsWith('查看照片: '),'Home button label was not localized.');
+    })],
+    ['Weekly update shows this week’s published photographs once and remains manually accessible',()=>fixture({weeklyUpdate:true},async({view,document,state})=>{
+      const dialog=document.querySelector('#weekly-update-dialog');
+      await waitFor(()=>dialog.open,'weekly update');
+      const cards=[...dialog.querySelectorAll('.weekly-update-card')];
+      assert(cards.length===1 && cards[0].querySelector('[data-photo]').dataset.photo==='test-first',
+        'The update included a prior-week photo or an unpublished draft.');
+      assert(cards[0].querySelector('p').textContent.includes('Shanghai'),'The update omitted the photograph location.');
+      assert(document.querySelector('.home-section-title [data-weekly-update]'),'The home section does not provide a discreet update entry.');
+      assert(document.querySelectorAll('.site-header [data-nav]').length===4,'The update added a top-level navigation item.');
+      view.siteI18n.set('zh');
+      assert(dialog.querySelector('#weekly-update-title').textContent==='本周影像' &&
+        document.querySelector('[data-weekly-update]').textContent.includes('本周动态'),
+        'The weekly update did not follow the selected language.');
+      view.siteI18n.set('en');
+      view.frameElement.style.width='360px';
+      await waitFor(()=>view.innerWidth===360,'responsive weekly update');
+      assert(dialog.getBoundingClientRect().right<=view.innerWidth &&
+        document.documentElement.scrollWidth<=view.innerWidth,'The weekly update overflows a narrow viewport.');
+      view.frameElement.style.width='1280px';
+      await waitFor(()=>view.innerWidth===1280,'restored weekly update viewport');
+      dialog.querySelector('[data-weekly-update-close]').click();
+      assert(!dialog.open,'The close button did not dismiss the weekly update.');
+      const reads=state.reads;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.reads>reads && document.querySelector('#cloud-status').textContent==='','weekly update repeat visit');
+      assert(!dialog.open,'The update appeared again after being dismissed this week.');
+      document.querySelector('[data-weekly-update]').click();
+      assert(dialog.open,'The weekly update entry did not reopen the update.');
+      dialog.querySelector('[data-photo="test-first"]').click();
+      assert(!dialog.open && document.querySelector('#photo-dialog').open &&
+        document.querySelector('#photo-dialog-title').textContent==='Shanghai street',
+        'Selecting an update photograph did not open its detail viewer.');
     })],
     ['Home interaction keeps the visible photo clickable until the next image finishes loading',()=>fixture({delayDisplay:true},async({document,state})=>{
       await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first' && state.releaseDisplay,'delayed neighbor display');
