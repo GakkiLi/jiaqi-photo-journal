@@ -13,7 +13,7 @@ function offlineResponse() {
   }[locale];
   const home=new URL('./#/',self.location.href);
   home.searchParams.set('pwa-retry',Date.now()+'-'+Math.random().toString(36).slice(2));
-  const html=`<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${text.title} · Jiaqi LI</title><style>html{color-scheme:light dark}body{margin:0;padding:24px;background:#fafaf8;color:#191919;font:16px/1.7 'Manrope',sans-serif}main{max-width:520px;margin:60px auto}h1{font-size:28px;font-weight:400;margin:0 0 28px}h2{font-size:20px;font-weight:400}p{color:#626262}a{display:inline-block;color:inherit;padding:10px 0;text-underline-offset:5px}@media(prefers-color-scheme:dark){body{background:#0b0b0b;color:#f2f2f2}p{color:#aaa}}</style></head><body><main><h1>Jiaqi LI</h1><h2>${text.title}</h2><p>${text.message}</p><a href="${home.href}">${text.retry}</a></main></body></html>`;
+  const html=`<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${text.title} · Jiaqi LI</title><style>html{color-scheme:only light}body{margin:0;padding:24px;background:#fafaf8;color:#191919;font:16px/1.7 'Manrope',sans-serif}main{max-width:520px;margin:60px auto}h1{font-size:28px;font-weight:400;margin:0 0 28px}h2{font-size:20px;font-weight:400}p{color:#626262}a{display:inline-block;color:inherit;padding:10px 0;text-underline-offset:5px}</style></head><body><main><h1>Jiaqi LI</h1><h2>${text.title}</h2><p>${text.message}</p><a href="${home.href}">${text.retry}</a></main></body></html>`;
   return new Response(html,{status:503,headers:{
     'Content-Type':'text/html; charset=utf-8',
     'Cache-Control':'no-store',

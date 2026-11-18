@@ -244,7 +244,6 @@
     ,'Signed out.': {zh:'已退出登录。',fr:'Vous êtes déconnecté.'}
     ,'Supabase library could not load. Check your connection and reload.': {zh:'Supabase 库加载失败，请检查网络并重新加载。',fr:'La bibliothèque Supabase n’a pas pu être chargée. Vérifiez votre connexion et rechargez la page.'}
     ,'This account is not the administrator.': {zh:'此账号不是配置的管理员。',fr:'Ce compte n’est pas l’administrateur configuré.'}
-    ,'Theme changed, but this browser could not save your preference.': {zh:'主题已更改，但浏览器无法保存此偏好设置。',fr:'Le thème a changé, mais le navigateur n’a pas pu mémoriser votre préférence.'}
     ,'Shanghai, China': {zh:'上海，中国',fr:'Shanghai, Chine'}
     ,'Shanghai, China / PHOTOGRAPHER': {zh:'上海，中国 / 摄影师',fr:'Shanghai, Chine / PHOTOGRAPHE'}
     ,'PHOTOGRAPHER / PHOTO JOURNAL': {zh:'摄影师 / 摄影日记',fr:'PHOTOGRAPHE / JOURNAL PHOTO'}

@@ -1,12 +1,6 @@
 (() => {
-  const key = 'jiaqi-photo-theme';
   const root = document.documentElement;
   let theme = 'light';
-  try {
-    if (localStorage.getItem(key) === 'dark') theme = 'dark';
-  } catch (error) {
-    console.warn('Theme preference could not be read:', error);
-  }
   function apply() {
     root.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]').content = theme === 'light' ? '#fafaf8' : '#0b0b0b';
@@ -27,15 +21,6 @@
     document.querySelector('#theme-toggle').addEventListener('click', () => {
       theme = theme === 'light' ? 'dark' : 'light';
       apply();
-      try {
-        localStorage.setItem(key, theme);
-      } catch (error) {
-        console.warn('Theme preference could not be saved:', error);
-        const toast = document.querySelector('#toast');
-        toast.textContent = window.siteI18n ? siteI18n.t('Theme changed, but this browser could not save your preference.') : 'Theme changed, but this browser could not save your preference.';
-        toast.classList.add('visible');
-        setTimeout(() => toast.classList.remove('visible'), 5000);
-      }
     });
   });
 })();
