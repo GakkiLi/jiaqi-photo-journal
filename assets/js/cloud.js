@@ -3,8 +3,8 @@ const cloud = (() => {
   const publicKey = 'sb_publishable_issq46V57uqVqUTAxMbiKw_D3keQ7so';
   const adminUID = 'cf2eda19-9dac-4e1e-bd05-89e093147526';
   const bucket = 'portfolio-images';
-  const publicColumns = 'id,title,category,tags,location,taken_on,bundled_filename,storage_path,published,sort_order,created_at,image_variants,location_status,location_latitude,location_longitude';
-  const adminColumns = `${publicColumns},edit_version`;
+  const publicColumns = 'id,title,category,tags,location,taken_on,bundled_filename,storage_path,edited_storage_path,edited_image_variants,published,sort_order,created_at,image_variants,location_status,location_latitude,location_longitude';
+  const adminColumns = `${publicColumns},edit_version,edit_adjustments`;
   let client;
   let user = null;
   let publicRows = [];
@@ -14,6 +14,7 @@ const cloud = (() => {
   let message = '';
   let selectedId = '';
   let newlyUploadedId = '';
+  let imageEditorSource = null;
   let loadVersion = 0;
   let adminSnapshot = '';
   let started = false;
@@ -29,9 +30,11 @@ const cloud = (() => {
     for (const photo of [...publicRows,...adminRows]) {
       if (photo.id!==id) continue;
       photo.image_error=true;
-      signedImages.delete(photo.storage_path);
-      signedImages.delete(variantPath(photo.storage_path,'thumb'));
-      signedImages.delete(variantPath(photo.storage_path,'display'));
+      for (const path of [photo.storage_path,photo.edited_storage_path].filter(Boolean)) {
+        signedImages.delete(path);
+        signedImages.delete(variantPath(path,'thumb'));
+        signedImages.delete(variantPath(path,'display'));
+      }
     }
     status(siteI18n.t('Some images are unavailable. Other photographs are still accessible.'),true);
   }
@@ -124,9 +127,19 @@ const cloud = (() => {
   async function resolveImage(id, variant = 'original') {
     if (!['original','thumb','display'].includes(variant)) throw new Error(`Unsupported image variant: ${variant}`);
     const photo = [...publicRows,...adminRows].find(row=>row.id===id);
-    if (!photo?.storage_path) throw new Error(`Cloud photograph is unavailable: ${id}`);
-    const path = variant==='original' || !photo.image_variants ?
-      photo.storage_path : variantPath(photo.storage_path,variant);
+    if (!photo) throw new Error(`Cloud photograph is unavailable: ${id}`);
+    const path = photo.edited_storage_path || photo.storage_path;
+    if (!path) throw new Error(`Cloud photograph is unavailable: ${id}`);
+    const hasVariants=photo.edited_storage_path ? photo.edited_image_variants : photo.image_variants;
+    const imagePath = variant==='original' || !hasVariants ? path : variantPath(path,variant);
+    return resolveStoragePath(imagePath);
+  }
+  async function resolveOriginalImage(id) {
+    const photo=[...publicRows,...adminRows].find(row=>row.id===id);
+    if (!photo?.storage_path) throw new Error(`Original cloud photograph is unavailable: ${id}`);
+    return resolveStoragePath(photo.storage_path);
+  }
+  async function resolveStoragePath(path) {
     const cached = signedImages.get(path);
     if (cached && cached.expiresAt>Date.now()) return cached.url;
     if (pendingImages.has(path)) return pendingImages.get(path);
@@ -176,7 +189,7 @@ const cloud = (() => {
     const categoryField=photo.id===newlyUploadedId
       ? `<input type="hidden" name="category" value="${escapeHTML(photo.category)}">`
       : `<label>Category<select name="category">${categories.filter(c=>c.id!=='all').map(c=>`<option value="${c.id}" ${c.id===photo.category?'selected':''}>${c.name}</option>`).join('')}</select></label>`;
-    return `<form id="cloud-edit" class="admin-form">
+    return `${imageEditor(photo)}<form id="cloud-edit" class="admin-form">
       <h2>Edit photograph</h2>
       <label>Title<input name="title" maxlength="80" required value="${escapeHTML(photo.title)}"><small data-i18n="English title capitalization is corrected when you leave this field.">English title capitalization is corrected when you leave this field.</small></label>
       ${categoryField}
@@ -190,6 +203,138 @@ const cloud = (() => {
       <div class="admin-actions"><button class="button button-dark" type="submit">Save changes</button><button class="button button-outline" type="button" data-admin-action="cancel">Cancel</button></div>
       ${!photo.bundled_filename ? '<button class="button button-outline" type="button" data-admin-action="delete">Delete photograph permanently</button>' : ''}
     </form>`;
+  }
+  const adjustmentDefaults={brightness:0,contrast:0,highlights:0,shadows:0,blackWhite:100,cropLeft:0,cropTop:0,cropRight:0,cropBottom:0,rotation:0,flipHorizontal:false,flipVertical:false};
+  function normalizeAdjustments(value={}) {
+    if (!value || typeof value!=='object' || Array.isArray(value)) value={};
+    const result={...adjustmentDefaults};
+    for (const [name,base] of Object.entries(adjustmentDefaults)) {
+      if (typeof base==='boolean') result[name]=value[name]===true;
+      else if (name==='rotation') result[name]=[0,90,180,270].includes(Number(value[name]))?Number(value[name]):0;
+      else {
+        const number=Number(value[name]);
+        const minimum=name.startsWith('crop')?0:name==='blackWhite'?0:-50;
+        const maximum=name.startsWith('crop')?45:name==='blackWhite'?100:50;
+        result[name]=Number.isFinite(number)?Math.max(minimum,Math.min(maximum,Math.round(number))):base;
+      }
+    }
+    return result;
+  }
+  function imageEditor(photo) {
+    const saved=normalizeAdjustments(photo.edit_adjustments);
+    const range=(name,label,min,max,value)=>`<label>${label}<output data-adjustment-output="${name}">${value}</output><input type="range" min="${min}" max="${max}" step="1" name="${name}" data-adjustment="${name}" value="${value}"></label>`;
+    const imageURL=photo.storage_path ? '' : `Leica_Photo/${encodeURIComponent(photo.image)}`;
+    return `<details class="admin-image-editor" data-image-editor>
+      <summary>Adjust photograph</summary>
+      <p>Adjustments always start from the preserved original. Save publishes the new image immediately when this photograph is published.</p>
+      <div class="admin-image-preview-wrap"><canvas class="admin-image-preview" aria-label="Photograph adjustment preview"></canvas></div>
+      <p data-image-editor-status role="status">Loading original photograph…</p>
+      <div class="admin-image-controls">
+        ${range('brightness','Brightness',-50,50,saved.brightness)}
+        ${range('contrast','Contrast',-50,50,saved.contrast)}
+        ${range('highlights','Highlights',-50,50,saved.highlights)}
+        ${range('shadows','Shadows',-50,50,saved.shadows)}
+        ${range('blackWhite','Black and white',0,100,saved.blackWhite)}
+        ${range('cropLeft','Crop left',0,45,saved.cropLeft)}
+        ${range('cropTop','Crop top',0,45,saved.cropTop)}
+        ${range('cropRight','Crop right',0,45,saved.cropRight)}
+        ${range('cropBottom','Crop bottom',0,45,saved.cropBottom)}
+        <label>Rotation<select name="rotation" data-adjustment="rotation">${[0,90,180,270].map(degrees=>`<option value="${degrees}" ${Number(saved.rotation)===degrees?'selected':''}>${degrees}°</option>`).join('')}</select></label>
+        <label class="admin-check"><input type="checkbox" name="flipHorizontal" data-adjustment="flipHorizontal" ${saved.flipHorizontal?'checked':''}>Flip horizontally</label>
+        <label class="admin-check"><input type="checkbox" name="flipVertical" data-adjustment="flipVertical" ${saved.flipVertical?'checked':''}>Flip vertically</label>
+      </div>
+      <div class="admin-actions"><button class="button button-dark" type="button" data-admin-action="save-image">Save image adjustment</button><button class="button button-outline" type="button" data-admin-action="restore-image" ${photo.edited_storage_path?'':'hidden'}>Restore original</button></div>
+      ${photo.storage_path?'<p>Cloud original is preserved. The existing upload may already be smaller than your camera original.</p>':'<p>The original bundled file remains unchanged in the website deployment.</p>'}
+    </details>
+    <img class="admin-image-source" data-image-source data-image-url="${escapeHTML(imageURL)}" alt="" aria-hidden="true">`;
+  }
+  function readImageAdjustments(form) {
+    const result={};
+    for (const [name,value] of Object.entries(adjustmentDefaults)) {
+      const input=form.querySelector(`[name="${CSS.escape(name)}"]`);
+      if (!input) continue;
+      result[name]=input.type==='checkbox'?input.checked:Number(input.value);
+    }
+    return normalizeAdjustments(result);
+  }
+  function loadImageEditor() {
+    const form=$('#cloud-edit');
+    const panel=$('#main [data-image-editor]');
+    if (!panel) return;
+    const photo=adminRows.find(row=>row.id===selectedId);
+    const source=new Image();
+    imageEditorSource=null;
+    source.crossOrigin='anonymous';
+    const status=panel.querySelector('[data-image-editor-status]');
+    const canvas=panel.querySelector('canvas');
+    const update=()=>{
+      if (!source.naturalWidth) return;
+      try { drawImageAdjustment(source,canvas,readImageAdjustments(panel),1200); }
+      catch (error) {
+        console.error('Could not render image adjustment preview:',error);
+        status.textContent=error.message;
+      }
+    };
+    source.onload=()=>{
+      imageEditorSource=source;
+      status.textContent=siteI18n.t('Preview ready. Changes are not saved until you choose Save image adjustment.');
+      update();
+    };
+    source.onerror=()=>{
+      status.textContent=siteI18n.t('The original image could not be loaded. Refresh and retry before saving.');
+    };
+    panel.addEventListener('input',event=>{
+      if (!event.target.matches('[data-adjustment]')) return;
+      const output=panel.querySelector(`[data-adjustment-output="${CSS.escape(event.target.name)}"]`);
+      if (output) output.value=event.target.value;
+      update();
+    });
+    panel.addEventListener('change',update);
+    if (photo.storage_path) {
+      cloud.resolveOriginalImage(photo.id).then(url=>{source.src=url;}).catch(error=>{
+        console.error('Could not load original for image editing:',error);
+        status.textContent=`Original image unavailable: ${error.message}`;
+      });
+    } else {
+      source.src=panel.nextElementSibling.dataset.imageUrl;
+    }
+  }
+  function drawImageAdjustment(source,canvas,adjustments,maxDimension) {
+    const left=adjustments.cropLeft/100,top=adjustments.cropTop/100;
+    const right=adjustments.cropRight/100,bottom=adjustments.cropBottom/100;
+    const sx=source.naturalWidth*left,sy=source.naturalHeight*top;
+    const sw=source.naturalWidth*(1-left-right),sh=source.naturalHeight*(1-top-bottom);
+    const rotated=adjustments.rotation===90 || adjustments.rotation===270;
+    const scale=Math.min(1,maxDimension/Math.max(rotated?sh:sw,rotated?sw:sh));
+    canvas.width=Math.max(1,Math.round((rotated?sh:sw)*scale));
+    canvas.height=Math.max(1,Math.round((rotated?sw:sh)*scale));
+    const context=canvas.getContext('2d',{willReadFrequently:true});
+    if (!context) throw new Error(siteI18n.t('This browser does not support image editing.'));
+    context.save();
+    context.translate(canvas.width/2,canvas.height/2);
+    context.rotate(adjustments.rotation*Math.PI/180);
+    context.scale(adjustments.flipHorizontal?-1:1,adjustments.flipVertical?-1:1);
+    context.filter='none';
+    context.drawImage(source,sx,sy,sw,sh,-sw*scale/2,-sh*scale/2,sw*scale,sh*scale);
+    context.restore();
+    const pixels=context.getImageData(0,0,canvas.width,canvas.height);
+    const contrast=adjustments.contrast;
+    const contrastFactor=(259*(contrast+255))/(255*(259-contrast));
+    const saturation=1-adjustments.blackWhite/100;
+    for (let index=0;index<pixels.data.length;index+=4) {
+      const data=pixels.data;
+      const luminance=.2126*data[index]+.7152*data[index+1]+.0722*data[index+2];
+      const highlightWeight=(luminance/255)**2;
+      const shadowWeight=(1-luminance/255)**2;
+      const tone=adjustments.highlights*highlightWeight*.7+adjustments.shadows*shadowWeight*.7;
+      const gray=contrastFactor*(luminance-128)+128+adjustments.brightness*1.25+tone;
+      for (let channel=0;channel<3;channel++) {
+        const contrasted=contrastFactor*(data[index+channel]-128)+128;
+        const bright=contrasted+adjustments.brightness*1.25+tone;
+        data[index+channel]=Math.max(0,Math.min(255,gray+(bright-gray)*saturation));
+      }
+    }
+    context.putImageData(pixels,0,0);
   }
   function tagPicker(selected = []) {
     const available=[...new Set(adminRows.flatMap(photo=>photo.tags))].sort((first,second)=>first.localeCompare(second,undefined,{sensitivity:'base'}));
@@ -253,7 +398,7 @@ const cloud = (() => {
     return `<article class="admin-item">${photoMarkup(row,'thumb','loading="lazy" decoding="async"')}<div><h3>${escapeHTML(row.title)}</h3><p><span>${row.published?'Published':row.bundled_filename?'Unpublished (public image file)':'Unpublished / private draft'}</span> · <span>${escapeHTML(categoryName(row.category))}</span> · <span>Order</span> ${row.sort_order}</p><p class="admin-location">${escapeHTML(row.location)}</p><div class="admin-order-controls"><button class="button button-outline" data-edit-id="${escapeHTML(row.id)}">Edit</button>${moveButton('up',index===0)}${moveButton('down',index===adminRows.length-1)}</div></div></article>`;
   }
   function formSnapshot() {
-    return JSON.stringify([...$('#main').querySelectorAll('#cloud-edit input,#cloud-edit select,#cloud-upload input,#cloud-upload select')].filter(input=>!input.closest('.tag-options') && !input.matches('.tag-search')).map(input=>[
+    return JSON.stringify([...$('#main').querySelectorAll('#cloud-edit input,#cloud-edit select,#cloud-upload input,#cloud-upload select')].filter(input=>!input.closest('.tag-options') && !input.matches('.tag-search') && !['expected_edit_version','expected_sort_order'].includes(input.name)).map(input=>[
       input.name || input.className,
       input.type==='checkbox'?input.checked:input.type==='file'?[...input.files].map(file=>[file.name,file.size,file.lastModified]):input.value
     ]));
@@ -262,7 +407,15 @@ const cloud = (() => {
     return !hasUnsavedEdits() || confirm(siteI18n.t('Discard unsaved changes?'));
   }
   function hasUnsavedEdits() {
-    return Boolean($('#cloud-edit,#cloud-upload')) && formSnapshot()!==adminSnapshot;
+    return Boolean($('#cloud-edit,#cloud-upload')) &&
+      (formSnapshot()!==adminSnapshot || hasUnsavedImageAdjustments());
+  }
+  function hasUnsavedImageAdjustments() {
+    const form=$('#cloud-edit'),photo=adminRows.find(row=>row.id===selectedId);
+    if (!form || !photo) return false;
+    const current=readImageAdjustments($('#main [data-image-editor]'));
+    const saved=normalizeAdjustments(photo.edit_adjustments);
+    return JSON.stringify(current)!==JSON.stringify(saved);
   }
   function canLeave() {
     return !busy && discardEdits();
@@ -301,7 +454,14 @@ const cloud = (() => {
     updateOrderStatus();
     icons();
     if (globalThis.hydratePhotoImages) globalThis.hydratePhotoImages($('#main'));
+    loadImageEditor();
     adminSnapshot=formSnapshot();
+  }
+  function refreshAdminList() {
+    const list=$('#main .admin-list');
+    if (!list) return;
+    list.innerHTML=adminRows.map(adminPhoto).join('');
+    if (globalThis.hydratePhotoImages) globalThis.hydratePhotoImages(list);
   }
   function setBusy(value) {
     busy = value;
@@ -375,16 +535,143 @@ const cloud = (() => {
     }
     fail(error);
   }
-  async function storeVariants(photo,source) {
+  async function requireImageEditingSchema() {
+    const hint='Database update required: run database/migrations/supabase-image-editing.sql in the Supabase SQL Editor, then reload. No image has been changed.';
+    const {error}=await client.from('portfolio_photos')
+      .select('edited_storage_path,edited_image_variants,edit_adjustments').limit(0);
+    if (error && ['42703','PGRST204'].includes(error.code)) throw new Error(siteI18n.t(hint));
+    fail(error);
+  }
+  async function uploadVariantsForPath(path,source) {
     for (const [variant,maxDimension,quality] of [['thumb',640,.78],['display',1600,.84]]) {
       const blob=await compressPhoto(source,{maxDimension,quality});
-      const {error}=await client.storage.from(bucket).upload(variantPath(photo.storage_path,variant),blob,{contentType:'image/jpeg',upsert:false,cacheControl:'31536000'});
-      const status=String(error?.statusCode || error?.status || '');
-      const duplicate=status==='409' || status==='400' && /already exists/i.test(error?.message || '');
-      if (error && !duplicate) fail(error);
+      const {error}=await client.storage.from(bucket).upload(variantPath(path,variant),blob,{
+        contentType:'image/jpeg',upsert:false,cacheControl:'31536000'
+      });
+      fail(error);
     }
+  }
+  async function storeVariants(photo,source) {
+    await uploadVariantsForPath(photo.storage_path,source);
     const {error}=await client.from('portfolio_photos').update({image_variants:true}).eq('id',photo.id).select('id').single();
     fail(error);
+  }
+  function adjustmentBlob(source,adjustments) {
+    const canvas=document.createElement('canvas');
+    drawImageAdjustment(source,canvas,adjustments,2400);
+    return new Promise((resolve,reject)=>{
+      const qualities=[.9,.82,.72];
+      const encode=()=>{
+        const quality=qualities.shift();
+        if (quality===undefined) { reject(new Error('Edited image exceeds the 10 MiB upload limit. Reduce the crop or use a smaller source.')); return; }
+        canvas.toBlob(blob=>{
+          if (!blob) {reject(new Error('Image processing failed. Please retry.'));return;}
+          if (blob.size>10*1024*1024) {encode();return;}
+          resolve(blob);
+        },'image/jpeg',quality);
+      };
+      encode();
+    });
+  }
+  async function saveImageAdjustment() {
+    requireAdmin();
+    await requireEditSchema();
+    await requireImageEditingSchema();
+    const photo=adminRows.find(row=>row.id===selectedId);
+    const panel=$('#main [data-image-editor]');
+    if (!photo || !panel || !imageEditorSource?.naturalWidth) {
+      throw new Error('The original image is not ready. Wait for the preview and retry.');
+    }
+    const expectedVersion=Number($('#cloud-edit [name="expected_edit_version"]')?.value);
+    if (!Number.isInteger(expectedVersion) || expectedVersion!==photo.edit_version) {
+      throw new Error(siteI18n.t('This photograph changed in another session. Refresh the list before saving.'));
+    }
+    const adjustments=readImageAdjustments(panel);
+    const blob=await adjustmentBlob(imageEditorSource,adjustments);
+    const path=`${crypto.randomUUID()}.jpg`;
+    const {error:uploadError}=await client.storage.from(bucket).upload(path,blob,{
+      contentType:'image/jpeg',upsert:false,cacheControl:'60'
+    });
+    if (uploadError) throw new Error(`Edited image upload was not confirmed. Retry after checking Storage for ${path}. ${uploadError.message}`);
+    try {
+      await uploadVariantsForPath(path,blob);
+    } catch (error) {
+      throw new Error(`Edited image was uploaded, but preview generation failed. The original remains in use; retry with a new adjustment. Check Storage for ${path}. ${error.message}`);
+    }
+    const {data,error}=await client.from('portfolio_photos').update({
+      edited_storage_path:path,edited_image_variants:true,edit_adjustments:adjustments
+    }).eq('id',photo.id).eq('edit_version',expectedVersion).select('id').maybeSingle();
+    if (error) throw new Error(`Edited image is uploaded, but metadata was not confirmed. Refresh before retrying and keep ${path} in Storage until its use is checked. ${error.message}`);
+    if (!data) throw new Error('This photograph changed in another session. The new image remains unused in Storage; refresh the list before trying again.');
+    const previousPath=photo.edited_storage_path;
+    try { await refresh(true); }
+    catch (error) {
+      throw new Error(`The image was saved as ${path}, but the list could not refresh. Reload before editing again; the previous copy ${previousPath || '(none)'} was left untouched. ${error.message}`);
+    }
+    refreshAdminList();
+    const current=adminRows.find(row=>row.id===photo.id);
+    const versionField=$('#cloud-edit [name="expected_edit_version"]');
+    if (current && versionField) versionField.value=current.edit_version;
+    const restoreButton=$('#main [data-admin-action="restore-image"]');
+    if (restoreButton) restoreButton.hidden=false;
+    message=siteI18n.t('Image adjustment saved. The original is preserved.');
+    if (previousPath) {
+      const oldPaths=[previousPath,variantPath(previousPath,'thumb'),variantPath(previousPath,'display')];
+      try {
+        const cleanup=await client.storage.from(bucket).remove(oldPaths);
+        if (cleanup.error) message+=` Previous edit cleanup failed; remove unused objects ${oldPaths.join(', ')} in Storage.`;
+      } catch (error) {
+        message+=` Previous edit cleanup could not be confirmed; check Storage for unused objects ${oldPaths.join(', ')}. ${error.message}`;
+      }
+    }
+  }
+  async function restoreOriginalImage() {
+    requireAdmin();
+    await requireEditSchema();
+    await requireImageEditingSchema();
+    const photo=adminRows.find(row=>row.id===selectedId);
+    if (!photo?.edited_storage_path) throw new Error('This photograph has no saved image adjustment.');
+    const expectedVersion=Number($('#cloud-edit [name="expected_edit_version"]')?.value);
+    if (!Number.isInteger(expectedVersion) || expectedVersion!==photo.edit_version) {
+      throw new Error(siteI18n.t('This photograph changed in another session. Refresh the list before saving.'));
+    }
+    if (!confirm(siteI18n.t('Restore the original photograph? The saved edited copy will be removed.'))) return;
+    const oldPath=photo.edited_storage_path;
+    const {data,error}=await client.from('portfolio_photos').update({
+      edited_storage_path:null,edited_image_variants:false,edit_adjustments:{}
+    }).eq('id',photo.id).eq('edit_version',expectedVersion).select('id').maybeSingle();
+    fail(error);
+    if (!data) throw new Error('This photograph changed in another session. Refresh the list before restoring it.');
+    try { await refresh(true); }
+    catch (error) {
+      throw new Error(`The original was restored, but the list could not refresh. Reload before editing again; the old edited copy ${oldPath} was left in Storage. ${error.message}`);
+    }
+    refreshAdminList();
+    const current=adminRows.find(row=>row.id===photo.id);
+    const versionField=$('#cloud-edit [name="expected_edit_version"]');
+    if (current && versionField) versionField.value=current.edit_version;
+    const panel=$('#main [data-image-editor]');
+    if (panel) {
+      const defaults=normalizeAdjustments();
+      panel.querySelectorAll('[data-adjustment]').forEach(input=>{
+        input.type==='checkbox' ? input.checked=defaults[input.name] : input.value=defaults[input.name];
+        const output=panel.querySelector(`[data-adjustment-output="${CSS.escape(input.name)}"]`);
+        if (output) output.value=String(defaults[input.name]);
+      });
+      const restoreButton=panel.querySelector('[data-admin-action="restore-image"]');
+      if (restoreButton) restoreButton.hidden=true;
+      if (imageEditorSource) drawImageAdjustment(imageEditorSource,panel.querySelector('canvas'),defaults,1200);
+      panel.querySelector('[data-image-editor-status]').textContent=siteI18n.t('Original photograph restored. Adjustments are reset.');
+    }
+    const oldPaths=[oldPath,variantPath(oldPath,'thumb'),variantPath(oldPath,'display')];
+    try {
+      const cleanup=await client.storage.from(bucket).remove(oldPaths);
+      message=cleanup.error ?
+        `Original restored, but edited-copy cleanup failed. Remove ${oldPaths.join(', ')} in Storage.`
+        :siteI18n.t('Original photograph restored. The bundled or uploaded original was not changed.');
+    } catch (error) {
+      message=`Original restored, but edited-copy cleanup could not be confirmed. Check Storage for ${oldPaths.join(', ')}. ${error.message}`;
+    }
   }
   async function optimizeExistingImages() {
     requireAdmin();
@@ -413,7 +700,7 @@ const cloud = (() => {
     // Fetch raw database rows: expiring image URLs and UI caches are not backups.
     const records = await rows(client,true);
     requireAdmin();
-    const fields = ['id','title','category','tags','location','location_status','location_latitude','location_longitude','taken_on','bundled_filename','storage_path','image_variants','published','sort_order','edit_version','created_at'];
+    const fields = ['id','title','category','tags','location','location_status','location_latitude','location_longitude','taken_on','bundled_filename','storage_path','edited_storage_path','edited_image_variants','edit_adjustments','image_variants','published','sort_order','edit_version','created_at'];
     const exportedAt = new Date().toISOString();
     const backup = {
       format:'jiaqi-photo-journal-metadata',
@@ -541,9 +828,11 @@ const cloud = (() => {
     fail(error);
     selectedId = '';
     newlyUploadedId = '';
-    const cleanup = await client.storage.from(bucket).remove([photo.storage_path,variantPath(photo.storage_path,'thumb'),variantPath(photo.storage_path,'display')]);
+    const paths=[photo.storage_path,variantPath(photo.storage_path,'thumb'),variantPath(photo.storage_path,'display')];
+    if (photo.edited_storage_path) paths.push(photo.edited_storage_path,variantPath(photo.edited_storage_path,'thumb'),variantPath(photo.edited_storage_path,'display'));
+    const cleanup = await client.storage.from(bucket).remove(paths);
     await changed();
-    if (cleanup.error) throw new Error(`Photo removed from the gallery, but file cleanup failed: ${cleanup.error.message}. Delete unused object ${photo.storage_path} in Storage.`);
+    if (cleanup.error) throw new Error(`Photo removed from the gallery, but file cleanup failed: ${cleanup.error.message}. Delete unused objects ${paths.join(', ')} in Storage.`);
     message = 'Photograph deleted.';
   }
   async function start() {
@@ -594,6 +883,8 @@ const cloud = (() => {
     event.preventDefault();
     const form = event.target;
     const values = new FormData(form);
+    if (form.id==='cloud-edit' && hasUnsavedImageAdjustments() &&
+      !confirm(siteI18n.t('Discard unsaved image adjustments? Save them separately first.'))) return;
     if (form.id==='cloud-edit' && Number(values.get('sort_order'))!==Number(values.get('expected_sort_order')) && orderConflicts(Number(values.get('sort_order'))).length &&
       !confirm(siteI18n.t('This order is already used. Insert this photo before that position?'))) return;
     action(async()=>{
@@ -622,7 +913,8 @@ const cloud = (() => {
     }
     const button = event.target.closest('[data-admin-action]');
     if (!button || busy) return;
-    if (button.dataset.adminAction!=='export' && !discardEdits()) return;
+    const actionName=button.dataset.adminAction;
+    if (!['export','save-image','restore-image'].includes(actionName) && !discardEdits()) return;
     if (button.dataset.adminAction==='normalize-order' && !confirm(siteI18n.t('Renumber photos as 10, 20, 30 while keeping their current sequence?'))) return;
     action(async()=>{
       switch(button.dataset.adminAction) {
@@ -638,6 +930,8 @@ const cloud = (() => {
         case 'cancel': selectedId=''; newlyUploadedId=''; break;
         case 'delete': await remove(); break;
         case 'export': await exportMetadata(); break;
+        case 'save-image': await saveImageAdjustment(); break;
+        case 'restore-image': await restoreOriginalImage(); break;
         case 'optimize': await optimizeExistingImages(); break;
         case 'normalize-order':
           await orderRequest('normalize'); await changed(); message=siteI18n.t('Photo order normalized.'); break;
@@ -646,7 +940,7 @@ const cloud = (() => {
           await orderRequest(button.dataset.adminAction==='move-up'?'up':'down',{p_photo_id:button.dataset.orderId});
           await changed(); message=siteI18n.t('Photo order updated.'); break;
       }
-    },button.dataset.adminAction !== 'export').then(()=>{
+    },!['export','save-image','restore-image'].includes(actionName)).then(()=>{
       if (!button.dataset.orderId || !route().isAdmin) return;
       const target=$('#main').querySelector(`[data-order-id="${CSS.escape(button.dataset.orderId)}"][data-admin-action="${button.dataset.adminAction}"]`);
       const focus=target?.disabled?target.parentElement.querySelector('button:not(:disabled)'):target;
@@ -665,5 +959,5 @@ const cloud = (() => {
     event.preventDefault();
     event.returnValue='';
   });
-  return {photos,renderAdmin,start,canLeave,resolveImage,imageFailure};
+  return {photos,renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure};
 })();

@@ -26,7 +26,7 @@
       const {PGlite}=await import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.3.14/dist/index.js');
       database=new PGlite();
       await database.waitReady;
-      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql'].map(async filename=>{
+      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql'].map(async filename=>{
         const response=await fetch(new URL('../'+filename,location.href),{cache:'no-store'});
         if (!response.ok) throw new Error('Cannot read '+filename);
         return response.text();
@@ -128,9 +128,26 @@
         const before=JSON.stringify(await rows());
         await database.exec('reset role');
         await database.exec(sources[2]);
+        await database.exec(sources[4]);
         await administrator();
         assert(JSON.stringify(await rows())===before,'Migration changed existing metadata.');
         assert((await rpc('check')).rows[0].result.version===2,'Migration downgraded the RPC.');
+      });
+      await check('Image-editing migration preserves originals and versions adjustment metadata',async()=>{
+        const before=(await rows())[0];
+        await database.query(`update public.portfolio_photos set edited_storage_path=$1,
+          edited_image_variants=true,edit_adjustments=$2::jsonb where id=$3`,[
+          '00000000-0000-0000-0000-000000000005.jpg',JSON.stringify({brightness:12,blackWhite:100}),before.id
+        ]);
+        let updated=(await rows()).find(photo=>photo.id===before.id);
+        assert(updated.storage_path===before.storage_path && updated.edited_storage_path && updated.edit_version===before.edit_version+1,
+          'Saving adjustments replaced the original or failed to advance its version.');
+        await database.query(`update public.portfolio_photos set edited_storage_path=null,
+          edited_image_variants=false,edit_adjustments='{}'::jsonb where id=$1`,[before.id]);
+        updated=(await rows()).find(photo=>photo.id===before.id);
+        assert(updated.storage_path===before.storage_path && updated.edited_storage_path===null &&
+          updated.edit_version===before.edit_version+2,'Restoring the original changed its source or did not invalidate stale editors.');
+        await reject(()=>database.query(`update public.portfolio_photos set edit_adjustments='[]'::jsonb where id=$1`,[before.id]),'check constraint');
       });
       await check('Tagged uploads atomically create private drafts with selected tags',async()=>{
         const result=await database.query('select public.portfolio_append_photo_with_tags($1,$2::jsonb) as result',[

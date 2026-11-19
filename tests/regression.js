@@ -48,7 +48,7 @@
       {id:'test-first',title:'Shanghai street',category:'street',tags:['Leica'],location:'Shanghai',location_status:'confirmed',location_latitude:31.2304,location_longitude:121.4737,taken_on:'2026-01-02',bundled_filename:'L1000209.jpg',published:true,sort_order:10},
       {id:'test-second',title:'Second photo',category:'nature',tags:['Nature'],location:'',taken_on:null,bundled_filename:'L1000011.jpg',published:true,sort_order:20},
       {id:'test-draft',title:'Private draft',category:'life',tags:[],location:'',taken_on:null,bundled_filename:'L1000014.jpg',published:false,sort_order:30}
-    ].map(record=>({...record,edit_version:1}));
+    ].map(record=>({...record,edited_storage_path:null,edited_image_variants:false,edit_adjustments:{},edit_version:1}));
     if (options.savedPlaceCandidates) Object.assign(records[1],{
       location:'Marseille, France',location_status:'confirmed',location_latitude:43.2965,location_longitude:5.3698
     });
@@ -137,7 +137,7 @@
       let source='';
       Object.defineProperty(image,'src',{
         get:()=>imageSource.get.call(image),
-        set:value=>{source=String(value);imageSource.set.call(image,source.startsWith('Leica_Photo/')?fixtureImage:value);}
+        set:value=>{source=String(value);imageSource.set.call(image,source.startsWith('Leica_Photo/') || options.imageEditing && source.includes('supabase.co')?fixtureImage:value);}
       });
       image.decode=()=>{
         const loaded=image.complete && image.naturalWidth?Promise.resolve():new Promise((resolve,reject)=>{
@@ -225,12 +225,20 @@
           return options.adminFailure?{data:null,error:{message:'Fixture admin outage'}}:{data:structuredClone(records),error:null};
         }
       }),
-      update:patch=>({eq:(field,id)=>({select:()=>({single:async()=>{
-        write({type:'update',id});
-        const record=records.find(photo=>photo.id===id);
-        Object.assign(record,patch);
-        return {data:{id},error:null};
-      }})})}),
+      update:patch=>{
+        const filters={};
+        const execute=async()=>{
+          const record=records.find(photo=>Object.entries(filters).every(([field,value])=>photo[field]===value));
+          if (!record) return {data:null,error:null};
+          write({type:'update',id:record.id,patch:structuredClone(patch)});
+          Object.assign(record,patch);
+          if ('edited_storage_path' in patch || 'edit_adjustments' in patch) record.edit_version++;
+          return {data:{id:record.id},error:null};
+        };
+        const selection={single:execute,maybeSingle:execute};
+        const query={eq(field,value){filters[field]=value;return this;},select(){return selection;}};
+        return query;
+      },
       delete:()=>({eq:(field,id)=>({select:()=>({single:async()=>{
         write({type:'delete',id});
         const index=records.findIndex(photo=>photo.id===id);
@@ -271,7 +279,9 @@
         write({type:'save',id:record.id});
         return {data:{id:record.id},error:null};
       },storage:{from:()=>({
-        createSignedUrls:async paths=>({data:paths.map(path=>({path,error:'Fixture missing object',signedUrl:null})),error:null}),
+        createSignedUrls:async paths=>({data:paths.map(path=>options.imageEditing?
+          {path,signedUrl:`https://ejvwbttrqakzgzjshlqq.supabase.co/storage/v1/object/sign/portfolio-images/${path}`}:
+          {path,error:'Fixture missing object',signedUrl:null}),error:null}),
         createSignedUrl:async()=>({data:null,error:{message:'Fixture missing object'}}),
         upload:async(path,blob)=>{
           write({type:'upload',path});
@@ -552,6 +562,59 @@
       await waitFor(()=>state.confirmations===1 && view.location.hash==='#/admin');
       assert(title.value==='Edited Title',`Cancelled navigation changed the edited title to ${JSON.stringify(title.value)}.`);
       assert(!document.querySelector('#cloud-edit [name="published"]').checked,'Publication checkbox was reset.');
+    })],
+    ['Image adjustments save a derivative, preserve originals, and restore without losing metadata input',()=>fixture({admin:true,mutable:true,imageEditing:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('[data-edit-id="test-first"]'));
+      document.querySelector('[data-edit-id="test-first"]').click();
+      const editor=document.querySelector('[data-image-editor]');
+      editor.open=true;
+      await waitFor(()=>editor.querySelector('[data-image-editor-status]').textContent.includes('Preview ready'),'image adjustment preview');
+      view.siteI18n.set('zh');
+      const localized=[editor.querySelector('summary').textContent,
+        editor.querySelector('[name="brightness"]').closest('label').textContent,
+        editor.querySelector('[data-admin-action="save-image"]').textContent];
+      assert(localized[0]==='调整照片' && localized[1].includes('亮度') && localized[2]==='保存图片调整',
+        `The image editor did not localize its controls: ${JSON.stringify(localized)}.`);
+      view.siteI18n.set('en');
+      const title=document.querySelector('#cloud-edit [name="title"]');
+      title.value='Unsaved metadata remains';
+      const brightness=editor.querySelector('[name="brightness"]');
+      brightness.value='18';
+      brightness.dispatchEvent(new view.Event('input',{bubbles:true}));
+      assert(editor.querySelector('[data-adjustment-output="brightness"]').value==='18','Slider value was not shown.');
+      editor.querySelector('[data-admin-action="save-image"]').click();
+      const photo=state.records.find(record=>record.id==='test-first');
+      await waitFor(()=>photo.edited_storage_path && !document.querySelector('[data-admin-action="save-image"]').disabled,'saved image adjustment');
+      assert(photo.edited_storage_path && photo.edited_image_variants && photo.edit_adjustments.brightness===18,
+        'The new image or adjustment settings were not saved.');
+      assert(photo.bundled_filename==='L1000209.jpg' && !photo.storage_path,'Editing replaced the bundled original.');
+      assert(state.objects.size===3,'The edited image and its previews were not uploaded.');
+      assert(title.value==='Unsaved Metadata Remains','Saving the image discarded unrelated unsaved metadata.');
+      state.accept=true;
+      editor.querySelector('[data-admin-action="restore-image"]').click();
+      await waitFor(()=>photo.edited_storage_path===null && state.objects.size===0,'restored original');
+      assert(photo.bundled_filename==='L1000209.jpg' && photo.edit_version===3,'Restore changed the original or failed to version the edit.');
+      assert(title.value==='Unsaved Metadata Remains','Restoring the image discarded unrelated unsaved metadata.');
+      const cloudPhoto=state.records.find(record=>record.id==='test-second');
+      Object.assign(cloudPhoto,{bundled_filename:null,storage_path:'00000000-0000-0000-0000-000000000022.jpg'});
+      const previousReads=state.reads;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.reads>previousReads && document.querySelector('#cloud-status').textContent==='','refreshed cloud original');
+      document.querySelector('[data-edit-id="test-second"]').click();
+      const cloudEditor=document.querySelector('[data-image-editor]');
+      cloudEditor.open=true;
+      await waitFor(()=>cloudEditor.querySelector('[data-image-editor-status]').textContent.includes('Preview ready'),'cloud image preview');
+      cloudEditor.querySelector('[name="brightness"]').value='9';
+      cloudEditor.querySelector('[name="brightness"]').dispatchEvent(new view.Event('input',{bubbles:true}));
+      cloudEditor.querySelector('[data-admin-action="save-image"]').click();
+      await waitFor(()=>cloudPhoto.edited_storage_path,'saved cloud image adjustment');
+      assert(cloudPhoto.storage_path==='00000000-0000-0000-0000-000000000022.jpg' &&
+        cloudPhoto.edited_storage_path && cloudPhoto.edit_version===2,'Cloud editing replaced its original instead of saving a derivative.');
+      cloudEditor.querySelector('[data-admin-action="restore-image"]').click();
+      await waitFor(()=>cloudPhoto.edited_storage_path===null && state.objects.size===0,'restored cloud original');
+      assert(cloudPhoto.storage_path==='00000000-0000-0000-0000-000000000022.jpg' && cloudPhoto.edit_version===3,
+        'Restoring the cloud image changed the uploaded original.');
     })],
     ['Photo titles are normalized on blur without changing mixed-case names or Chinese',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
       view.location.hash='/admin';

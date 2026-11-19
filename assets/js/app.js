@@ -207,7 +207,7 @@ function syncWeeklyUpdate() {
   },700);
 }
 function photoURL(photo, variant = 'original') {
-  if (photo.storage_path) return '';
+  if (photo.storage_path || photo.edited_storage_path) return '';
   if (variant !== 'original') {
     const url = variant === 'thumb' ? photo.thumbnail_url : photo.display_url;
     if (url) return url;
@@ -221,12 +221,12 @@ function photoURL(photo, variant = 'original') {
 async function preloadPhoto(photo, variant, priority = 'low') {
   let url;
   try {
-    url = photo.storage_path ? await cloud.resolveImage(photo.id,variant) : photoURL(photo,variant);
+    url = photo.storage_path || photo.edited_storage_path ? await cloud.resolveImage(photo.id,variant) : photoURL(photo,variant);
     return await preloadSlide(url,priority);
   }
   catch (error) {
     if (priority !== 'high') throw error;
-    const fallback = photo.storage_path ? await cloud.resolveImage(photo.id,'original') : photoURL(photo);
+    const fallback = photo.storage_path || photo.edited_storage_path ? await cloud.resolveImage(photo.id,'original') : photoURL(photo);
     if (url === fallback) throw error;
     return preloadSlide(fallback,priority);
   }
@@ -236,7 +236,7 @@ function photoMarkup(photo, variant = 'original', attributes = '') {
     const label = siteI18n.t('Image unavailable');
     return `<span class="photo-unavailable" role="img" aria-label="${escapeHTML(label+': '+photo.title)}">${icon('image-off')}<span>${escapeHTML(label)}</span></span>`;
   }
-  if (photo.storage_path) {
+  if (photo.storage_path || photo.edited_storage_path) {
     return `<img data-cloud-photo="${escapeHTML(photo.id)}" data-cloud-variant="${variant}" alt="${escapeHTML(photo.title)}" ${attributes}>`;
   }
   return `<img src="${escapeHTML(photoURL(photo,variant))}" ${variant!=='original'?`data-fallback-src="${escapeHTML(photoURL(photo))}"`:''} alt="${escapeHTML(photo.title)}" ${attributes}>`;
@@ -571,11 +571,11 @@ async function renderSlide(direction = 0) {
           button.hidden = false;
         }).catch(error=>{
           console.warn('Adjacent photograph preview failed:',error);
-          if (neighbor.storage_path) checkOriginalAvailability(neighbor);
+          if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
         });
         // Warm the neighbor display copy so the next click rarely waits on network/decode.
         preloadPhoto(neighbor,'display').catch(()=>{
-          if (neighbor.storage_path) checkOriginalAvailability(neighbor);
+          if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
         });
       }
     }
@@ -607,7 +607,7 @@ async function renderSlide(direction = 0) {
   } catch (error) {
     if (request !== slideRequest || !stage.isConnected) return;
     console.error('Carousel photographs could not load:',error);
-    if (photo?.storage_path) {
+    if (photo?.storage_path || photo?.edited_storage_path) {
       cloud.imageFailure(photo.id,error);
       renderSlide();
       return;
