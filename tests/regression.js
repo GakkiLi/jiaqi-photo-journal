@@ -570,22 +570,33 @@
       const editor=document.querySelector('[data-image-editor]');
       editor.open=true;
       await waitFor(()=>editor.querySelector('[data-image-editor-status]').textContent.includes('Preview ready'),'image adjustment preview');
+      const presetKey='jiaqi-photo-last-image-adjustment';
+      const applyButton=editor.querySelector('[data-apply-last-adjustment]');
+      assert(view.getComputedStyle(applyButton).display==='none','Apply was visible without a saved adjustment.');
       view.siteI18n.set('zh');
       const localized=[editor.querySelector('summary').textContent,
         editor.querySelector('[name="brightness"]').closest('label').textContent,
         editor.querySelector('[data-admin-action="save-image"]').textContent];
       assert(localized[0]==='调整照片' && localized[1].includes('亮度') && localized[2]==='保存图片调整',
         `The image editor did not localize its controls: ${JSON.stringify(localized)}.`);
-      view.siteI18n.set('en');
       const title=document.querySelector('#cloud-edit [name="title"]');
       title.value='Unsaved metadata remains';
       const brightness=editor.querySelector('[name="brightness"]');
       brightness.value='18';
       brightness.dispatchEvent(new view.Event('input',{bubbles:true}));
+      editor.querySelector('[name="cropLeft"]').value='10';
+      editor.querySelector('[name="rotation"]').value='90';
+      editor.querySelector('[name="flipHorizontal"]').checked=true;
       assert(editor.querySelector('[data-adjustment-output="brightness"]').value==='18','Slider value was not shown.');
       editor.querySelector('[data-admin-action="save-image"]').click();
+      assert(editor.querySelector('[data-image-editor-status]').textContent==='正在保存图片调整……','Save did not show a pending status.');
       const photo=state.records.find(record=>record.id==='test-first');
       await waitFor(()=>photo.edited_storage_path && !document.querySelector('[data-admin-action="save-image"]').disabled,'saved image adjustment');
+      assert(editor.querySelector('[data-image-editor-status]').textContent==='图片调整已保存，原图仍保留。',
+        'The editor did not show localized confirmation after the save.');
+      assert(!applyButton.hidden && applyButton.textContent==='套用上次保存的调整','A successful save did not reveal the localized Apply button.');
+      assert(JSON.stringify(photo.edit_adjustments)===view.localStorage.getItem(presetKey),'The confirmed settings were not persisted in the browser.');
+      view.siteI18n.set('en');
       assert(photo.edited_storage_path && photo.edited_image_variants && photo.edit_adjustments.brightness===18,
         'The new image or adjustment settings were not saved.');
       assert(photo.bundled_filename==='L1000209.jpg' && !photo.storage_path,'Editing replaced the bundled original.');
@@ -593,7 +604,7 @@
       assert(title.value==='Unsaved Metadata Remains','Saving the image discarded unrelated unsaved metadata.');
       state.accept=true;
       editor.querySelector('[data-admin-action="restore-image"]').click();
-      await waitFor(()=>photo.edited_storage_path===null && state.objects.size===0,'restored original');
+      await waitFor(()=>photo.edited_storage_path===null && state.objects.size===0 && !applyButton.disabled,'restored original');
       assert(photo.bundled_filename==='L1000209.jpg' && photo.edit_version===3,'Restore changed the original or failed to version the edit.');
       assert(title.value==='Unsaved Metadata Remains','Restoring the image discarded unrelated unsaved metadata.');
       const cloudPhoto=state.records.find(record=>record.id==='test-second');
@@ -605,16 +616,35 @@
       const cloudEditor=document.querySelector('[data-image-editor]');
       cloudEditor.open=true;
       await waitFor(()=>cloudEditor.querySelector('[data-image-editor-status]').textContent.includes('Preview ready'),'cloud image preview');
+      const canvas=cloudEditor.querySelector('canvas'), writesBeforeApply=state.fixtureWrites;
+      assert(cloudEditor.querySelector('[name="brightness"]').value==='0' && canvas.width>canvas.height,
+        'Opening the next photo applied the preset automatically.');
+      cloudEditor.querySelector('[data-apply-last-adjustment]').click();
+      assert(cloudEditor.querySelector('[name="brightness"]').value==='18' &&
+        cloudEditor.querySelector('[data-adjustment-output="cropLeft"]').value==='10' &&
+        cloudEditor.querySelector('[name="rotation"]').value==='90' &&
+        cloudEditor.querySelector('[name="flipHorizontal"]').checked && canvas.width<canvas.height,
+        'Apply did not update the controls, crop readout, and preview.');
+      assert(state.fixtureWrites===writesBeforeApply && !cloudPhoto.edited_storage_path,
+        'Applying the preset saved the photo instead of only previewing it.');
       cloudEditor.querySelector('[name="brightness"]').value='9';
       cloudEditor.querySelector('[name="brightness"]').dispatchEvent(new view.Event('input',{bubbles:true}));
       cloudEditor.querySelector('[data-admin-action="save-image"]').click();
-      await waitFor(()=>cloudPhoto.edited_storage_path,'saved cloud image adjustment');
+      await waitFor(()=>cloudPhoto.edited_storage_path && !cloudEditor.querySelector('[data-admin-action="save-image"]').disabled,'saved cloud image adjustment');
+      const secondPreset=view.localStorage.getItem(presetKey);
+      assert(JSON.parse(secondPreset).brightness===9 && cloudPhoto.edit_adjustments.rotation===90,
+        'Saving the next photo did not keep the applied settings or replace the previous preset.');
       assert(cloudPhoto.storage_path==='00000000-0000-0000-0000-000000000022.jpg' &&
         cloudPhoto.edited_storage_path && cloudPhoto.edit_version===2,'Cloud editing replaced its original instead of saving a derivative.');
       cloudEditor.querySelector('[data-admin-action="restore-image"]').click();
-      await waitFor(()=>cloudPhoto.edited_storage_path===null && state.objects.size===0,'restored cloud original');
+      await waitFor(()=>cloudPhoto.edited_storage_path===null && state.objects.size===0 &&
+        !cloudEditor.querySelector('[data-admin-action="save-image"]').disabled,'restored cloud original');
       assert(cloudPhoto.storage_path==='00000000-0000-0000-0000-000000000022.jpg' && cloudPhoto.edit_version===3,
         'Restoring the cloud image changed the uploaded original.');
+      cloudPhoto.edit_version++;
+      cloudEditor.querySelector('[data-admin-action="save-image"]').click();
+      await waitFor(()=>cloudEditor.querySelector('[data-image-editor-status]').textContent.includes('changed in another session'),'failed save feedback');
+      assert(view.localStorage.getItem(presetKey)===secondPreset,'An unconfirmed save replaced the last successful preset.');
     })],
     ['Photo titles are normalized on blur without changing mixed-case names or Chinese',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
       view.location.hash='/admin';

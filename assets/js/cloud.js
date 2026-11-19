@@ -205,6 +205,8 @@ const cloud = (() => {
     </form>`;
   }
   const adjustmentDefaults={brightness:0,contrast:0,highlights:0,shadows:0,blackWhite:100,cropLeft:0,cropTop:0,cropRight:0,cropBottom:0,rotation:0,flipHorizontal:false,flipVertical:false};
+  const lastAdjustmentKey='jiaqi-photo-last-image-adjustment';
+  let temporaryImageAdjustment=null;
   function normalizeAdjustments(value={}) {
     if (!value || typeof value!=='object' || Array.isArray(value)) value={};
     const result={...adjustmentDefaults};
@@ -220,6 +222,29 @@ const cloud = (() => {
     }
     return result;
   }
+  function readLastImageAdjustment() {
+    if (temporaryImageAdjustment) return temporaryImageAdjustment;
+    try {
+      const stored=localStorage.getItem(lastAdjustmentKey);
+      if (stored!==null) {
+        const value=JSON.parse(stored);
+        if (!value || typeof value!=='object' || Array.isArray(value)) throw new Error('Invalid image adjustment preset.');
+        return normalizeAdjustments(value);
+      }
+    } catch (error) {
+      console.warn('Could not read the last image adjustment:',error);
+    }
+    return null;
+  }
+  function rememberImageAdjustment(adjustments) {
+    try {
+      localStorage.setItem(lastAdjustmentKey,JSON.stringify(adjustments));
+      temporaryImageAdjustment=null;
+    } catch (error) {
+      temporaryImageAdjustment=adjustments;
+      console.warn('The last image adjustment could not be stored beyond this page:',error);
+    }
+  }
   function imageEditor(photo) {
     const saved=normalizeAdjustments(photo.edit_adjustments);
     const range=(name,label,min,max,value)=>`<label>${label}<output data-adjustment-output="${name}">${value}</output><input type="range" min="${min}" max="${max}" step="1" name="${name}" data-adjustment="${name}" value="${value}"></label>`;
@@ -228,7 +253,6 @@ const cloud = (() => {
       <summary>Adjust photograph</summary>
       <p>Adjustments always start from the preserved original. Save publishes the new image immediately when this photograph is published.</p>
       <div class="admin-image-preview-wrap"><canvas class="admin-image-preview" aria-label="Photograph adjustment preview"></canvas></div>
-      <p data-image-editor-status role="status">Loading original photograph…</p>
       <div class="admin-image-controls">
         ${range('brightness','Brightness',-50,50,saved.brightness)}
         ${range('contrast','Contrast',-50,50,saved.contrast)}
@@ -243,30 +267,39 @@ const cloud = (() => {
         <label class="admin-check"><input type="checkbox" name="flipHorizontal" data-adjustment="flipHorizontal" ${saved.flipHorizontal?'checked':''}>Flip horizontally</label>
         <label class="admin-check"><input type="checkbox" name="flipVertical" data-adjustment="flipVertical" ${saved.flipVertical?'checked':''}>Flip vertically</label>
       </div>
-      <div class="admin-actions"><button class="button button-dark" type="button" data-admin-action="save-image">Save image adjustment</button><button class="button button-outline" type="button" data-admin-action="restore-image" ${photo.edited_storage_path?'':'hidden'}>Restore original</button></div>
+      <div class="admin-actions"><button class="button button-dark" type="button" data-admin-action="save-image">Save image adjustment</button><button class="button button-outline" type="button" data-apply-last-adjustment ${readLastImageAdjustment()?'':'hidden'}>Apply last saved adjustment</button><button class="button button-outline" type="button" data-admin-action="restore-image" ${photo.edited_storage_path?'':'hidden'}>Restore original</button></div>
+      <p data-image-editor-status role="status">Loading original photograph…</p>
       ${photo.storage_path?'<p>Cloud original is preserved. The existing upload may already be smaller than your camera original.</p>':'<p>The original bundled file remains unchanged in the website deployment.</p>'}
     </details>
     <img class="admin-image-source" data-image-source data-image-url="${escapeHTML(imageURL)}" alt="" aria-hidden="true">`;
   }
   function readImageAdjustments(form) {
     const result={};
-    for (const [name,value] of Object.entries(adjustmentDefaults)) {
+    for (const name of Object.keys(adjustmentDefaults)) {
       const input=form.querySelector(`[name="${CSS.escape(name)}"]`);
       if (!input) continue;
       result[name]=input.type==='checkbox'?input.checked:Number(input.value);
     }
     return normalizeAdjustments(result);
   }
+  function writeImageAdjustments(panel,adjustments) {
+    panel.querySelectorAll('[data-adjustment]').forEach(input=>{
+      if (input.type==='checkbox') input.checked=adjustments[input.name];
+      else input.value=adjustments[input.name];
+      const output=panel.querySelector(`[data-adjustment-output="${CSS.escape(input.name)}"]`);
+      if (output) output.value=input.value;
+    });
+  }
   function loadImageEditor() {
-    const form=$('#cloud-edit');
     const panel=$('#main [data-image-editor]');
+    imageEditorSource=null;
     if (!panel) return;
     const photo=adminRows.find(row=>row.id===selectedId);
     const source=new Image();
-    imageEditorSource=null;
     source.crossOrigin='anonymous';
     const status=panel.querySelector('[data-image-editor-status]');
     const canvas=panel.querySelector('canvas');
+    const previewReady='Preview ready. Changes are not saved until you choose Save image adjustment.';
     const update=()=>{
       if (!source.naturalWidth) return;
       try { drawImageAdjustment(source,canvas,readImageAdjustments(panel),1200); }
@@ -276,8 +309,9 @@ const cloud = (() => {
       }
     };
     source.onload=()=>{
+      if (!panel.isConnected) return;
       imageEditorSource=source;
-      status.textContent=siteI18n.t('Preview ready. Changes are not saved until you choose Save image adjustment.');
+      status.textContent=siteI18n.t(previewReady);
       update();
     };
     source.onerror=()=>{
@@ -287,9 +321,20 @@ const cloud = (() => {
       if (!event.target.matches('[data-adjustment]')) return;
       const output=panel.querySelector(`[data-adjustment-output="${CSS.escape(event.target.name)}"]`);
       if (output) output.value=event.target.value;
+      if (source.naturalWidth) status.textContent=siteI18n.t(previewReady);
       update();
     });
     panel.addEventListener('change',update);
+    panel.querySelector('[data-apply-last-adjustment]').addEventListener('click',()=>{
+      const adjustments=readLastImageAdjustment();
+      if (!adjustments) {
+        status.textContent=siteI18n.t('No last saved adjustment is available.');
+        return;
+      }
+      writeImageAdjustments(panel,adjustments);
+      if (source.naturalWidth) status.textContent=siteI18n.t('Last adjustment applied to the preview. Save to keep these changes.');
+      update();
+    });
     if (photo.storage_path) {
       cloud.resolveOriginalImage(photo.id).then(url=>{source.src=url;}).catch(error=>{
         console.error('Could not load original for image editing:',error);
@@ -580,7 +625,7 @@ const cloud = (() => {
     const photo=adminRows.find(row=>row.id===selectedId);
     const panel=$('#main [data-image-editor]');
     if (!photo || !panel || !imageEditorSource?.naturalWidth) {
-      throw new Error('The original image is not ready. Wait for the preview and retry.');
+      throw new Error(siteI18n.t('The original image is not ready. Wait for the preview and retry.'));
     }
     const expectedVersion=Number($('#cloud-edit [name="expected_edit_version"]')?.value);
     if (!Number.isInteger(expectedVersion) || expectedVersion!==photo.edit_version) {
@@ -603,6 +648,9 @@ const cloud = (() => {
     }).eq('id',photo.id).eq('edit_version',expectedVersion).select('id').maybeSingle();
     if (error) throw new Error(`Edited image is uploaded, but metadata was not confirmed. Refresh before retrying and keep ${path} in Storage until its use is checked. ${error.message}`);
     if (!data) throw new Error('This photograph changed in another session. The new image remains unused in Storage; refresh the list before trying again.');
+    rememberImageAdjustment(adjustments);
+    panel.querySelector('[data-apply-last-adjustment]').hidden=false;
+    panel.querySelector('[data-image-editor-status]').textContent=siteI18n.t('Image adjustment saved. The original is preserved.');
     const previousPath=photo.edited_storage_path;
     try { await refresh(true); }
     catch (error) {
@@ -653,11 +701,7 @@ const cloud = (() => {
     const panel=$('#main [data-image-editor]');
     if (panel) {
       const defaults=normalizeAdjustments();
-      panel.querySelectorAll('[data-adjustment]').forEach(input=>{
-        input.type==='checkbox' ? input.checked=defaults[input.name] : input.value=defaults[input.name];
-        const output=panel.querySelector(`[data-adjustment-output="${CSS.escape(input.name)}"]`);
-        if (output) output.value=String(defaults[input.name]);
-      });
+      writeImageAdjustments(panel,defaults);
       const restoreButton=panel.querySelector('[data-admin-action="restore-image"]');
       if (restoreButton) restoreButton.hidden=true;
       if (imageEditorSource) drawImageAdjustment(imageEditorSource,panel.querySelector('canvas'),defaults,1200);
@@ -930,7 +974,16 @@ const cloud = (() => {
         case 'cancel': selectedId=''; newlyUploadedId=''; break;
         case 'delete': await remove(); break;
         case 'export': await exportMetadata(); break;
-        case 'save-image': await saveImageAdjustment(); break;
+        case 'save-image': {
+          const status=button.closest('[data-image-editor]').querySelector('[data-image-editor-status]');
+          status.textContent=siteI18n.t('Saving image adjustment…');
+          try { await saveImageAdjustment(); }
+          catch (error) {
+            status.textContent=siteI18n.t(error.message || 'The request failed. Please retry.');
+            throw error;
+          }
+          break;
+        }
         case 'restore-image': await restoreOriginalImage(); break;
         case 'optimize': await optimizeExistingImages(); break;
         case 'normalize-order':

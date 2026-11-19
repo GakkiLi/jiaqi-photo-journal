@@ -150,6 +150,8 @@
 :root .admin-image-controls label.admin-check input{width:18px;height:18px}
 :root .admin-image-controls select{grid-column:1/-1;background:#1c1c1c;color:var(--ink);border:1px solid #444;padding:10px;font:inherit}
 :root .admin-image-editor .admin-actions{margin-top:20px}
+:root .admin-image-editor .admin-actions button[hidden]{display:none}
+:root .admin-image-editor>p[data-image-editor-status]{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
 :root #admin-message{color:#f0c99c;white-space:pre-wrap;overflow-wrap:anywhere}
 :root .admin-list{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
 :root .admin-item{display:flex;gap:18px;padding:18px;border:1px solid var(--line);min-width:0}
