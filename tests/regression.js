@@ -3,6 +3,7 @@
   if (script?.dataset.fixture) {
     const options = JSON.parse(script.dataset.fixture);
     const state = {reads:0,signReads:0,signPaths:[],pendingSignResponses:[],writes:0,fixtureWrites:0,confirmations:0,accept:false,topologyReads:0,violations:[],objects:new Map(),operations:[]};
+    state.previewFailure=Boolean(options.previewFailure);
     state.signReadsReleased=false;
     state.releaseSignReads=()=>{
       state.signReadsReleased=true;
@@ -285,9 +286,15 @@
         createSignedUrl:async()=>({data:null,error:{message:'Fixture missing object'}}),
         upload:async(path,blob)=>{
           write({type:'upload',path});
-          if (options.uploadFailure || options.previewFailure && path.endsWith('-display.jpg')) return {error:{message:'Fixture upload failed'}};
+          if (options.uploadFailure || state.previewFailure && path.endsWith('-display.jpg')) return {error:{message:'Fixture upload failed'}};
+          if (state.objects.has(path)) return {error:{status:400,statusCode:'409',message:'Fixture object already exists'}};
           state.objects.set(path,blob);
           return {error:null};
+        },
+        download:async path=>{
+          if (state.failedDownloadPath===path) return {data:null,error:{message:'Fixture download failed'}};
+          const data=state.objects.get(path);
+          return data ? {data,error:null} : {data:null,error:{message:'Fixture object missing'}};
         },
         remove:async paths=>{
           write({type:'remove',paths});
@@ -757,13 +764,28 @@
       await waitFor(()=>!state.records.some(record=>record.id===photo.id) && state.objects.size===0);
       assert(state.operations.some(operation=>operation.type==='remove' && operation.paths.length===3),'Deletion did not clean up all image copies.');
     })],
-    ['Preview failure preserves the uploaded private original',()=>fixture({admin:true,mutable:true,previewFailure:true},async({view,document,state})=>{
+    ['Preview failure preserves the private original and partial previews can be retried',()=>fixture({admin:true,mutable:true,previewFailure:true},async({view,document,state})=>{
       await submitUpload(view,document,'Partial previews');
       await waitFor(()=>document.querySelector('#admin-message').textContent.includes('Preview generation failed'));
       const photo=state.records.find(record=>record.title==='Partial previews');
       assert(photo && !photo.published && !photo.image_variants,'Preview failure lost or published the draft.');
       assert(state.objects.has(photo.storage_path),'Preview failure deleted the original.');
       assert(!state.operations.some(operation=>operation.type==='remove'),'Preview failure performed destructive cleanup.');
+      const thumb=photo.storage_path.replace('.jpg','-thumb.jpg');
+      const display=photo.storage_path.replace('.jpg','-display.jpg');
+      const originalThumb=state.objects.get(thumb);
+      assert(originalThumb && !state.objects.has(display),'Fixture did not leave a partial preview.');
+      state.previewFailure=false;
+      state.accept=true;
+      state.failedDownloadPath=thumb;
+      document.querySelector('[data-admin-action="optimize"]').click();
+      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('Fixture download failed'));
+      assert(!photo.image_variants && !state.objects.has(display),'Unverified existing preview was marked complete.');
+      state.failedDownloadPath=null;
+      document.querySelector('[data-admin-action="optimize"]').click();
+      await waitFor(()=>photo.image_variants && document.querySelector('#admin-message').textContent.includes('Images optimized'));
+      assert(state.objects.get(thumb)===originalThumb && state.objects.has(display),'Retry overwrote the existing preview or missed the display copy.');
+      assert(state.objects.has(photo.storage_path) && !photo.published,'Retry changed the original or publication state.');
     })],
     ['Uncertain insert responses never delete a potentially committed original',()=>fixture({admin:true,mutable:true,uncertainInsert:true},async({view,document,state})=>{
       await submitUpload(view,document,'Uncertain draft');

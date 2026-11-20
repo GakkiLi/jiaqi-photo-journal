@@ -587,17 +587,23 @@ const cloud = (() => {
     if (error && ['42703','PGRST204'].includes(error.code)) throw new Error(siteI18n.t(hint));
     fail(error);
   }
-  async function uploadVariantsForPath(path,source) {
+  async function uploadVariantsForPath(path,source,resumeExisting = false) {
+    const storage=client.storage.from(bucket);
     for (const [variant,maxDimension,quality] of [['thumb',640,.78],['display',1600,.84]]) {
       const blob=await compressPhoto(source,{maxDimension,quality});
-      const {error}=await client.storage.from(bucket).upload(variantPath(path,variant),blob,{
+      const target=variantPath(path,variant);
+      const {error}=await storage.upload(target,blob,{
         contentType:'image/jpeg',upsert:false,cacheControl:'31536000'
       });
-      fail(error);
+      if (error && resumeExisting && (error.status===409 || String(error.statusCode)==='409')) {
+        const existing=await storage.download(target);
+        fail(existing.error);
+        if (!existing.data?.size) throw new Error(`Existing image preview is empty: ${target}`);
+      } else fail(error);
     }
   }
   async function storeVariants(photo,source) {
-    await uploadVariantsForPath(photo.storage_path,source);
+    await uploadVariantsForPath(photo.storage_path,source,true);
     const {error}=await client.from('portfolio_photos').update({image_variants:true}).eq('id',photo.id).select('id').single();
     fail(error);
   }
