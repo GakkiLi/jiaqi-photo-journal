@@ -211,10 +211,10 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     const y=Math.min(moonAlbedo.height-1,Math.floor((90-latitude)/180*moonAlbedo.height));
     return moonAlbedo.pixels[(y*moonAlbedo.width+x)*4]<145;
   };
-  const moonLayers=[
-    {step:2,mare:true,size:2.8,color:landColor,opacity:1},
-    {step:6.5,mare:false,size:1.5,color:cssColor('--muted','#888888'),opacity:0.46}
-  ].map(({step,mare,size,color,opacity})=>{
+  const createMoonLayer=(step,mare,detail=false)=>{
+    const size=mare?2.8:1.5;
+    const opacity=mare?1:0.46;
+    const color=mare?cssColor('--ink','#151515'):cssColor('--muted','#888888');
     const geometry=sampleSurface(isMoonMare,step,moonRadius+0.004,mare,90);
     geometry.setAttribute('moonPointScale',new THREE.Float32BufferAttribute(
       new Float32Array(geometry.attributes.position.count),1));
@@ -227,9 +227,13 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
         .replace('#include <common>','#include <common>\nattribute float moonPointScale;')
         .replace('gl_PointSize = size;','gl_PointSize = size * moonPointScale;');
     };
-    moon.add(new THREE.Points(geometry,material));
-    return {geometry,material,mare};
-  });
+    const points=new THREE.Points(geometry,material);
+    points.visible=!detail;
+    moon.add(points);
+    return {geometry,material,points,mare,detail,opacity};
+  };
+  const moonLayers=[createMoonLayer(2,true),createMoonLayer(6.5,false)];
+  let detailedMoonLayers;
   const cometDotCount=20;
   const cometGeometry=new THREE.BufferGeometry();
   cometGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(cometDotCount*3),3));
@@ -253,9 +257,10 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   canvas.dataset.cometVisible='false';
   canvas.dataset.cometPointCount=String(cometDotCount);
   scene.add(cometTrail);
-  const updateMoonDots=sunDirection=>{
+  const updateMoonDots=(sunDirection,layers=moonLayers)=>{
     const normal=new THREE.Vector3();
-    for (const {geometry} of moonLayers) {
+    for (const {geometry,points} of layers) {
+      if (layers===moonLayers && !points.visible) continue;
       const positions=geometry.attributes.position;
       const scales=geometry.attributes.moonPointScale;
       for (let index=0;index<positions.count;index++) {
@@ -266,6 +271,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       scales.needsUpdate=true;
     }
   };
+  const moonSunDirection=new THREE.Vector3();
   const updateCelestialPositions=(date,moonDate=date,updateLighting=true)=>{
     const directions=celestialDirections(date,moonDate);
     const sunDirection=directions.sun.clone().applyQuaternion(celestialFrameCorrection);
@@ -273,7 +279,10 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     const moonPole=directions.moonPole.clone().applyQuaternion(celestialFrameCorrection);
     orbitPosition.copy(moonDirection).multiplyScalar(moonDistance);
     orbitOrientation.copy(moonSurfaceOrientation(moonDirection,moonPole));
-    if (updateLighting) updateMoonDots(sunDirection.applyQuaternion(orbitOrientation.clone().invert()));
+    if (updateLighting) {
+      moonSunDirection.copy(sunDirection).applyQuaternion(orbitOrientation.clone().invert());
+      updateMoonDots(moonSunDirection);
+    }
   };
   updateCelestialPositions(new Date());
 
@@ -342,6 +351,13 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       displayZoom=THREE.MathUtils.lerp(transition.zoom,zoom,eased);
       if (progress===1) transition=null;
     }
+    for (const layer of moonLayers) {
+      layer.material.opacity=layer.opacity*(layer.detail?mix:1-mix);
+      layer.points.visible=layer.material.opacity>0.001;
+    }
+    const activeMoonLayers=mix>=0.5 && detailedMoonLayers?detailedMoonLayers:moonLayers;
+    canvas.dataset.moonMarePointCount=String(activeMoonLayers[0].geometry.attributes.position.count);
+    canvas.dataset.moonHighlandPointCount=String(activeMoonLayers[1].geometry.attributes.position.count);
     const halfFov=baseHalfFov/displayZoom;
     camera.fov=THREE.MathUtils.radToDeg(2*Math.atan(halfFov));
     camera.updateProjectionMatrix();
@@ -453,13 +469,19 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     if (next!=='earth' && next!=='moon') throw new Error('Unknown focus target');
     stopSimulation();
     if (focus==='earth') earthZoom=zoom;
-    transition={start:performance.now(),zoom};
+    const previousZoom=zoom;
     focus=next;
     if (next==='moon') {
+      if (!detailedMoonLayers) {
+        detailedMoonLayers=[createMoonLayer(0.8,true,true),createMoonLayer(2,false,true)];
+        moonLayers.push(...detailedMoonLayers);
+      }
+      updateMoonDots(moonSunDirection,detailedMoonLayers);
       lunarDragAngles.set(0,0,0);
       lunarIdleElapsed=0;
       moonNorth.set(0,1,0).applyQuaternion(orbitOrientation).applyQuaternion(globe.quaternion);
-    }
+    } else updateMoonDots(moonSunDirection,moonLayers.slice(0,2));
+    transition={start:performance.now(),zoom:previousZoom};
     zoom=next==='moon'?1:earthZoom;
     applyZoom();
     if (transitionFrame) cancelAnimationFrame(transitionFrame);

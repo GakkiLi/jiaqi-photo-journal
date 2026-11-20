@@ -400,6 +400,12 @@
       pointerId:23,pointerType:'mouse',isPrimary:true,button:0,buttons,clientX,clientY,bubbles:true,cancelable:true
     }));
   }
+  function globePixels(canvas) {
+    const gl=canvas.getContext('webgl2');
+    const pixels=new Uint8Array(canvas.width*canvas.height*4);
+    gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    return pixels;
+  }
   async function focusMoon(view,document,zoomEarth=false,onTransition) {
     view.location.hash='/map';
     await waitFor(()=>document.querySelector('#world-map-globe')?.dataset.focus==='earth','Earth globe');
@@ -415,11 +421,13 @@
     }
     assert(reachable(),'The Moon could not be reached by rotating Earth.');
     const start={x:Number(canvas.dataset.moonScreenX),y:Number(canvas.dataset.moonScreenY)};
+    const farDensity=[Number(canvas.dataset.moonMarePointCount),Number(canvas.dataset.moonHighlandPointCount)];
+    const farFrame=zoomEarth?globePixels(canvas):null;
     moon.dispatchEvent(new view.MouseEvent('click',{button:0,bubbles:true,cancelable:true}));
     if (onTransition) await onTransition({svg,canvas,start});
     await waitFor(()=>canvas.dataset.focus==='moon' &&
       document.querySelector('#earth-target').getAttribute('display')!=='none','Moon focus');
-    return {svg,canvas,moon,earth:document.querySelector('#earth-target'),marker:document.querySelector('#moon-location-marker')};
+    return {svg,canvas,moon,farDensity,farFrame,earth:document.querySelector('#earth-target'),marker:document.querySelector('#moon-location-marker')};
   }
   const cases = [
     ['Theme toggle and photo dialog expose their active state and accessible name',async()=>{
@@ -1762,9 +1770,17 @@
       delete document.hidden;
     })],
     ['Moon easter egg keeps the Earth reachable and restores its previous view',()=>fixture({globePlaces:true,reducedMotion:true},async({view,document})=>{
-      const {svg,canvas,earth,marker}=await focusMoon(view,document,true);
+      document.querySelector('#theme-toggle').click();
+      const {svg,canvas,earth,marker,farDensity,farFrame}=await focusMoon(view,document,true);
       assert(Math.abs(Number(canvas.dataset.moonScreenX)-550)<1 && Math.abs(Number(canvas.dataset.moonScreenY)-270)<1,
         'The Moon is not centered.');
+      assert(Number(canvas.dataset.moonMarePointCount)>farDensity[0]*4 &&
+        Number(canvas.dataset.moonHighlandPointCount)>farDensity[1]*6,
+        'The lunar close-up did not increase both maria and highland dot density.');
+      document.querySelector('#theme-toggle').click();
+      assert(Number(canvas.dataset.moonMarePointCount)>farDensity[0]*4 &&
+        Number(canvas.dataset.moonHighlandPointCount)>farDensity[1]*6,'Theme switching lost the dense lunar dots.');
+      document.querySelector('#theme-toggle').click();
       assert(marker.getAttribute('display')!=='none','The lunar landing site is not visible.');
       assert([...document.querySelectorAll('.map-marker')].every(node=>node.getAttribute('display')==='none'),
         'Earth locations remained visible while the Moon was centered.');
@@ -1783,6 +1799,11 @@
       earth.dispatchEvent(new view.MouseEvent('click',{button:0,bubbles:true,cancelable:true}));
       await waitFor(()=>canvas.dataset.focus==='earth' && document.querySelector('#moon-target').getAttribute('display')!=='none','Earth return');
       assert(document.querySelector('#map-zoom-level').textContent==='140%','Returning to Earth did not restore its previous zoom.');
+      assert(Number(canvas.dataset.moonMarePointCount)===farDensity[0] &&
+        Number(canvas.dataset.moonHighlandPointCount)===farDensity[1],
+        'Returning to Earth changed the original Moon dot density.');
+      assert(globePixels(canvas).every((value,index)=>value===farFrame[index]),
+        'Returning to Earth changed the original globe rendering.');
       assert(marker.getAttribute('display')==='none','The lunar marker remained visible on Earth.');
       document.querySelector('[data-map-mode-toggle]').click();
       await waitFor(()=>view.location.hash==='#/map?globe=0' && !document.querySelector('#world-map-globe'),'flat map');
