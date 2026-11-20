@@ -53,6 +53,9 @@
     if (options.savedPlaceCandidates) Object.assign(records[1],{
       location:'Marseille, France',location_status:'confirmed',location_latitude:43.2965,location_longitude:5.3698
     });
+    if (options.unplacedLocation) Object.assign(records[0],{
+      location:'Unresolved fixture location',location_status:'unconfirmed',location_latitude:null,location_longitude:null
+    });
     if (options.weeklyUpdate) {
       records[0].created_at=new Date().toISOString();
       records[1].created_at=new Date(Date.now()-8*86400000).toISOString();
@@ -386,6 +389,37 @@
     await waitFor(()=>image.closest('.detail-viewport').dataset.zoomScale==='1','zoom initialization');
     await new Promise(resolve=>view.requestAnimationFrame(resolve));
     return image;
+  }
+  function dragGlobe(view,svg,dx,dy=0) {
+    const bounds=svg.getBoundingClientRect();
+    const x=bounds.left+bounds.width/2;
+    const y=bounds.top+bounds.height/2;
+    for (const [type,clientX,clientY,buttons] of [
+      ['pointerdown',x,y,1],['pointermove',x+dx,y+dy,1],['pointerup',x+dx,y+dy,0]
+    ]) svg.dispatchEvent(new view.PointerEvent(type,{
+      pointerId:23,pointerType:'mouse',isPrimary:true,button:0,buttons,clientX,clientY,bubbles:true,cancelable:true
+    }));
+  }
+  async function focusMoon(view,document,zoomEarth=false,onTransition) {
+    view.location.hash='/map';
+    await waitFor(()=>document.querySelector('#world-map-globe')?.dataset.focus==='earth','Earth globe');
+    const svg=document.querySelector('#world-map');
+    const canvas=document.querySelector('#world-map-globe');
+    const moon=document.querySelector('#moon-target');
+    if (zoomEarth) document.querySelector('[data-map-zoom="in"]').click();
+    const reachable=()=>moon.getAttribute('display')!=='none' && (!onTransition ||
+      Math.hypot(Number(canvas.dataset.moonScreenX)-550,Number(canvas.dataset.moonScreenY)-270)>60);
+    for (let attempt=0;attempt<36 && !reachable();attempt++) {
+      dragGlobe(view,svg,90);
+      await new Promise(resolve=>setTimeout(resolve,1));
+    }
+    assert(reachable(),'The Moon could not be reached by rotating Earth.');
+    const start={x:Number(canvas.dataset.moonScreenX),y:Number(canvas.dataset.moonScreenY)};
+    moon.dispatchEvent(new view.MouseEvent('click',{button:0,bubbles:true,cancelable:true}));
+    if (onTransition) await onTransition({svg,canvas,start});
+    await waitFor(()=>canvas.dataset.focus==='moon' &&
+      document.querySelector('#earth-target').getAttribute('display')!=='none','Moon focus');
+    return {svg,canvas,moon,earth:document.querySelector('#earth-target'),marker:document.querySelector('#moon-location-marker')};
   }
   const cases = [
     ['Theme toggle and photo dialog expose their active state and accessible name',async()=>{
@@ -1682,6 +1716,156 @@
         marker.setAttribute('href',href);
       }
     })],
+    ['Moon easter egg uses a curved transition and only self-rotation in lunar view',()=>fixture({globePlaces:true},async({view,document})=>{
+      Object.defineProperty(document,'hidden',{value:false,configurable:true});
+      view.frameElement.style.left='0';
+      let start,middle;
+      const {canvas,marker}=await focusMoon(view,document,false,async state=>{
+        start=state.start;
+        const now=view.performance.now();
+        let clock=now+625;
+        Object.defineProperty(view.performance,'now',{value:()=>clock,configurable:true});
+        try {
+          await new Promise(resolve=>view.requestAnimationFrame(resolve));
+          middle={x:Number(state.canvas.dataset.moonScreenX),y:Number(state.canvas.dataset.moonScreenY)};
+          assert(document.querySelector('#earth-target').getAttribute('display')==='none' &&
+            markerIsHidden(document),'Planet controls were active during the transition.');
+          clock=now+1300;
+          await new Promise(resolve=>view.requestAnimationFrame(resolve));
+        } finally {
+          delete view.performance.now;
+        }
+      });
+      function markerIsHidden(document) {
+        return document.querySelector('#moon-location-marker').getAttribute('display')==='none' &&
+          [...document.querySelectorAll('.map-marker')].every(node=>node.getAttribute('display')==='none');
+      }
+      const end={x:Number(canvas.dataset.moonScreenX),y:Number(canvas.dataset.moonScreenY)};
+      const chord=Math.hypot(end.x-start.x,end.y-start.y);
+      const deviation=Math.abs((middle.x-start.x)*(end.y-start.y)-(middle.y-start.y)*(end.x-start.x))/chord;
+      assert(chord>20 && deviation>5,`The planet transition did not follow an arc (${deviation.toFixed(1)}px; ${JSON.stringify({start,middle,end})}).`);
+      const earthX=Number(canvas.dataset.earthScreenX),earthY=Number(canvas.dataset.earthScreenY);
+      const markerStart=marker.getAttribute('transform');
+      const gl=canvas.getContext('webgl2');
+      const x=Math.round(earthX/1100*canvas.width),y=Math.round((1-earthY/540)*canvas.height);
+      const radius=Math.max(5,Math.round(canvas.width/1100*12));
+      const pixels=()=>{
+        const values=new Uint8Array(radius*radius*4*4);
+        gl.readPixels(x-radius,y-radius,radius*2,radius*2,gl.RGBA,gl.UNSIGNED_BYTE,values);
+        return values;
+      };
+      const earthBefore=pixels();
+      await waitFor(()=>marker.getAttribute('transform')!==markerStart,'Moon self-rotation');
+      await waitFor(()=>pixels().some((value,index)=>value!==earthBefore[index]),'Earth self-rotation');
+      assert(Math.abs(Number(canvas.dataset.earthScreenX)-earthX)<1 && Math.abs(Number(canvas.dataset.earthScreenY)-earthY)<1,
+        'Earth orbited or crossed the Moon while the lunar view was idle.');
+      delete document.hidden;
+    })],
+    ['Moon easter egg keeps the Earth reachable and restores its previous view',()=>fixture({globePlaces:true,reducedMotion:true},async({view,document})=>{
+      const {svg,canvas,earth,marker}=await focusMoon(view,document,true);
+      assert(Math.abs(Number(canvas.dataset.moonScreenX)-550)<1 && Math.abs(Number(canvas.dataset.moonScreenY)-270)<1,
+        'The Moon is not centered.');
+      assert(marker.getAttribute('display')!=='none','The lunar landing site is not visible.');
+      assert([...document.querySelectorAll('.map-marker')].every(node=>node.getAttribute('display')==='none'),
+        'Earth locations remained visible while the Moon was centered.');
+      const earthX=Number(canvas.dataset.earthScreenX),earthY=Number(canvas.dataset.earthScreenY);
+      assert(earthX>0 && earthX<1100 && earthY>0 && earthY<540,'Earth is outside the visible Moon view.');
+      for (let count=0;count<3;count++) document.querySelector('[data-map-zoom="in"]').click();
+      assert(document.querySelector('#map-zoom-level').textContent==='200%','Moon zoom did not stop at 200%.');
+      assert(Math.abs(Number(canvas.dataset.earthScreenX)-earthX)<1 && Math.abs(Number(canvas.dataset.earthScreenY)-earthY)<1,
+        'Earth moved while zooming the Moon.');
+      const before=marker.getAttribute('transform');
+      dragGlobe(view,svg,20,10);
+      assert(marker.getAttribute('transform')!==before,'Dragging did not rotate the lunar surface.');
+      assert(Math.abs(Number(canvas.dataset.earthScreenX)-earthX)<1 && Math.abs(Number(canvas.dataset.earthScreenY)-earthY)<1,
+        'Dragging the Moon moved Earth across the frame.');
+      await new Promise(resolve=>setTimeout(resolve,0));
+      earth.dispatchEvent(new view.MouseEvent('click',{button:0,bubbles:true,cancelable:true}));
+      await waitFor(()=>canvas.dataset.focus==='earth' && document.querySelector('#moon-target').getAttribute('display')!=='none','Earth return');
+      assert(document.querySelector('#map-zoom-level').textContent==='140%','Returning to Earth did not restore its previous zoom.');
+      assert(marker.getAttribute('display')==='none','The lunar marker remained visible on Earth.');
+      document.querySelector('[data-map-mode-toggle]').click();
+      await waitFor(()=>view.location.hash==='#/map?globe=0' && !document.querySelector('#world-map-globe'),'flat map');
+      assert(!document.querySelector('#moon-location-marker') && !document.querySelector('#moon-target'),
+        'The lunar controls appeared on the flat map.');
+    })],
+    ['Moon easter egg isolates its photograph and localizes the viewer in both themes',()=>fixture({globePlaces:true,reducedMotion:true},async({view,document})=>{
+      const {canvas,marker}=await focusMoon(view,document);
+      const count=view.allPhotos().length;
+      view.siteI18n.set('zh');
+      assert(document.querySelector('#world-map-globe')===canvas && canvas.dataset.focus==='moon',
+        'Changing language reset the Moon view.');
+      assert(marker.getAttribute('aria-label')==='查看阿波罗 11 号照片','The lunar marker was not localized.');
+      marker.dispatchEvent(new view.MouseEvent('click',{button:0,bubbles:true,cancelable:true}));
+      const album=document.querySelector('#moon-album');
+      await waitFor(()=>album.open,'lunar album');
+      assert(album.querySelector('#moon-album-title').textContent==='阿波罗 11 号 · 静海基地' &&
+        album.querySelector('.moon-album-count').textContent==='1 张照片','The lunar album was not localized.');
+      const card=album.querySelector('.moon-album-card').getBoundingClientRect();
+      const bounds=album.getBoundingClientRect();
+      assert(Math.abs(card.left+card.width/2-bounds.left-bounds.width/2)<1,'The lunar photograph is not centered.');
+      album.querySelector('[data-photo]').click();
+      const dialog=document.querySelector('#photo-dialog');
+      await waitFor(()=>dialog.open && dialog.querySelector('.moon-credit-notice'),'lunar detail');
+      assert(dialog.querySelector('h2').textContent==='Astro Footsteps' &&
+        dialog.textContent.includes('1969-07-20') &&
+        dialog.textContent.includes('Mare Tranquillitatis (the Sea of Tranquility)'),'Lunar photo metadata changed.');
+      assert(dialog.querySelector('.moon-credit-notice').textContent==='此照片并非由我拍摄。','The Chinese credit notice is missing.');
+      assert(JSON.stringify([...dialog.querySelectorAll('.moon-photo-tags .tag')].map(tag=>tag.textContent))===
+        JSON.stringify(['#Hasselblad','#BnW']),'The lunar tags are incorrect.');
+      assert(!dialog.querySelector('.detail-arrow,.moon-photo-tags a') &&
+        dialog.querySelector('.source-label a')?.href==='https://science.nasa.gov/resource/apollo-11-bootprint/',
+        'The single-photo controls or NASA credit are incorrect.');
+      dialog.querySelector('.moon-photo-tags .tag').click();
+      assert(dialog.open && view.location.hash==='#/map','A lunar tag navigated out of the easter egg.');
+      view.siteI18n.set('fr');
+      assert(dialog.querySelector('.moon-credit-notice').textContent==='Cette photographie n’a pas été prise par moi.' &&
+        album.querySelector('.moon-album-count').textContent==='1 photo','French localization did not update the open dialogs.');
+      view.siteI18n.set('en');
+      assert(dialog.querySelector('.moon-credit-notice').textContent==='This photograph was not taken by me.' &&
+        album.querySelector('.moon-album-count').textContent==='1 photograph','English localization did not update the open dialogs.');
+      const notice=dialog.querySelector('.moon-credit-notice');
+      const light={color:view.getComputedStyle(notice).color,background:view.getComputedStyle(notice).backgroundColor};
+      document.querySelector('#theme-toggle').click();
+      const dark={color:view.getComputedStyle(notice).color,background:view.getComputedStyle(notice).backgroundColor};
+      assert(light.color!==dark.color && light.background!==dark.background && canvas.dataset.focus==='moon',
+        'The lunar notice or globe did not follow the theme.');
+      await waitFor(()=>Number(dialog.querySelector('.detail-viewport').dataset.zoomMax)>1,'lunar image zoom');
+      dialog.querySelector('[data-detail-zoom="in"]').click();
+      await waitFor(()=>Number(dialog.querySelector('.detail-viewport').dataset.zoomScale)>1,'lunar zoom in');
+      view.frameElement.style.width='320px';
+      view.frameElement.style.height='480px';
+      await new Promise(resolve=>setTimeout(resolve,100));
+      const layout=dialog.querySelector('.detail-layout');
+      notice.scrollIntoView({block:'nearest'});
+      const noticeBounds=notice.getBoundingClientRect(),layoutBounds=layout.getBoundingClientRect();
+      assert(layout.scrollWidth<=layout.clientWidth && noticeBounds.top>=layoutBounds.top-1 && noticeBounds.bottom<=layoutBounds.bottom+1,
+        'The notice is clipped on a narrow screen.');
+      document.body.dispatchEvent(new view.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      assert(!dialog.open && album.open,'Closing the photo did not return to the lunar album.');
+      document.body.dispatchEvent(new view.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      await waitFor(()=>!album.open && !album.querySelector('[data-photo]'),'lunar album cleanup');
+      assert(view.allPhotos().length===count && !document.querySelector('#map-place-list').textContent.includes('Apollo'),
+        `The lunar photograph leaked into the public collection or Earth location list (${count} → ${view.allPhotos().length}).`);
+      view.location.hash='/works?q=Astro%20Footsteps';
+      await waitFor(()=>document.querySelector('#search')?.value==='Astro Footsteps','works search');
+      assert(!document.querySelector('#photo-grid [data-photo]'),'The lunar photograph appeared in Works search.');
+    })],
+    ['Moon easter egg shows an unavailable image without treating it as a cloud photograph',()=>fixture({globePlaces:true,reducedMotion:true},async({view,document})=>{
+      const {marker}=await focusMoon(view,document);
+      marker.dispatchEvent(new view.MouseEvent('click',{button:0,bubbles:true,cancelable:true}));
+      const album=document.querySelector('#moon-album');
+      await waitFor(()=>album.open,'lunar album');
+      album.querySelector('img').src='assets/moon-photos/missing-regression-photo.jpg';
+      await waitFor(()=>album.querySelector('.photo-unavailable'),'unavailable lunar thumbnail');
+      assert(!album.querySelector('.photo-unavailable[data-cloud-photo]'),'A local thumbnail was marked as a cloud image.');
+      album.querySelector('[data-photo]').click();
+      const dialog=document.querySelector('#photo-dialog');
+      dialog.querySelector('img').src='assets/moon-photos/missing-regression-photo.jpg';
+      await waitFor(()=>dialog.querySelector('.photo-unavailable'),'unavailable lunar detail');
+      assert(!dialog.querySelector('.photo-unavailable[data-cloud-photo]') &&
+        dialog.querySelector('[data-detail-zoom="in"]').disabled,'An unavailable lunar image left zoom enabled or requested cloud data.');
+    })],
     ['3D moon follows lunar phases and remains renderable',async()=>{
       const {celestialDirections,moonSurfaceOrientation,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js',root));
       const THREE=await import(new URL('vendor/three.module.js',root));
@@ -2111,6 +2295,35 @@
       document.querySelector('#theme-toggle').click();
       pixels(21,'mobile light');
     })],
+    ['Map language switching keeps localized load and unresolved-location errors',async()=>{
+      await fixture({topologyFailures:1},async({view,document,state})=>{
+        view.siteI18n.set('zh');
+        view.location.hash='/map?globe=0';
+        await waitFor(()=>document.querySelector('.map-error'),'map load error');
+        assert(document.querySelector('.map-error').textContent==='世界地图加载失败，请检查网络后重试。','Map load error did not use Chinese.');
+        view.siteI18n.set('fr');
+        assert(document.querySelector('.map-error').textContent==='La carte du monde n’a pas pu être chargée. Vérifiez votre connexion et réessayez.',
+          'Map load error did not switch from Chinese to French.');
+        view.siteI18n.set('en');
+        assert(document.querySelector('.map-error').textContent==='The world map could not be loaded. Please check your connection and try again.' &&
+          state.topologyReads===1,'Changing language retried or lost the map load error.');
+      });
+      for (const hash of ['/map?globe=0','/map']) {
+        await fixture({unplacedLocation:true},async({view,document})=>{
+          view.siteI18n.set('zh');
+          view.location.hash=hash;
+          await waitFor(()=>{
+            const empty=document.querySelector('#map-empty');
+            return empty && !empty.hidden && empty.firstChild.textContent==='无法定位这些地点';
+          },'unplaced map location');
+          const empty=document.querySelector('#map-empty');
+          view.siteI18n.set('fr');
+          assert(empty.firstChild.textContent==='Ces lieux n’ont pas pu être localisés','Unplaced-location error did not switch to French.');
+          view.siteI18n.set('en');
+          assert(empty.firstChild.textContent==='Locations could not be placed','Unplaced-location error did not switch to English.');
+        });
+      }
+    }],
     ['Map dependencies load on demand and topology failures can be retried',()=>fixture({topologyFailures:1},async({view,document,state})=>{
       assert(!document.querySelector('script[src*="d3-"]'),'Homepage loaded map scripts.');
       view.location.hash='/map?globe=0';

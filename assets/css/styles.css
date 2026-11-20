@@ -184,6 +184,15 @@
 :root .weekly-update-card p{display:flex;align-items:flex-start;gap:5px;margin:0;color:var(--muted);font-size:10px;line-height:1.5}
 :root .weekly-update-card p svg{flex:0 0 12px;width:12px;height:12px;margin-top:1px}
 :root .weekly-update-card p span{min-width:0;overflow-wrap:anywhere}
+:root .moon-album{width:min(940px,calc(100vw - 32px));max-width:940px;max-height:calc(100dvh - 32px);padding:clamp(22px,4vw,48px);overflow:auto}
+:root .moon-album-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:20px}
+:root .moon-album-heading h2{margin:8px 0;font:400 clamp(22px,4vw,30px) var(--sans)}
+:root .moon-album-count{margin:10px 0 28px;color:var(--muted);font-size:12px}
+:root .moon-album-card{width:min(280px,100%);margin:0 auto}
+:root .moon-album-photo{display:grid;width:100%;gap:8px;padding:0 0 10px;border:1px solid var(--line);background:var(--paper);color:var(--ink);text-align:left;cursor:pointer}
+:root .moon-album-photo:hover{border-color:var(--ink)}
+:root .moon-album-photo img{display:block;width:100%;aspect-ratio:1;object-fit:cover}
+:root .moon-album-photo span{padding:0 10px;font-size:12px}
 :root .form-dialog{background:#141414}
 :root .dialog-heading h2{font:400 24px var(--sans)}
 :root .form-dialog input:not([type=file]),:root .form-dialog select,:root .form-dialog textarea{background:#1c1c1c;border-color:#3a3a3a;color:#eee;border-radius:0}
@@ -223,7 +232,7 @@
 :root .map-mode-toggle:hover{background:#292929;border-color:#888}
 :root .map-mode-toggle svg{width:16px;height:16px}
 :root .map-mode-toggle:focus-visible{outline:2px solid currentColor;outline-offset:2px}
-:root .map-marker{cursor:pointer;outline:none;pointer-events:all}
+:root :is(.map-marker,.moon-marker,.planet-target){cursor:pointer;outline:none;pointer-events:all}
 :root .location-picker{min-width:0;margin:0;padding:16px 0;display:grid;gap:12px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 :root .tag-picker{min-width:0;margin:0;padding:16px 0;display:grid;gap:12px;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 :root .tag-picker legend{padding:0 8px 0 0;font-size:12px}
@@ -251,11 +260,11 @@
 :root .admin-order-advanced summary{cursor:pointer;font-size:12px}
 :root .admin-order-advanced label{margin-top:12px}
 :root #order-status{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
-:root .map-marker circle.map-marker-hit{fill:transparent;stroke:none}
-:root .map-marker-logo{color:var(--ink);pointer-events:none}
-:root .map-marker circle.map-marker-dot{fill:var(--paper);stroke:var(--ink);stroke-width:2.5;vector-effect:non-scaling-stroke;transition:r .2s,fill .2s}
-:root .map-marker:hover circle.map-marker-dot,:root .map-marker:focus circle.map-marker-dot{fill:#777}
-:root .map-marker:focus-visible{outline:none}
+:root :is(.map-marker,.moon-marker) circle.map-marker-hit{fill:transparent;stroke:none}
+:root :is(.map-marker-logo,.moon-marker-logo){color:var(--ink);pointer-events:none}
+:root :is(.map-marker,.moon-marker) circle.map-marker-dot{fill:var(--paper);stroke:var(--ink);stroke-width:2.5;vector-effect:non-scaling-stroke;transition:r .2s,fill .2s}
+:root :is(.map-marker,.moon-marker):hover circle.map-marker-dot,:root :is(.map-marker,.moon-marker):focus circle.map-marker-dot{fill:#777}
+:root :is(.map-marker,.moon-marker,.planet-target):focus-visible{outline:none}
 :root .map-leaders{pointer-events:none}
 :root .map-leaders line{stroke:var(--muted);stroke-width:1;vector-effect:non-scaling-stroke}
 :root .map-leaders .map-leader-line{stroke:var(--ink);stroke-width:1.2;stroke-opacity:.55}

@@ -3,6 +3,15 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, character =>
 const icon = name => `<i data-lucide="${name}" aria-hidden="true"></i>`;
 const categories = [{id:'all',name:'All Works'}, {id:'nature',name:'Nature'}, {id:'street',name:'Street'}, {id:'life',name:'Everyday Life'}, {id:'architecture',name:'Architecture'}];
 const imageURL = filename => `Leica_Photo/${encodeURIComponent(filename)}`;
+const moonPhoto = {
+  id:'moon-apollo11-bootprint',
+  title:'Astro Footsteps',
+  url:'assets/moon-photos/Astro%20Footsteps.jpg',
+  alt:'Astronaut bootprint on the lunar surface',
+  location:'Mare Tranquillitatis (the Sea of Tranquility)',
+  date:'1969-07-20',
+  tags:['Hasselblad','BnW']
+};
 const libraryPhotos = [
   {image:'L9999845.JPG',category:'architecture',tags:['Stone Walls','Textures']},
   {image:'L9999877.JPG',category:'architecture',tags:['Architecture','Light and Shadow']},
@@ -202,7 +211,7 @@ function syncWeeklyUpdate() {
   if (weeklyUpdatePromptTimer) return;
   weeklyUpdatePromptTimer=setTimeout(()=>{
     weeklyUpdatePromptTimer=0;
-    if ($('#photo-dialog').open) return;
+    if ($('#photo-dialog').open || $('#moon-album').open) return;
     if (!weeklyUpdateSeen(week) && weeklyUpdatePhotos(week).length) openWeeklyUpdate(week);
   },700);
 }
@@ -232,14 +241,15 @@ async function preloadPhoto(photo, variant, priority = 'low') {
   }
 }
 function photoMarkup(photo, variant = 'original', attributes = '') {
+  const alt=photo===moonPhoto ? siteI18n.t(moonPhoto.alt) : photo.title;
   if (photo.image_error) {
     const label = siteI18n.t('Image unavailable');
-    return `<span class="photo-unavailable" role="img" aria-label="${escapeHTML(label+': '+photo.title)}">${icon('image-off')}<span>${escapeHTML(label)}</span></span>`;
+    return `<span class="photo-unavailable" role="img" aria-label="${escapeHTML(label+': '+alt)}">${icon('image-off')}<span>${escapeHTML(label)}</span></span>`;
   }
   if (photo.storage_path || photo.edited_storage_path) {
-    return `<img data-cloud-photo="${escapeHTML(photo.id)}" data-cloud-variant="${variant}" alt="${escapeHTML(photo.title)}" ${attributes}>`;
+    return `<img data-cloud-photo="${escapeHTML(photo.id)}" data-cloud-variant="${variant}" alt="${escapeHTML(alt)}" ${attributes}>`;
   }
-  return `<img src="${escapeHTML(photoURL(photo,variant))}" ${variant!=='original'?`data-fallback-src="${escapeHTML(photoURL(photo))}"`:''} alt="${escapeHTML(photo.title)}" ${attributes}>`;
+  return `<img src="${escapeHTML(photoURL(photo,variant))}" ${variant!=='original'?`data-fallback-src="${escapeHTML(photoURL(photo))}"`:''} alt="${escapeHTML(alt)}" ${attributes}>`;
 }
 let cloudPhotoObserver;
 let detailZoomCleanup = ()=>{};
@@ -337,9 +347,11 @@ function showImageUnavailable(image) {
   unavailable.className = 'photo-unavailable';
   unavailable.setAttribute('role','img');
   unavailable.setAttribute('aria-label',`${siteI18n.t('Image unavailable')}: ${image.alt}`);
-  unavailable.dataset.cloudPhoto=image.dataset.cloudPhoto;
-  unavailable.dataset.cloudVariant=image.dataset.cloudVariant;
-  unavailable.dataset.cloudAlt=image.alt;
+  if (image.dataset.cloudPhoto) {
+    unavailable.dataset.cloudPhoto=image.dataset.cloudPhoto;
+    unavailable.dataset.cloudVariant=image.dataset.cloudVariant;
+    unavailable.dataset.cloudAlt=image.alt;
+  }
   unavailable.innerHTML = `${icon('image-off')}<span>${escapeHTML(siteI18n.t('Image unavailable'))}</span>`;
   image.replaceWith(unavailable);
   icons();
@@ -639,7 +651,7 @@ function render() {
   } else if (current.isMap) {
     document.title = siteI18n.t('Map · Jiaqi LI');
     $('#main').innerHTML = `<div class="page-shell map-shell"><div class="page-heading"><div><span class="eyebrow">LOCATION ARCHIVE</span><h1>Photographic places</h1><p>Explore the places behind the photographs.</p></div><span class="page-index">Map.</span></div><div class="world-map-wrap"><div class="map-controls" role="group" aria-label="Map controls"><button type="button" data-map-zoom="in" aria-label="Zoom in" title="Zoom in">${icon('plus')}</button><button type="button" data-map-zoom="out" aria-label="Zoom out" title="Zoom out">${icon('minus')}</button><button type="button" data-map-zoom="reset" aria-label="Reset map" title="Reset map">${icon('scan')}</button><span id="map-zoom-level" aria-live="polite">100%</span></div><canvas id="world-map-dots" aria-hidden="true"></canvas><svg id="world-map" viewBox="0 0 1100 540" role="group" aria-label="World map with photograph locations"></svg><p id="map-empty" class="map-empty">No location data yet<span>Add a city or region to a published photograph to place it on the map.</span></p></div><nav id="map-place-list" class="map-place-list" aria-label="Map locations"></nav><p class="map-credit">Map data © Natural Earth · Geocoding © OpenStreetMap contributors</p></div>`;
-    siteMap.render($('#world-map'),$('#map-empty'),allPhotos(),worksHash);
+    siteMap.render($('#world-map'),$('#map-empty'),allPhotos(),worksHash,openMoonAlbum);
   } else if (current.isHome) {
     const weeklyPhotos=weeklyUpdatePhotos();
     $('#main').innerHTML = `<div class="portfolio-home"><section class="slideshow" aria-label="Selected photographs" aria-roledescription="carousel" tabindex="0"><div class="slide-stage"><button type="button" class="slide-open" aria-label="View photograph" title="View photograph" disabled><img id="slideshow-image" alt="" fetchpriority="high"><span class="slide-zoom-hint" aria-hidden="true">${icon('zoom-in')}</span></button></div><div class="slide-bar"><span id="slide-title"></span><div class="slide-controls"><button class="icon-button" data-slide-step="-1" aria-label="Previous slide" title="Previous slide">${icon('arrow-left')}</button><span id="slide-counter" aria-live="polite"></span><button class="icon-button" data-slide-step="1" aria-label="Next slide" title="Next slide">${icon('arrow-right')}</button></div><a href="#/works" class="text-link">Explore the collection ${icon('arrow-up-right')}</a></div></section><section class="home-statement"><span class="eyebrow">${escapeHTML(profile.location)} / ${escapeHTML(profile.english)}</span><h1>${escapeHTML(profile.name)}</h1><p>${escapeHTML(profile.bio.split(/\.\s/)[0] + (profile.bio.includes('. ') ? '.' : ''))}</p><a href="#/about" class="text-link">About the photographer ${icon('arrow-up-right')}</a></section><section class="home-selected" aria-label="Recent photographs"><div class="section-heading"><div class="home-section-title"><h2>Selected photographs</h2>${weeklyPhotos.length?`<button type="button" class="weekly-update-link" data-weekly-update aria-haspopup="dialog">${icon('calendar-days')}<span>This week</span></button>`:''}</div><a href="#/works" class="text-link">All works ${icon('arrow-up-right')}</a></div><div class="photo-grid" id="photo-grid"></div></section></div>`;
@@ -665,18 +677,51 @@ function scrollToContact() {
   contact.focus({preventScroll:true});
   contact.scrollIntoView({block:'start',behavior:'instant'});
 }
+function localizeMoonAlbum() {
+  const dialog=$('#moon-album');
+  if (!dialog.open) return;
+  dialog.querySelector('.moon-album-count').textContent=siteI18n.countPhotos(1);
+  const image=dialog.querySelector('img');
+  if (image) image.alt=siteI18n.t(moonPhoto.alt);
+  const unavailable=dialog.querySelector('.photo-unavailable');
+  if (unavailable) {
+    const label=siteI18n.t('Image unavailable');
+    unavailable.setAttribute('aria-label',`${label}: ${siteI18n.t(moonPhoto.alt)}`);
+    unavailable.querySelector('span').textContent=label;
+  }
+}
+function openMoonAlbum() {
+  const dialog=$('#moon-album');
+  if (dialog.open || !route().isMap || $('#world-map-globe')?.dataset.focus!=='moon') return;
+  dialog.innerHTML=`<div class="moon-album-heading">
+    <div><span class="eyebrow">THE MOON / LOCATION</span><h2 id="moon-album-title">Apollo 11 · Tranquility Base</h2></div>
+    <button type="button" class="icon-button close-dialog" aria-label="Close location" title="Close location">${icon('x')}</button>
+  </div>
+  <p class="moon-album-count">${escapeHTML(siteI18n.countPhotos(1))}</p>
+  <div class="moon-album-card"><button type="button" class="moon-album-photo" data-photo="${moonPhoto.id}" aria-label="View photograph: ${escapeHTML(moonPhoto.title)}">
+    ${photoMarkup(moonPhoto,'original','decoding="async"')}<span>${escapeHTML(moonPhoto.title)}</span>
+  </button></div>`;
+  icons();
+  siteI18n.apply(dialog);
+  dialog.showModal();
+}
 function showPhoto(id, keepList = false, useCarousel = false) {
-  const photo = allPhotos().find(item => item.id === id);
+  const isMoonPhoto=id===moonPhoto.id && $('#moon-album').open && route().isMap;
+  const photo = isMoonPhoto ? moonPhoto : allPhotos().find(item => item.id === id);
   if (!photo) return;
   clearDetailZoom();
   activePhotoId = id;
   if (!keepList) {
-    $('#photo-dialog').dataset.sequence=useCarousel?'carousel':'collection';
-    detailList=(useCarousel?slideshowPhotos():filteredPhotos()).map(item=>item.id);
+    $('#photo-dialog').dataset.sequence=isMoonPhoto?'moon':useCarousel?'carousel':'collection';
+    detailList=isMoonPhoto?[id]:(useCarousel?slideshowPhotos():filteredPhotos()).map(item=>item.id);
     if (!detailList.includes(id)) detailList.push(id);
   }
   const index = detailList.indexOf(id);
-  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,'original','draggable="false"')}</div></div><div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${detailList.length > 1 ? `<button class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button><button class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : ''}</div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')} &nbsp; ${categoryName(photo.category)}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div><p class="source-label">Personal collection · ${photo.image ? 'Leica_Photo' : 'Cloud photographs'}</p></div></div>`;
+  const notice=isMoonPhoto?`<p class="moon-credit-notice">${escapeHTML(siteI18n.t('This photograph was not taken by me.'))}</p>`:'';
+  const tags=isMoonPhoto?photo.tags.map(tag=>`<span class="tag">#${escapeHTML(tag)}</span>`).join(''):tagMarkup(photo.tags);
+  const source=isMoonPhoto?'<a href="https://science.nasa.gov/resource/apollo-11-bootprint/" target="_blank" rel="noopener noreferrer">NASA · AS11-40-5878</a>':
+    `Personal collection · ${photo.image ? 'Leica_Photo' : 'Cloud photographs'}`;
+  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,'original','draggable="false"')}</div></div><div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${detailList.length > 1 ? `<button class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button><button class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : ''}</div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')}${isMoonPhoto?'':` &nbsp; ${categoryName(photo.category)}`}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p>${notice}<div class="tags${isMoonPhoto?' moon-photo-tags':''}">${tags}</div><p class="source-label">${source}</p></div></div>`;
   const detailImage = $('#photo-detail .detail-image img');
   $('#photo-detail h2').id='photo-dialog-title';
   if (detailImage) trackDetailImageLoading(detailImage);
@@ -788,7 +833,7 @@ document.addEventListener('click', async event => {
   }
   const step = event.target.closest('[data-step]');
   if (step) stepPhoto(Number(step.dataset.step));
-  const tag = event.target.closest('#photo-dialog .tag');
+  const tag = event.target.closest('#photo-dialog a.tag');
   if (tag) $('#photo-dialog').close();
   const removeFilter = event.target.closest('[data-remove-filter]');
   if (removeFilter) location.hash = removeFilter.dataset.removeFilter === 'tag' ? worksHash({tag:''}) : worksHash({place:''});
@@ -851,6 +896,11 @@ document.querySelectorAll('dialog').forEach(dialog => {
   dialog.addEventListener('click',event => { if (event.target === dialog) { const bounds = dialog.getBoundingClientRect(); if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close(); } });
 });
 $('#photo-dialog').addEventListener('close',clearDetailZoom);
+$('#moon-album').addEventListener('close',()=>{
+  if ($('#moon-album').open) return;
+  $('#moon-album').replaceChildren();
+  syncWeeklyUpdate();
+});
 $('#weekly-update-dialog').addEventListener('close',()=>{
   const week=$('#weekly-update-dialog').dataset.weekStart;
   if (week) rememberWeeklyUpdate(week);
@@ -863,9 +913,15 @@ document.addEventListener('keydown',event => {
     renderSlide(event.key === 'ArrowLeft' ? -1 : 1);
     return;
   }
-  if (!$('#photo-dialog').open) return;
+  if (!$('#photo-dialog').open) {
+    if (event.key==='Escape' && $('#moon-album').open) {
+      event.preventDefault();
+      $('#moon-album').close();
+    }
+    return;
+  }
   if (event.key === 'Escape') { event.preventDefault(); $('#photo-dialog').close(); }
-  if (['ArrowLeft','ArrowRight'].includes(event.key)) { event.preventDefault(); stepPhoto(event.key === 'ArrowLeft' ? -1 : 1); }
+  if (detailList.length>1 && ['ArrowLeft','ArrowRight'].includes(event.key)) { event.preventDefault(); stepPhoto(event.key === 'ArrowLeft' ? -1 : 1); }
 });
 let renderedHash = location.hash;
 window.addEventListener('hashchange',() => {
@@ -876,12 +932,17 @@ window.addEventListener('hashchange',() => {
   renderedHash = location.hash;
   searchText = route().search;
   if ($('#photo-dialog').open) $('#photo-dialog').close();
+  if ($('#moon-album').open) $('#moon-album').close();
   window.scrollTo({top:0,behavior:'instant'});
   render();
 });
 window.addEventListener('languagechange',()=>{
   if (route().isAdmin) return;
-  render();
+  if (route().isMap) {
+    document.title=siteI18n.t('Map · Jiaqi LI');
+    siteMap.localize();
+  } else render();
+  localizeMoonAlbum();
   if ($('#photo-dialog').open && activePhotoId) showPhoto(activePhotoId,true);
 });
 $('#year').textContent = new Date().getFullYear();
@@ -909,7 +970,7 @@ document.addEventListener('error',event=>{
     return;
   }
   if (!image.dataset.fallbackSrc) {
-    if (image.closest('#photo-detail')) showImageUnavailable(image);
+    if (image.closest('#photo-detail,#moon-album')) showImageUnavailable(image);
     return;
   }
   const fallback = image.dataset.fallbackSrc;

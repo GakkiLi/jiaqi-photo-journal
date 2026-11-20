@@ -7,6 +7,8 @@ const cameraDistance = 3.15;
 const initialRotation = {x:0.53,y:-2.094};
 const animationTimeScale = 1800;
 const moonTimeScale = 10;
+const dragRadiansPerPixel = 0.006;
+const idleSpinRadiansPerMs = animationTimeScale/86400000*2*Math.PI*1.00273790935;
 const celestialFrameCorrection = new THREE.Quaternion()
   .setFromAxisAngle(new THREE.Vector3(1,0,0),-initialRotation.x);
 const moonDistance = 1.6;
@@ -146,7 +148,7 @@ function createDotTexture() {
   return texture;
 }
 
-export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProject,moonAlbedo}) {
+export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProject,onMoonProject,moonAlbedo}) {
   const renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true,preserveDrawingBuffer:true});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1,2));
   renderer.setClearColor(0x000000,0);
@@ -157,11 +159,13 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   const globe=new THREE.Group();
   globe.rotation.set(initialRotation.x,initialRotation.y,0);
   scene.add(globe);
+  const earth=new THREE.Group();
+  globe.add(earth);
   const isLand=createLandLookup(land,d3);
 
   const surfaceMaterial=new THREE.MeshBasicMaterial({color:cssColor('--paper','#fafaf8')});
   const surface=new THREE.Mesh(new THREE.SphereGeometry(1,64,48),surfaceMaterial);
-  globe.add(surface);
+  earth.add(surface);
   const dotTexture=createDotTexture();
 
   const oceanGeometry=sampleSurface(isLand,6.5,1.004,false);
@@ -176,7 +180,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     depthWrite:false
   });
   const oceanDots=new THREE.Points(oceanGeometry,oceanMaterial);
-  globe.add(oceanDots);
+  earth.add(oceanDots);
 
   const landColor=cssColor('--ink','#151515');
   const landLayers=[0.64,0.32].map(step=>{
@@ -191,12 +195,14 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       depthWrite:false
     });
     const points=new THREE.Points(geometry,material);
-    globe.add(points);
+    earth.add(points);
     return {geometry,material,points};
   });
 
   const moon=new THREE.Group();
   globe.add(moon);
+  const orbitPosition=new THREE.Vector3();
+  const orbitOrientation=new THREE.Quaternion();
   const moonSurfaceMaterial=new THREE.MeshBasicMaterial({color:cssColor('--paper','#fafaf8')});
   const moonSurface=new THREE.Mesh(new THREE.SphereGeometry(moonRadius,32,24),moonSurfaceMaterial);
   moon.add(moonSurface);
@@ -265,9 +271,9 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     const sunDirection=directions.sun.clone().applyQuaternion(celestialFrameCorrection);
     const moonDirection=directions.moon.clone().applyQuaternion(celestialFrameCorrection);
     const moonPole=directions.moonPole.clone().applyQuaternion(celestialFrameCorrection);
-    moon.position.copy(moonDirection).multiplyScalar(moonDistance);
-    moon.quaternion.copy(moonSurfaceOrientation(moonDirection,moonPole));
-    if (updateLighting) updateMoonDots(sunDirection.applyQuaternion(moon.quaternion.clone().invert()));
+    orbitPosition.copy(moonDirection).multiplyScalar(moonDistance);
+    orbitOrientation.copy(moonSurfaceOrientation(moonDirection,moonPole));
+    if (updateLighting) updateMoonDots(sunDirection.applyQuaternion(orbitOrientation.clone().invert()));
   };
   updateCelestialPositions(new Date());
 
@@ -275,10 +281,9 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   let drag=null;
   let suppressClick=false;
   let suppressClickTimer=0;
+  const baseHalfFov=Math.tan(THREE.MathUtils.degToRad(baseFov/2));
   const applyZoom=()=>{
-    camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov/2))/zoom)*180/Math.PI;
-    camera.updateProjectionMatrix();
-    const fineMix=THREE.MathUtils.clamp((zoom-3.5),0,1);
+    const fineMix=THREE.MathUtils.clamp((focus==='earth'?zoom:1)-3.5,0,1);
     const mediumOpacity=1-fineMix;
     landLayers[0].material.opacity=mediumOpacity;
     landLayers[1].material.opacity=fineMix;
@@ -299,6 +304,66 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   const moonSphere=new THREE.Sphere(new THREE.Vector3(),moonRadius);
   const markerRay=new THREE.Ray(camera.position.clone(),new THREE.Vector3());
   const moonIntersectionPoint=new THREE.Vector3();
+  const earthWorldPosition=new THREE.Vector3();
+  const earthProjection=new THREE.Vector3();
+  const earthSphere=new THREE.Sphere();
+  const earthIntersectionPoint=new THREE.Vector3();
+  const companionEarth=new THREE.Vector3();
+  const earthCenter=new THREE.Vector3();
+  const lunarOrbitStart=new THREE.Vector3();
+  const moonCloseUp=new THREE.Vector3(0,0,cameraDistance-0.46);
+  const moonNorth=new THREE.Vector3();
+  const moonFront=new THREE.Vector3(0,0,-1);
+  const inverseGlobe=new THREE.Quaternion();
+  const lunarSurfaceSpin=new THREE.Quaternion();
+  const lunarDragAngles=new THREE.Euler();
+  const lunarIdleAngles=new THREE.Euler();
+  let lunarIdleElapsed=0;
+  let focus='earth';
+  let earthZoom=1;
+  let transition=null;
+  let transitionFrame=0;
+  const orbitArc=(start,end,amount,target)=>{
+    const dx=end.x-start.x,dy=end.y-start.y;
+    const cx=(start.x+end.x-dy)/2,cy=(start.y+end.y+dx)/2;
+    const x=start.x-cx,y=start.y-cy;
+    const angle=amount*Math.PI/2;
+    const cosine=Math.cos(angle),sine=Math.sin(angle);
+    return target.set(cx+x*cosine-y*sine,cy+x*sine+y*cosine,
+      THREE.MathUtils.lerp(start.z,end.z,amount));
+  };
+  const updatePresentation=()=>{
+    let mix=focus==='moon'?1:0;
+    let displayZoom=zoom;
+    if (transition) {
+      const progress=reducedMotion.matches?1:Math.min((performance.now()-transition.start)/1250,1);
+      const eased=progress*progress*(3-2*progress);
+      mix=focus==='moon'?eased:1-eased;
+      displayZoom=THREE.MathUtils.lerp(transition.zoom,zoom,eased);
+      if (progress===1) transition=null;
+    }
+    const halfFov=baseHalfFov/displayZoom;
+    camera.fov=THREE.MathUtils.radToDeg(2*Math.atan(halfFov));
+    camera.updateProjectionMatrix();
+
+    inverseGlobe.copy(globe.quaternion).invert();
+    // Keep Earth in the same part of the frame at every lunar zoom level.
+    companionEarth.set(-0.82*camera.aspect,-0.46,0).multiplyScalar(cameraDistance*halfFov);
+    orbitArc(earthCenter,companionEarth,mix,earth.position).applyQuaternion(inverseGlobe);
+    earth.scale.setScalar(THREE.MathUtils.lerp(1,0.12/displayZoom,mix));
+    moon.position.copy(orbitPosition);
+    moon.quaternion.copy(orbitOrientation);
+    if (mix>0) {
+      lunarOrbitStart.copy(orbitPosition).applyQuaternion(globe.quaternion);
+      orbitArc(lunarOrbitStart,moonCloseUp,mix,moon.position).applyQuaternion(inverseGlobe);
+      lunarIdleAngles.copy(lunarDragAngles);
+      lunarIdleAngles.y+=lunarIdleElapsed*idleSpinRadiansPerMs;
+      lunarSurfaceSpin.setFromEuler(lunarIdleAngles);
+      const closeUpOrientation=moonSurfaceOrientation(moonFront,moonNorth)
+        .premultiply(lunarSurfaceSpin).premultiply(inverseGlobe);
+      moon.quaternion.slerp(closeUpOrientation,mix);
+    }
+  };
   const projectMarkers=()=>{
     const bounds=svg.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
@@ -315,7 +380,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       point.project(camera);
       return {
         place,
-        visible:front && !occludedByMoon && point.z>=-1 && point.z<=1 &&
+        visible:focus==='earth' && !transition && front && !occludedByMoon && point.z>=-1 && point.z<=1 &&
           Math.abs(point.x)<=1.1 && Math.abs(point.y)<=1.1,
         x:(point.x+1)*width/2,
         y:(1-point.y)*height/2
@@ -324,24 +389,83 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     onProject(projection,scale,zoom);
   };
   const draw=()=>{
+    updatePresentation();
     globe.updateMatrixWorld(true);
     camera.updateMatrixWorld();
     moon.getWorldPosition(moonWorldPosition);
     moonSphere.center.copy(moonWorldPosition);
     moonProjection.copy(moonWorldPosition).project(camera);
+    earth.getWorldPosition(earthWorldPosition);
+    earthSphere.center.copy(earthWorldPosition);
+    earthSphere.radius=earth.scale.x;
     cameraToMoon.copy(moonWorldPosition).sub(camera.position);
     const moonDepth=cameraToMoon.length();
     cameraToMoon.divideScalar(moonDepth);
-    const rayOriginProjection=camera.position.dot(cameraToMoon);
-    const earthIntersection=rayOriginProjection*rayOriginProjection-(cameraDistance*cameraDistance-1);
-    const earthSurfaceDepth=earthIntersection>=0?
-      -rayOriginProjection-Math.sqrt(earthIntersection):Infinity;
+    markerRay.direction.copy(cameraToMoon);
+    const earthIntersection=markerRay.intersectSphere(earthSphere,earthIntersectionPoint);
     canvas.dataset.moonScreenX=String((moonProjection.x+1)*width/2);
     canvas.dataset.moonScreenY=String((1-moonProjection.y)*height/2);
     canvas.dataset.moonScreenZ=String(moonProjection.z);
-    canvas.dataset.moonOccludedByEarth=String(earthSurfaceDepth>=0 && earthSurfaceDepth<moonDepth-moonRadius);
+    canvas.dataset.moonOccludedByEarth=String(earthIntersection!==null &&
+      earthIntersection.distanceTo(camera.position)<moonDepth-moonRadius);
+    canvas.dataset.focus=focus;
+    const bounds=svg.getBoundingClientRect();
+    const scale=bounds.width/width;
+    if (!scale) return;
+    const edge=moonWorldPosition.clone().add(new THREE.Vector3(moonRadius,0,0).applyQuaternion(camera.quaternion)).project(camera);
+    earthProjection.copy(earthWorldPosition).project(camera);
+    canvas.dataset.earthScreenX=String((earthProjection.x+1)*width/2);
+    canvas.dataset.earthScreenY=String((1-earthProjection.y)*height/2);
+    const earthEdge=earthWorldPosition.clone()
+      .add(new THREE.Vector3(earthSphere.radius,0,0).applyQuaternion(camera.quaternion)).project(camera);
+    const marker=moon.localToWorld(new THREE.Vector3(...surfacePoint(23.47314,0.67416,moonRadius+0.006)));
+    const markerNormal=marker.clone().sub(moonWorldPosition).normalize();
+    const markerVisible=markerNormal.dot(camera.position.clone().sub(moonWorldPosition))>moonRadius;
+    marker.project(camera);
+    onMoonProject({
+      focus,
+      targetVisible:focus==='earth' && !transition && canvas.dataset.moonOccludedByEarth==='false' &&
+        moonProjection.z>=-1 && moonProjection.z<=1 && Math.abs(moonProjection.x)<1.05 && Math.abs(moonProjection.y)<1.05,
+      x:(moonProjection.x+1)*width/2,
+      y:(1-moonProjection.y)*height/2,
+      radius:Math.max(Math.abs(edge.x-moonProjection.x)*width/2,20/scale),
+      earthVisible:focus==='moon' && !transition,
+      earthX:(earthProjection.x+1)*width/2,
+      earthY:(1-earthProjection.y)*height/2,
+      earthRadius:Math.max(Math.abs(earthEdge.x-earthProjection.x)*width/2,20/scale),
+      markerVisible:focus==='moon' && !transition && markerVisible && marker.z>=-1 && marker.z<=1 &&
+        Math.abs(marker.x)<1.05 && Math.abs(marker.y)<1.05,
+      markerX:(marker.x+1)*width/2,
+      markerY:(1-marker.y)*height/2,
+      scale,
+      zoom
+    });
     renderer.render(scene,camera);
     projectMarkers();
+  };
+  const transitionStep=()=>{
+    draw();
+    if (transition) transitionFrame=requestAnimationFrame(transitionStep);
+    else transitionFrame=0;
+  };
+  const setFocus=next=>{
+    if (next===focus) return;
+    if (next!=='earth' && next!=='moon') throw new Error('Unknown focus target');
+    stopSimulation();
+    if (focus==='earth') earthZoom=zoom;
+    transition={start:performance.now(),zoom};
+    focus=next;
+    if (next==='moon') {
+      lunarDragAngles.set(0,0,0);
+      lunarIdleElapsed=0;
+      moonNorth.set(0,1,0).applyQuaternion(orbitOrientation).applyQuaternion(globe.quaternion);
+    }
+    zoom=next==='moon'?1:earthZoom;
+    applyZoom();
+    if (transitionFrame) cancelAnimationFrame(transitionFrame);
+    draw();
+    if (transition) transitionFrame=requestAnimationFrame(transitionStep);
+    scheduleSimulation();
   };
   const resize=()=>{
     const bounds=svg.getBoundingClientRect();
@@ -352,7 +476,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     draw();
   };
   const setZoom=next=>{
-    zoom=Math.max(1,Math.min(8,next));
+    zoom=Math.max(1,Math.min(focus==='moon'?2:8,next));
     applyZoom();
     draw();
   };
@@ -375,8 +499,9 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       try {svg.setPointerCapture(event.pointerId);} catch {}
       svg.classList.add('is-dragging');
     }
-    globe.rotation.y+=deltaX*0.006;
-    globe.rotation.x=THREE.MathUtils.clamp(globe.rotation.x+deltaY*0.006,-1.35,1.35);
+    const rotation=focus==='moon'?lunarDragAngles:globe.rotation;
+    rotation.y+=deltaX*dragRadiansPerPixel;
+    rotation.x=THREE.MathUtils.clamp(rotation.x+deltaY*dragRadiansPerPixel,-1.35,1.35);
     drag.x=event.clientX;
     drag.y=event.clientY;
     event.preventDefault();
@@ -401,12 +526,17 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     event.stopImmediatePropagation();
   };
   const handleDragStart=event=>{
-    if (event.target.closest?.('.map-marker')) event.preventDefault();
+    if (event.target.closest?.('.map-marker,.moon-marker,.planet-target')) event.preventDefault();
   };
   const handleZoomButton=event=>{
     const button=event.currentTarget;
     if (button.dataset.mapZoom==='reset') {
-      globe.rotation.set(initialRotation.x,initialRotation.y,0);
+      if (focus==='moon') {
+        stopSimulation();
+        lunarDragAngles.set(0,0,0);
+        lunarIdleElapsed=0;
+        scheduleSimulation();
+      } else globe.rotation.set(initialRotation.x,initialRotation.y,0);
       setZoom(1);
     } else zoomBy(button.dataset.mapZoom==='in'?1.4:1/1.4);
   };
@@ -428,6 +558,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   let animationElapsed=0;
   let animationStart=0;
   let rotationStart=0;
+  let lunarIdleStart=0;
   let lastCelestialUpdate=0;
   let nextCometAt=0;
   let cometStartedAt=0;
@@ -469,7 +600,8 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     const runElapsed=now-animationStart;
     simulationElapsed=animationElapsed+runElapsed;
     const date=new Date(simulationEpoch+simulationElapsed*animationTimeScale);
-    globe.rotation.y=rotationStart+runElapsed*animationTimeScale/86400000*2*Math.PI*1.00273790935;
+    globe.rotation.y=rotationStart+runElapsed*idleSpinRadiansPerMs;
+    if (focus==='moon') lunarIdleElapsed=lunarIdleStart+runElapsed;
     const moonDate=new Date(simulationEpoch+simulationElapsed*animationTimeScale*moonTimeScale);
     const updateLighting=now-lastCelestialUpdate>=200;
     updateCelestialPositions(date,moonDate,updateLighting);
@@ -495,6 +627,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       animationElapsed=simulationElapsed;
       animationStart=performance.now();
       rotationStart=globe.rotation.y;
+      lunarIdleStart=lunarIdleElapsed;
       lastCelestialUpdate=0;
       if (!nextCometAt) nextCometAt=simulationElapsed+nextCometDelay();
       animationFrame=requestAnimationFrame(animate);
@@ -546,11 +679,13 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   return {
     redraw:draw,
     resize,
+    setFocus,
     dispose() {
       clearTimeout(suppressClickTimer);
       clearTimeout(idleTimer);
       clearInterval(celestialTimer);
       if (animationFrame) cancelAnimationFrame(animationFrame);
+      if (transitionFrame) cancelAnimationFrame(transitionFrame);
       zoomButtons.forEach(button=>button.removeEventListener('click',handleZoomButton));
       svg.removeEventListener('wheel',handleWheel);
       svg.removeEventListener('pointerdown',handlePointerDown);

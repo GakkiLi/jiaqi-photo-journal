@@ -30,7 +30,7 @@
 :root[data-theme="light"] .language-menu button{color:#333}
 :root[data-theme="light"] .language-menu button:hover,:root[data-theme="light"] .language-menu button[aria-checked="true"]{background:#eee;color:#111}
 :root[data-theme="light"] .world-map-wrap,:root[data-theme="dark"] .world-map-wrap{background:transparent}
-:root[data-theme="light"] .map-marker:hover circle.map-marker-dot,:root[data-theme="light"] .map-marker:focus circle.map-marker-dot{fill:#bbb}
+:root[data-theme="light"] :is(.map-marker,.moon-marker):hover circle.map-marker-dot,:root[data-theme="light"] :is(.map-marker,.moon-marker):focus circle.map-marker-dot{fill:#bbb}
 :root[data-theme="light"] .map-controls{background:#fafaf8e8;border-color:#aaa}
 :root[data-theme="light"] .map-mode-toggle{background:#fafaf8e8;border-color:#aaa;color:#222}
 :root[data-theme="light"] .map-mode-toggle:hover{background:#e8e8e4;border-color:#777}
@@ -54,7 +54,7 @@
 @media(max-width:1200px){:root .gallery-tools{flex-wrap:wrap;justify-content:flex-start}:root .gallery-tools>.search-box{margin-left:auto}}
 @media(max-width:700px){:root .gallery-filters{order:2}:root .gallery-tools>.search-box{order:3;flex:1 1 100%;width:100%;margin-left:0}:root .filter-control select{max-width:108px}}
 :root :is(a,button,input,select,summary):focus-visible{outline:2px solid currentColor;outline-offset:3px}
-:root .map-marker:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+:root :is(.map-marker,.moon-marker,.planet-target):focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 :root .slide-stage{touch-action:pan-y pinch-zoom}
 :root .tag{display:inline-flex;align-items:center;min-height:24px}
 :root .photo-unavailable{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:100%;height:100%;min-height:0;background:var(--line);color:var(--muted);font-size:12px;padding:8px;text-align:center;overflow-wrap:anywhere}

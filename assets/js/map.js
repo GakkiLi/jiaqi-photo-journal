@@ -24,6 +24,7 @@
   let mapResizeObserver;
   let redrawActiveMap=()=>{};
   let activeGlobeCleanup=()=>{};
+  let localizeActiveMap=()=>{};
   let countryNames;
   let shutterSequence=0;
   const markerSize=32*0.7;
@@ -112,6 +113,39 @@
       return section;
     }));
   }
+  function localizePlaceList(container,places) {
+    const language=siteI18n.language==='zh'?'zh-CN':siteI18n.language;
+    const names=new Intl.DisplayNames([language],{type:'region'});
+    const compare=new Intl.Collator(language,{sensitivity:'base'}).compare;
+    const byName=new Map(places.map(place=>[place.name,place]));
+    const sections=[...container.querySelectorAll('.map-country-group')];
+    for (const section of sections) {
+      const code=section.dataset.country==='unspecified'?'':section.dataset.country;
+      section.querySelector('h2').textContent=code?names.of(code):siteI18n.t('Country not specified');
+      const links=[...section.querySelectorAll('.map-place-link')];
+      let total=0;
+      for (const link of links) {
+        const place=byName.get(link.dataset.mapPlace);
+        total+=place.count;
+        link.setAttribute('aria-label',siteI18n.locationLabel(place.name,place.count));
+        link.querySelector('.map-place-count').textContent=siteI18n.countPhotos(place.count);
+      }
+      section.querySelector('.map-country-total').textContent=siteI18n.countPhotos(total);
+      links.sort((first,second)=>compare(first.querySelector('.map-place-name').textContent,second.querySelector('.map-place-name').textContent) ||
+        compare(first.dataset.mapPlace,second.dataset.mapPlace));
+      section.querySelector('ul').append(...links.map(link=>link.closest('li')));
+    }
+    sections.sort((first,second)=>{
+      if (first.dataset.country==='unspecified') return 1;
+      if (second.dataset.country==='unspecified') return -1;
+      return compare(first.querySelector('h2').textContent,second.querySelector('h2').textContent);
+    });
+    container.append(...sections);
+  }
+  function localizeUnplacedMessage(empty) {
+    empty.firstChild.textContent=siteI18n.t('Locations could not be placed');
+    empty.querySelector('span').textContent=siteI18n.t('Check that published photo locations contain a city or region name.');
+  }
   function cachedCoordinates(location) {
     try {
       const value = localStorage.getItem(cachePrefix + normalize(location));
@@ -128,10 +162,10 @@
       blade.setAttribute('d',`M ${point(31,angle)} L ${point(31,angle+60)} L ${point(aperture,angle+115+twist)} L ${point(aperture,angle+55+twist)} Z`);
     });
   }
-  function createShutter() {
+  function createShutter(className='map-marker-logo') {
     const id=`map-shutter-${++shutterSequence}`;
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-    svg.setAttribute('class','map-marker-logo');
+    svg.setAttribute('class',className);
     svg.setAttribute('viewBox','-26 -26 52 52');
     svg.setAttribute('aria-hidden','true');
     svg.setAttribute('focusable','false');
@@ -140,20 +174,14 @@
     drawShutter(svg);
     return svg;
   }
-  function shutterClick(event) {
-    const marker=event.currentTarget;
-    if (event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || marker.hasAttribute('target') || marker.hasAttribute('download')) return;
-    const svg=marker.querySelector('.map-marker-logo');
-    const href=marker.getAttribute('href');
-    if (!svg || svg.getAttribute('display')==='none' || !href?.startsWith('#')) return;
-    event.preventDefault();
+  function animateShutter(svg,action) {
     if (shutterAnimations.has(svg)) return;
     shutterAnimations.add(svg);
     const finish=()=>{
       shutterAnimations.delete(svg);
       if (!svg.isConnected) return;
       drawShutter(svg);
-      window.location.hash=href;
+      action();
     };
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
       drawShutter(svg,2,8);
@@ -171,6 +199,15 @@
       else finish();
     };
     requestAnimationFrame(frame);
+  }
+  function shutterClick(event) {
+    const marker=event.currentTarget;
+    if (event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || marker.hasAttribute('target') || marker.hasAttribute('download')) return;
+    const svg=marker.querySelector('.map-marker-logo');
+    const href=marker.getAttribute('href');
+    if (!svg || svg.getAttribute('display')==='none' || !href?.startsWith('#')) return;
+    event.preventDefault();
+    animateShutter(svg,()=>{window.location.hash=href;});
   }
   function linkPlaces(svg,list,markers) {
     const targets=new Map();
@@ -263,7 +300,7 @@
     button.innerHTML=`<i data-lucide="${globeMode?'map':'orbit'}" aria-hidden="true"></i>`;
     globalThis.lucide?.createIcons();
   }
-  async function renderGlobe(svg,empty,locations,locationHref,land,currentRender) {
+  async function renderGlobe(svg,empty,locations,locationHref,land,currentRender,onMoonPlace) {
     const entries=[...locations];
     const resolved=[];
     for (let index=0;index<entries.length;index+=3) {
@@ -279,10 +316,7 @@
     const placeList=mapWrap.parentElement.querySelector('#map-place-list');
     renderPlaceList(placeList,places,locationHref);
     empty.hidden=places.length>0;
-    if (!places.length && locations.size) {
-      empty.firstChild.textContent=siteI18n.t('Locations could not be placed');
-      empty.querySelector('span').textContent=siteI18n.t('Check that published photo locations contain a city or region name.');
-    }
+    if (!places.length && locations.size) localizeUnplacedMessage(empty);
 
     const root=d3.select(svg);
     root.selectAll('*').remove();
@@ -303,6 +337,51 @@
     markers.on('click.shutter',shutterClick);
     markers.append('title').text(place=>`${place.name} · ${siteI18n.countPhotos(place.count)}`);
     linkPlaces(svg,placeList,markers);
+    localizeActiveMap=()=>{
+      localizePlaceList(placeList,places);
+      markers.attr('aria-label',place=>siteI18n.locationLabel(place.name,place.count))
+        .select('title').text(place=>`${place.name} · ${siteI18n.countPhotos(place.count)}`);
+      if (!places.length && locations.size) localizeUnplacedMessage(empty);
+    };
+
+    let controller;
+    const bindActivation=(target,action)=>{
+      target.on('click',event=>{
+        if (event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || target.attr('display')==='none') return;
+        event.preventDefault();
+        action();
+      }).on('keydown',event=>{
+        if ((event.key!=='Enter' && event.key!==' ') || event.repeat || target.attr('display')==='none') return;
+        event.preventDefault();
+        action();
+      });
+    };
+    const planetTarget=(id,label,focus)=>{
+      const target=root.append('g').attr('id',id).attr('class','planet-target')
+        .attr('role','button').attr('tabindex',-1).attr('display','none')
+        .attr('data-i18n-aria-label',label).attr('aria-label',siteI18n.t(label));
+      target.append('circle').attr('fill','transparent').attr('pointer-events','all');
+      bindActivation(target,()=>controller.setFocus(focus));
+      return target;
+    };
+    const moonTarget=planetTarget('moon-target','View the Moon','moon');
+    const earthTarget=planetTarget('earth-target','Return to Earth','earth');
+    const lunarMarker=root.append('g').attr('id','moon-location-marker').attr('class','moon-marker')
+      .attr('role','button').attr('tabindex',-1).attr('display','none').attr('aria-haspopup','dialog')
+      .attr('data-i18n-aria-label','View Apollo 11 photographs')
+      .attr('aria-label',siteI18n.t('View Apollo 11 photographs'));
+    lunarMarker.append('circle').attr('class','map-marker-hit').attr('pointer-events','all');
+    lunarMarker.append('circle').attr('class','map-marker-dot');
+    lunarMarker.append(()=>createShutter('moon-marker-logo')).attr('display','none');
+    bindActivation(lunarMarker,()=>{
+      const shutter=lunarMarker.select('.moon-marker-logo').node();
+      if (shutter.getAttribute('display')==='none') onMoonPlace();
+      else animateShutter(shutter,onMoonPlace);
+    });
+    const positionTarget=(target,visible,x,y,radius)=>{
+      target.attr('display',visible?null:'none').attr('tabindex',visible?0:-1);
+      if (visible) target.select('circle').attr('cx',x).attr('cy',y).attr('r',radius);
+    };
 
     const flatCanvas=mapWrap.querySelector('#world-map-dots');
     let globeCanvas=mapWrap.querySelector('#world-map-globe');
@@ -314,12 +393,12 @@
     }
     flatCanvas.hidden=true;
     globeCanvas.hidden=false;
-    const {mountGlobe,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js?v=moon-visible-9',document.baseURI));
+    const {mountGlobe,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js?v=moon-easter-egg-1',document.baseURI));
     const moonAlbedo=await loadMoonAlbedo();
     if (currentRender!==renderId || !svg.isConnected) return;
     const controls=mapWrap.querySelector('.map-controls');
     const zoomLevel=controls.querySelector('#map-zoom-level');
-    const controller=mountGlobe({
+    controller=mountGlobe({
       canvas:globeCanvas,
       svg,
       places,
@@ -328,6 +407,21 @@
       controls,
       zoomLevel,
       moonAlbedo,
+      onMoonProject:point=>{
+        positionTarget(moonTarget,point.targetVisible,point.x,point.y,point.radius);
+        positionTarget(earthTarget,point.earthVisible,point.earthX,point.earthY,point.earthRadius);
+        lunarMarker.attr('display',point.markerVisible?null:'none').attr('tabindex',point.markerVisible?0:-1);
+        if (point.markerVisible) {
+          const size=markerSize/point.scale;
+          const showLogo=point.zoom>=2;
+          lunarMarker.attr('transform',`translate(${point.markerX},${point.markerY})`);
+          lunarMarker.select('.map-marker-hit').attr('r',20/point.scale);
+          lunarMarker.select('.map-marker-dot').attr('r',7/point.scale).attr('display',showLogo?'none':null);
+          lunarMarker.select('.moon-marker-logo').attr('display',showLogo?null:'none')
+            .attr('x',-size/2).attr('y',-size/2).attr('width',size).attr('height',size);
+        }
+        empty.hidden=point.focus==='moon' || places.length>0;
+      },
       onProject:(projected,scale,zoom)=>{
         const byPlace=new Map(projected.map(point=>[point.place,point]));
         const dense=zoom>=8;
@@ -696,8 +790,9 @@
     activeGlobeCleanup();
     activeGlobeCleanup=()=>{};
     redrawActiveMap=()=>{};
+    localizeActiveMap=()=>{};
   }
-  async function render(svg,empty,photos,locationHref) {
+  async function render(svg,empty,photos,locationHref,onMoonPlace) {
     dispose();
     const currentRender = renderId;
     installMapModeToggle(svg);
@@ -718,7 +813,7 @@
       if (currentRender !== renderId || !svg.isConnected) return;
       if (isGlobeMode()) {
         const globeLand=topojson.merge(topology,topology.objects.countries.geometries);
-        await renderGlobe(svg,empty,locations,locationHref,globeLand,currentRender);
+        await renderGlobe(svg,empty,locations,locationHref,globeLand,currentRender,onMoonPlace);
         return;
       }
       const geometries = topology.objects.countries.geometries.filter(country=>country.id !== '010');
@@ -763,8 +858,8 @@
       renderPlaceList(placeList,places,locationHref);
       empty.hidden = places.length > 0;
       if (!places.length) {
-        empty.firstChild.textContent = siteI18n.t('Locations could not be placed');
-        empty.querySelector('span').textContent = siteI18n.t('Check that published photo locations contain a city or region name.');
+        localizeActiveMap=()=>localizeUnplacedMessage(empty);
+        localizeActiveMap();
         return;
       }
       for (const place of places) place.point=projection([place.coordinates[1],place.coordinates[0]]);
@@ -830,6 +925,11 @@
       setMapView(updateMap);
       markers.append('title').text(place=>`${place.name} · ${siteI18n.countPhotos(place.count)}`);
       linkPlaces(svg,placeList,markers);
+      localizeActiveMap=()=>{
+        localizePlaceList(placeList,places);
+        markers.attr('aria-label',place=>siteI18n.locationLabel(place.name,place.count))
+          .select('title').text(place=>`${place.name} · ${siteI18n.countPhotos(place.count)}`);
+      };
     } catch (error) {
       if (currentRender !== renderId || !svg.isConnected) return;
       const globeCanvas=svg.parentElement.querySelector('#world-map-globe');
@@ -837,10 +937,14 @@
       const flatCanvas=svg.parentElement.querySelector('#world-map-dots');
       if (flatCanvas) flatCanvas.hidden=false;
       console.error('World map could not load:',error);
-      svg.innerHTML = `<text class="map-error" x="550" y="270" text-anchor="middle">${siteI18n.t('The world map could not be loaded. Please check your connection and try again.')}</text>`;
+      svg.innerHTML = '<text class="map-error" x="550" y="270" text-anchor="middle"></text>';
+      localizeActiveMap=()=>{
+        svg.querySelector('.map-error').textContent=siteI18n.t('The world map could not be loaded. Please check your connection and try again.');
+      };
+      localizeActiveMap();
       empty.hidden = true;
     }
   }
   window.addEventListener('themechange',()=>redrawActiveMap());
-  window.siteMap = {render,dispose,searchLocations,locationPreview,validCoordinates};
+  window.siteMap = {render,dispose,localize:()=>localizeActiveMap(),searchLocations,locationPreview,validCoordinates};
 })();
