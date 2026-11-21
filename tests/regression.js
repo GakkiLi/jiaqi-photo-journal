@@ -1831,7 +1831,7 @@
       assert(dialog.querySelector('h2').textContent==='Astro Footsteps' &&
         dialog.textContent.includes('1969-07-20') &&
         dialog.textContent.includes('Mare Tranquillitatis (the Sea of Tranquility)'),'Lunar photo metadata changed.');
-      assert(dialog.querySelector('.moon-credit-notice').textContent==='此照片并非由我拍摄。','The Chinese credit notice is missing.');
+      assert(dialog.querySelector('.moon-credit-notice').textContent==='这张不是我拍的。','The Chinese credit notice is missing.');
       assert(JSON.stringify([...dialog.querySelectorAll('.moon-photo-tags .tag')].map(tag=>tag.textContent))===
         JSON.stringify(['#Hasselblad','#BnW']),'The lunar tags are incorrect.');
       assert(!dialog.querySelector('.detail-arrow,.moon-photo-tags a') &&
@@ -1840,10 +1840,10 @@
       dialog.querySelector('.moon-photo-tags .tag').click();
       assert(dialog.open && view.location.hash==='#/map','A lunar tag navigated out of the easter egg.');
       view.siteI18n.set('fr');
-      assert(dialog.querySelector('.moon-credit-notice').textContent==='Cette photographie n’a pas été prise par moi.' &&
+      assert(dialog.querySelector('.moon-credit-notice').textContent==='Œuf de Pâques : cette photographie vient de la NASA, pas de moi.' &&
         album.querySelector('.moon-album-count').textContent==='1 photo','French localization did not update the open dialogs.');
       view.siteI18n.set('en');
-      assert(dialog.querySelector('.moon-credit-notice').textContent==='This photograph was not taken by me.' &&
+      assert(dialog.querySelector('.moon-credit-notice').textContent==='Easter egg: this photograph was taken by NASA, not by me.' &&
         album.querySelector('.moon-album-count').textContent==='1 photograph','English localization did not update the open dialogs.');
       const notice=dialog.querySelector('.moon-credit-notice');
       const light={color:view.getComputedStyle(notice).color,background:view.getComputedStyle(notice).backgroundColor};

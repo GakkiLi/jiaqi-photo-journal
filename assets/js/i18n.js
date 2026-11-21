@@ -252,7 +252,7 @@
     'Apollo 11 · Tranquility Base': {zh:'阿波罗 11 号 · 静海基地',fr:'Apollo 11 · Base de la Tranquillité'},
     'Close location': {zh:'关闭地点',fr:'Fermer le lieu'},
     'Astronaut bootprint on the lunar surface': {zh:'月球表面的宇航员靴印',fr:'Empreinte de botte d’un astronaute sur la Lune'},
-    'This photograph was not taken by me.': {zh:'此照片并非由我拍摄。',fr:'Cette photographie n’a pas été prise par moi.'},
+    'Easter egg: this photograph was taken by NASA, not by me.': {zh:'这张不是我拍的。',fr:'Œuf de Pâques : cette photographie vient de la NASA, pas de moi.'},
     'Zoom in': {zh:'放大地图',fr:'Zoom avant'},
     'Zoom out': {zh:'缩小地图',fr:'Zoom arrière'},
     'Photograph detail': {zh:'照片细节',fr:'Détail de la photographie'},

@@ -717,7 +717,7 @@ function showPhoto(id, keepList = false, useCarousel = false) {
     if (!detailList.includes(id)) detailList.push(id);
   }
   const index = detailList.indexOf(id);
-  const notice=isMoonPhoto?`<p class="moon-credit-notice">${escapeHTML(siteI18n.t('This photograph was not taken by me.'))}</p>`:'';
+  const notice=isMoonPhoto?`<p class="moon-credit-notice">${escapeHTML(siteI18n.t('Easter egg: this photograph was taken by NASA, not by me.'))}</p>`:'';
   const tags=isMoonPhoto?photo.tags.map(tag=>`<span class="tag">#${escapeHTML(tag)}</span>`).join(''):tagMarkup(photo.tags);
   const source=isMoonPhoto?'<a href="https://science.nasa.gov/resource/apollo-11-bootprint/" target="_blank" rel="noopener noreferrer">NASA · AS11-40-5878</a>':
     `Personal collection · ${photo.image ? 'Leica_Photo' : 'Cloud photographs'}`;
