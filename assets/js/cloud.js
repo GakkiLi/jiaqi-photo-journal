@@ -24,7 +24,13 @@ const cloud = (() => {
   let imageSignScheduled = false;
 
   const isAdmin = () => user?.id === adminUID;
-  const fail = error => { if (error) throw new Error(error.message); };
+  const fail = error => {
+    if (error) {
+      const failure=new Error(error.message);
+      failure.code=error.code;
+      throw failure;
+    }
+  };
   function imageFailure(id,error) {
     console.error('Cloud image request failed:',error);
     for (const photo of [...publicRows,...adminRows]) {
@@ -63,20 +69,38 @@ const cloud = (() => {
       signal:AbortSignal.timeout(20000)
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.message || data.error || `Cloud request failed (${response.status}).`);
+    if (!response.ok) {
+      const error=new Error(data.message || data.error || `Cloud request failed (${response.status}).`);
+      error.code=data.code;
+      throw error;
+    }
     return data;
   }
   async function rows(api, includeUnpublished = false) {
     const result = [];
-    for (let offset = 0; ; offset += 100) {
-      const columns = includeUnpublished ? adminColumns : publicColumns;
-      const {data,error} = api ? await api.from('portfolio_photos').select(columns)
-        .order('sort_order').order('id').range(offset,offset+99) : {
-          data:await publicRequest(`/rest/v1/portfolio_photos?select=${columns}&published=eq.true&order=sort_order.asc,id.asc&limit=100&offset=${offset}`)
-        };
-      fail(error);
+    let offset=0;
+    let includeCountryCode=true;
+    for (;;) {
+      const columns = (includeUnpublished ? adminColumns : publicColumns)+(includeCountryCode?',location_country_code':'');
+      let data;
+      try {
+        const response = api ? await api.from('portfolio_photos').select(columns)
+          .order('sort_order').order('id').range(offset,offset+99) : {
+            data:await publicRequest(`/rest/v1/portfolio_photos?select=${columns}&published=eq.true&order=sort_order.asc,id.asc&limit=100&offset=${offset}`)
+          };
+        fail(response.error);
+        data=response.data;
+      } catch (error) {
+        if (!includeCountryCode || !['42703','PGRST204'].includes(error.code) || !error.message.includes('location_country_code')) throw error;
+        console.warn('Country code migration is missing; existing locations will use name matching.',error);
+        includeCountryCode=false;
+        result.length=0;
+        offset=0;
+        continue;
+      }
       result.push(...data);
       if (data.length < 100) break;
+      offset+=100;
     }
     return result;
   }
@@ -570,6 +594,14 @@ const cloud = (() => {
     }
     fail(error);
   }
+  async function requireCountrySchema() {
+    const hint='Database update required: run database/migrations/supabase-location-countries.sql in the Supabase SQL Editor, then retry. Nothing has been uploaded or saved.';
+    const {error}=await client.from('portfolio_photos').select('location_country_code').limit(0);
+    if (error && ['42703','PGRST204'].includes(error.code)) throw new Error(siteI18n.t(hint));
+    fail(error);
+    const check=await orderRequest('check');
+    if (check?.country_codes!==1) throw new Error(siteI18n.t(hint));
+  }
   function variantPath(path,variant) {
     return path ? path.replace(/\.jpg$/,`-${variant}.jpg`) : '';
   }
@@ -750,7 +782,7 @@ const cloud = (() => {
     // Fetch raw database rows: expiring image URLs and UI caches are not backups.
     const records = await rows(client,true);
     requireAdmin();
-    const fields = ['id','title','category','tags','location','location_status','location_latitude','location_longitude','taken_on','bundled_filename','storage_path','edited_storage_path','edited_image_variants','edit_adjustments','image_variants','published','sort_order','edit_version','created_at'];
+    const fields = ['id','title','category','tags','location','location_status','location_latitude','location_longitude','location_country_code','taken_on','bundled_filename','storage_path','edited_storage_path','edited_image_variants','edit_adjustments','image_variants','published','sort_order','edit_version','created_at'];
     const exportedAt = new Date().toISOString();
     const backup = {
       format:'jiaqi-photo-journal-metadata',
@@ -759,7 +791,7 @@ const cloud = (() => {
       source:{project_url:projectURL,bucket},
       includes_images:false,
       cloud_photo_count:records.length,
-      cloud_photos:records.map(row=>Object.fromEntries(fields.map(field=>[field,row[field]]))),
+      cloud_photos:records.map(row=>Object.fromEntries(fields.map(field=>[field,field==='location_country_code'?row[field] ?? null:row[field]]))),
       bundled_defaults:libraryPhotos.map((photo,index)=>({
         id:photo.id,title:photo.title,category:photo.category,tags:photo.tags,
         location:photo.location,taken_on:photo.date || null,bundled_filename:photo.image,
@@ -799,7 +831,7 @@ const cloud = (() => {
     const report = text=>{if ($('#admin-message')) $('#admin-message').textContent=siteI18n.t(text);};
     await requireLocationSchema();
     await requireImageSchema();
-    await orderRequest('check');
+    await requireCountrySchema();
     const check=await uploadTagsRequest();
     if (check?.version!==1) throw new Error('Upload tag support is unavailable. Nothing has been uploaded or saved.');
     const file = values.get('file');
@@ -811,6 +843,7 @@ const cloud = (() => {
     if (tags.length>12 || tags.join(',').length>480) throw new Error(siteI18n.t('Choose up to 12 tags, with 480 characters total.'));
     const category=values.get('category');
     if (!categories.some(item=>item.id===category && item.id!=='all')) throw new Error('Choose a valid photograph category.');
+    const location=siteLocations.values(values);
     report('Processing photograph...');
     const blob = await compressPhoto(file);
     if (blob.size>10*1024*1024) throw new Error('Compressed photo exceeds 10 MiB. Choose a smaller image.');
@@ -821,7 +854,7 @@ const cloud = (() => {
     fail(uploadError);
     try {
       report('Saving private draft...');
-      await uploadTagsRequest({p_photo_id:id,p_photo:{title,category,storage_path:path,tags,...siteLocations.values(values)}});
+      await uploadTagsRequest({p_photo_id:id,p_photo:{title,category,storage_path:path,tags,...location}});
     } catch (error) {
       // A lost response can mean the insert committed. Do not delete its image blindly.
       throw new Error(`Image uploaded, but metadata was not confirmed: ${error.message}. Refresh the list before retrying. If no draft exists, remove unused object ${path} in Storage.`);
@@ -845,6 +878,7 @@ const cloud = (() => {
     requireAdmin();
     await requireLocationSchema();
     await requireEditSchema();
+    await requireCountrySchema();
     const photo = adminRows.find(row=>row.id===selectedId);
     if (!photo) throw new Error('Select a photograph first.');
     const tags = parseTags(values.get('tags'));

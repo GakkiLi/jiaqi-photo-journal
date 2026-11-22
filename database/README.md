@@ -14,6 +14,7 @@ For a new installation, run these scripts in this order:
 3. `migrations/supabase-edit-conflicts.sql`
 4. `migrations/supabase-upload-tags.sql`
 5. `migrations/supabase-image-editing.sql`
+6. `migrations/supabase-location-countries.sql`
 
 The updated setup includes location, image-variant, and bundled-unpublishing
 support. Existing installations may need these upgrades as described in the
@@ -23,13 +24,15 @@ root README:
 - `migrations/supabase-locations.sql`: structured location metadata.
 - `migrations/supabase-image-variants.sql`: lightweight cloud image copies.
 - `migrations/supabase-image-editing.sql`: non-destructive image adjustments and published edit copies.
+- `migrations/supabase-location-countries.sql`: optional country/region codes for location grouping and editing.
 
 Do not run every file alphabetically. Reapplying ordering defines an older RPC;
 reapply edit-conflicts afterwards. Reapplying edit-conflicts or image-variants
-after image-editing requires rerunning image-editing last. Export metadata first
-and pause editing in all windows/devices before structural changes. Retain the
-SQL result when recording an execution; local tests are not proof of live
-execution.
+after image-editing requires rerunning image-editing. Whenever ordering,
+edit-conflicts, or image-editing is rerun, follow with the country-code migration
+last to restore its RPC and edit-version trigger. Export metadata first and
+pause editing in all windows/devices before structural changes. Retain the SQL
+result when recording an execution; local tests are not proof of live execution.
 
 ## Data Corrections
 

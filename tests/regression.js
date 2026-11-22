@@ -49,7 +49,7 @@
       {id:'test-first',title:'Shanghai street',category:'street',tags:['Leica'],location:'Shanghai',location_status:'confirmed',location_latitude:31.2304,location_longitude:121.4737,taken_on:'2026-01-02',bundled_filename:'L1000209.jpg',published:true,sort_order:10},
       {id:'test-second',title:'Second photo',category:'nature',tags:['Nature'],location:'',taken_on:null,bundled_filename:'L1000011.jpg',published:true,sort_order:20},
       {id:'test-draft',title:'Private draft',category:'life',tags:[],location:'',taken_on:null,bundled_filename:'L1000014.jpg',published:false,sort_order:30}
-    ].map(record=>({...record,edited_storage_path:null,edited_image_variants:false,edit_adjustments:{},edit_version:1}));
+    ].map(record=>({...record,location_country_code:null,edited_storage_path:null,edited_image_variants:false,edit_adjustments:{},edit_version:1}));
     if (options.savedPlaceCandidates) Object.assign(records[1],{
       location:'Marseille, France',location_status:'confirmed',location_latitude:43.2965,location_longitude:5.3698
     });
@@ -71,7 +71,23 @@
         return code==='KR' && this.resolvedOptions().locale.startsWith('en')?'Korea, South':originalRegionName.call(this,code);
       };
     }
-    if (options.globePlaces || options.countryPlaces || options.countryEdgeCases || options.koreanAliases) {
+    if (options.countryCompatibility) {
+      const originalRegionName=Intl.DisplayNames.prototype.of;
+      const alternateNames={CN:'China mainland',FR:'French Republic',JP:'State of Japan',KR:'Korea, South',MC:'Principality of Monaco'};
+      Intl.DisplayNames.prototype.of=function(code){
+        return this.resolvedOptions().type==='region' && Object.hasOwn(alternateNames,code)?
+          alternateNames[code]:originalRegionName.call(this,code);
+      };
+    }
+    if (options.countryCodeGroups || options.countryCodeLocations) {
+      const originalRegionName=Intl.DisplayNames.prototype.of;
+      Intl.DisplayNames.prototype.of=function(code){
+        if (this.resolvedOptions().type==='region' && code==='PT') return 'Portuguese Republic';
+        if (this.resolvedOptions().type==='region' && code==='PE') return 'Republic of Peru';
+        return originalRegionName.call(this,code);
+      };
+    }
+    if (options.globePlaces || options.countryPlaces || options.countryEdgeCases || options.koreanAliases || options.countryCompatibility || options.countryCodeGroups) {
       const base=records[0];
       state.placeSpecs=options.globePlaces?[
         ['Shanghai, China',1],['Shanghai East, China',1],['Shanghai South, China',1],
@@ -81,10 +97,21 @@
         ['Daegu, Korea, Republic of',1],['Daejeon, South\u00a0Korea',1],['Gwangju, South-Korea',1],
         ['Jeju，韩国',1],['Suwon, 韓國',1],['Ulsan, 대한민국',1],['Sejong, 한국',1],
         ['Pyongyang, North Korea',1],['Custom studio',1]
+      ]:options.countryCodeGroups?[
+        ['Lisbon, Portugal',2],['Lima, Peru',1],['Ambiguous place',2],
+        ['Invalid code, China',1],['Old city, China',1],['Toronto, Canada',1]
+      ]:options.countryCompatibility?[
+        ['Dongying, Shandong Province, China',1],['Dunhuang, Gansu Province, China',5],
+        ['Fuzhou, Fujian Province, China',3],['Hangzhou, Zhejiang, China',10],
+        ['Quanzhou, Fujian Province, China',5],['Shanghai, China',10],
+        ['Wuxi, Jiangsu Province, China',2],['Wuzhen, Jiaxing, Zhejiang, China',4],
+        ['Xinchang, Shaoxing, Zhejiang, China',2],['Yandangshan, Wenzhou, Zhejiang, China',5],
+        ['Orsay, Île-de-France, France',2],['Tokyo, Japan',7],['Seoul, South Korea',1],
+        ['Monaco City, Monaco',1]
       ]:options.countryEdgeCases?[
         ['Shanghai',1],['Compiègne',1],['Hangzhou，浙江，中国',1],
         ['Busan, Republic of Korea',1],['A very long district <img src=x onerror=alert(1)>, France',1],
-        ['Studio, District',1],['My studio',1]
+        ['Studio, District',1],['My studio',1],['constructor',1]
       ]:[
         ['Dongying, Shandong Province, China',1],['Shanghai, China',6],['Hangzhou, Zhejiang, China',3],
         ['Kyoto, Kyoto Prefecture, Japan',7],['Arashiyama, Kyoto, Kyoto Prefecture, Japan',2],
@@ -97,6 +124,11 @@
       records.splice(0,records.length,...state.placeSpecs.flatMap(([location,count],placeIndex)=>
         Array.from({length:count},(_,photoIndex)=>({...base,id:`country-${placeIndex}-${photoIndex}`,
           location,sort_order:placeIndex*100+photoIndex}))));
+      if (options.countryCodeGroups) {
+        const codes={'country-0-0':'PT','country-1-0':'PE','country-2-0':'US','country-2-1':'CA',
+          'country-3-0':'ZZ','country-5-0':'US'};
+        records.forEach(photo=>{photo.location_country_code=codes[photo.id] || null;});
+      }
       if (options.globePlaces) {
         const coordinates=[[31.2304,121.4737],[31.231,121.4742],[31.2297,121.4728],
           [31.2301,121.475],[35.0116,135.7681],[35.6762,139.6503]];
@@ -111,7 +143,9 @@
         ['Shanghai','Hangzhou','Suzhou','Nanjing','Kyoto','Tokyo']:
         options.koreanAliases?
         ['Seoul','Busan','Incheon','Daegu','Daejeon','Gwangju','Jeju','Suwon','Ulsan','Sejong','Pyongyang','Custom studio']:
-        options.countryEdgeCases?['Shanghai','Compiègne','Hangzhou, 浙江','Busan','A very long district <img src=x onerror=alert(1)>','Studio, District','My studio']:
+        options.countryCodeGroups?['Lisbon, Portugal','Lima, Peru','Ambiguous place','Invalid code, China','Old city','Toronto, Canada']:
+        options.countryCompatibility?state.placeSpecs.map(([location])=>location.slice(0,location.lastIndexOf(', '))):
+        options.countryEdgeCases?['Shanghai','Compiègne','Hangzhou, 浙江','Busan','A very long district <img src=x onerror=alert(1)>','Studio, District','My studio','constructor']:
         ['Dongying, Shandong Province','Shanghai','Hangzhou, Zhejiang','Kyoto, Kyoto Prefecture','Arashiyama, Kyoto, Kyoto Prefecture','Seoul','Compiègne, Hauts-de-France','Osaka, Osaka Prefecture','Dunhuang, Gansu Province','Wuzhen, Jiaxing, Zhejiang',"Marseille, Provence-Alpes-Côte d'Azur","Nice, Provence-Alpes-Côte d'Azur",'Wuxi, Jiangsu Province','Hiroshima, Hiroshima Prefecture','Xinchang, Shaoxing, Zhejiang','Yandangshan, Wenzhou, Zhejiang'];
       state.countryDisplayNames=new Map(state.placeSpecs.map(([name],index)=>[name,displayNames[index]]));
     }
@@ -178,6 +212,9 @@
         state.reads++;
         if (state.holdPublicRead) await new Promise(resolve=>{state.releasePublicRead=resolve;});
         if (state.reads <= (options.failures || 0)) return Response.json({message:'Fixture outage'},{status:503});
+        if (options.missingCountryColumn && url.searchParams.get('select')?.includes('location_country_code')) {
+          return Response.json({code:'42703',message:'column portfolio_photos.location_country_code does not exist'},{status:400});
+        }
         return Response.json(records.filter(record=>record.published));
       }
       if (url.hostname === 'cdn.jsdelivr.net') {
@@ -194,11 +231,15 @@
         return Response.json(state.topology);
       }
       if (url.hostname === 'photon.komoot.io') {
-        const properties=options.locationSearch?[
-          {name:'Kyoto',city:'Kyoto',state:'Kyoto Prefecture',country:'Japan'},
-          {name:'Canal promenade and old town photographs',city:'An extremely long metropolitan district and surrounding town',state:'Provence-Alpes-Côte d\'Azur',country:'France'},
-          {name:'An exceptionally detailed place name '.repeat(6),city:'Busan',state:'Region',country:'Republic of Korea'},
-          {name:'An emoji place 😀 '.repeat(12),city:'Tokyo',country:'Japan'},
+        const properties=options.countryCodeLocations?[
+          {name:'Lisbon',country:'Portugal',countrycode:'pt'},
+          {name:'Countryless place',country:'Unknown land',countrycode:'zz'},
+          {name:'No country metadata'}
+        ]:options.locationSearch?[
+          {name:'Kyoto',city:'Kyoto',state:'Kyoto Prefecture',country:'Japan',countrycode:'jp'},
+          {name:'Canal promenade and old town photographs',city:'An extremely long metropolitan district and surrounding town',state:'Provence-Alpes-Côte d\'Azur',country:'France',countrycode:'FR'},
+          {name:'An exceptionally detailed place name '.repeat(6),city:'Busan',state:'Region',country:'Republic of Korea',countrycode:'kr'},
+          {name:'An emoji place 😀 '.repeat(12),city:'Tokyo',country:'Japan',countrycode:'JP'},
           {name:'Town',city:'City',country:'Invalid country name '.repeat(8)}
         ]:[];
         state.searchFeatures=properties;
@@ -223,9 +264,13 @@
       },
       from:()=>({select:fields=>({
         order(){return this;},
-        limit:async()=>options.oldSchema && fields==='edit_version'?{error:{code:'42703'}}:{error:null},
+        limit:async()=>options.oldSchema && fields==='edit_version'?{error:{code:'42703'}}:
+          options.missingCountryColumn && fields.includes('location_country_code')?{error:{code:'42703'}}:{error:null},
         range:async()=>{
           if (state.blockAdminReads) await new Promise(resolve=>{state.releaseAdminRead=resolve;});
+          if (options.missingCountryColumn && fields.includes('location_country_code')) {
+            return {data:null,error:{code:'42703',message:'column portfolio_photos.location_country_code does not exist'}};
+          }
           return options.adminFailure?{data:null,error:{message:'Fixture admin outage'}}:{data:structuredClone(records),error:null};
         }
       }),
@@ -261,7 +306,7 @@
           return options.uncertainInsert?{error:{message:'Fixture response lost after commit'}}:{data:{id:parameters.p_photo_id},error:null};
         }
         if (name!=='portfolio_order_photos') return forbid();
-        if (parameters.p_action==='check') return {data:{version:options.oldSchema?1:2},error:null};
+        if (parameters.p_action==='check') return {data:{version:options.oldSchema?1:2,country_codes:options.missingCountryRPC?undefined:1},error:null};
         if (!options.mutable || !options.admin) return forbid();
         if (parameters.p_action==='append') {
           write({type:'append',id:parameters.p_photo_id});
@@ -1458,8 +1503,104 @@
       assert(input.value.length<=80 && input.value.endsWith(', France'),'Picker still truncates the original label and drops the country.');
       assert(picker.querySelector('[name="location_status"]').value==='confirmed','Selected coordinates were not confirmed.');
       const values=view.siteLocations.values(new view.FormData(document.querySelector('#cloud-upload')));
-      assert(values.location===input.value && values.location_latitude===35.01 && values.location_longitude===135.77,'Saved form values differ from the selected candidate.');
+      assert(values.location===input.value && values.location_latitude===35.01 && values.location_longitude===135.77 &&
+        values.location_country_code==='FR','Saved form values differ from the selected candidate.');
     })],
+    ['Country codes persist from search through upload, editing, saved places and both maps',()=>fixture({admin:true,mutable:true,countryCodeLocations:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#cloud-upload .location-picker'),'country-code upload form');
+      let picker=document.querySelector('#cloud-upload .location-picker');
+      let input=picker.querySelector('[name="location"]');
+      input.value='Lisbon';input.dispatchEvent(new view.Event('input',{bubbles:true}));
+      picker.querySelector('.location-search').click();
+      await waitFor(()=>picker.querySelectorAll('.location-candidate').length===3,'country-code search results');
+      picker.querySelector('.location-candidate').click();
+      assert(picker.querySelector('[name="location_country_code"]').value==='PT','Photon country code was not selected.');
+      await submitUpload(view,document,'Portugal fixture');
+      await waitFor(()=>document.querySelector('#cloud-edit [name="location_country_code"]'),'uploaded country editor');
+      const photo=state.records.find(record=>record.title==='Portugal fixture');
+      assert(photo?.location==='Lisbon, Portugal' && photo.location_country_code==='PT','Upload did not persist the selected country code.');
+      assert(document.querySelector('#cloud-edit [name="location_country_code"]').value==='PT','Editing lost the saved country code.');
+      document.querySelector('#cloud-edit [name="published"]').checked=true;
+      document.querySelector('#cloud-edit').requestSubmit();
+      await waitFor(()=>photo.published && !document.querySelector('#cloud-edit'),'published country-code photo');
+      assert(photo.location_country_code==='PT','Saving unrelated edits removed the country code.');
+      picker=document.querySelector('#cloud-upload .location-picker');
+      const saved=picker.querySelector('.location-saved');
+      const option=[...saved.options].find(item=>item.value && JSON.parse(item.value).name==='Lisbon, Portugal');
+      assert(option,'The new location was not offered as a saved place.');
+      saved.value=option.value;saved.dispatchEvent(new view.Event('change',{bubbles:true}));
+      assert(picker.querySelector('[name="location_country_code"]').value==='PT','Saved place did not reuse the country code.');
+      input=picker.querySelector('[name="location"]');
+      input.value='A different place';input.dispatchEvent(new view.Event('input',{bubbles:true}));
+      assert(!picker.querySelector('[name="location_country_code"]').value && !picker.querySelector('[name="location_latitude"]').value,
+        'Changing the place retained stale country or coordinate metadata.');
+      state.accept=true;
+      for (const mode of ['0','1']) {
+        view.location.hash=`/map?globe=${mode}`;
+        await waitFor(()=>document.querySelector('[data-map-mode]')?.dataset.mapMode===(mode==='0'?'globe':'flat') &&
+          document.querySelector('[data-country="PT"] .map-place-link'),'Portugal map group');
+        const link=document.querySelector('[data-country="PT"] .map-place-link');
+        assert(link.dataset.mapPlace==='Lisbon, Portugal' && link.querySelector('.map-place-name').textContent==='Lisbon, Portugal',
+          'A stored code did not take precedence or an unrecognized suffix was removed.');
+        assert(new URLSearchParams(new URL(link.href).hash.split('?')[1]).get('location')==='Lisbon, Portugal','Country code changed the location filter.');
+      }
+    })],
+    ['Country codes allow manual correction when geocoder metadata is missing or invalid',()=>fixture({admin:true,countryCodeLocations:true},async({view,document})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#cloud-upload .location-picker'),'country correction form');
+      const picker=document.querySelector('#cloud-upload .location-picker');
+      const input=picker.querySelector('[name="location"]');
+      input.value='Countryless';input.dispatchEvent(new view.Event('input',{bubbles:true}));
+      picker.querySelector('.location-search').click();
+      await waitFor(()=>picker.querySelectorAll('.location-candidate').length===3,'countryless results');
+      picker.querySelectorAll('.location-candidate')[1].click();
+      const country=picker.querySelector('[name="location_country_code"]');
+      view.frameElement.style.width='320px';
+      await new Promise(resolve=>view.requestAnimationFrame(resolve));
+      const bounds=country.getBoundingClientRect();
+      assert(bounds.width>0 && bounds.left>=0 && bounds.right<=view.innerWidth+1,'Country selection overflows a mobile viewport.');
+      assert(!country.value && picker.querySelector('.location-status').textContent.includes('Select a country'),
+        'An invalid geocoder country code was silently accepted.');
+      view.siteI18n.set('zh');
+      assert(picker.querySelector('.location-status').textContent.includes('请选择国家或地区'),'The missing-country warning was not localized.');
+      view.siteI18n.set('en');
+      assert(picker.querySelector('.location-status').textContent.includes('Select a country'),'The missing-country warning did not switch back to English.');
+      country.value='PT';country.dispatchEvent(new view.Event('change',{bubbles:true}));
+      picker.querySelector('.location-latitude').value='38.7';
+      picker.querySelector('.location-longitude').value='-9.1';
+      picker.querySelector('.location-set').click();
+      let values=view.siteLocations.values(new view.FormData(document.querySelector('#cloud-upload')));
+      assert(values.location_country_code==='PT' && values.location_latitude===38.7,'Manual coordinates discarded the selected country.');
+      view.siteI18n.set('zh');
+      assert(country.value==='PT' && country.querySelector('[value="CN"]').textContent==='中国','Language change lost the country or failed to localize choices.');
+      const invalid=new view.FormData(document.querySelector('#cloud-upload'));
+      invalid.set('location_country_code','ZZ');
+      let rejected=false;
+      try {view.siteLocations.values(invalid);} catch {rejected=true;}
+      assert(rejected,'An unsupported country code was accepted.');
+      input.value='Changed place';input.dispatchEvent(new view.Event('input',{bubbles:true}));
+      values=view.siteLocations.values(new view.FormData(document.querySelector('#cloud-upload')));
+      assert(values.location_country_code===null,'Editing the place name retained a stale country.');
+    })],
+    ['Country code migration gates uploads and saves while old public data remains readable',async()=>{
+      await fixture({admin:true,mutable:true,missingCountryColumn:true},async({view,document,state})=>{
+        await submitUpload(view,document,'Must not upload');
+        await waitFor(()=>document.querySelector('#admin-message').textContent.includes('supabase-location-countries.sql'),'missing-country migration message');
+        assert(state.fixtureWrites===0 && state.objects.size===0 && state.reads>=2,'Missing migration wrote data or prevented legacy reads.');
+      });
+      await fixture({admin:true,mutable:true,missingCountryRPC:true},async({view,document,state})=>{
+        view.location.hash='/admin';
+        await waitFor(()=>document.querySelector('[data-edit-id="test-first"]'));
+        document.querySelector('[data-edit-id="test-first"]').click();
+        document.querySelector('#cloud-edit [name="title"]').value='Unsaved Change';
+        document.querySelector('#cloud-edit').requestSubmit();
+        await waitFor(()=>document.querySelector('#admin-message').textContent.includes('supabase-location-countries.sql'),'missing-country RPC message');
+        const title=document.querySelector('#cloud-edit [name="title"]').value;
+        assert(state.fixtureWrites===0 && title==='Unsaved Change',
+          `An outdated country RPC saved data or discarded the editor: writes=${state.fixtureWrites}, title=${JSON.stringify(title)}.`);
+      });
+    }],
     ['Saved places omit single-word city presets but retain other saved locations',()=>fixture({admin:true,savedPlaceCandidates:true},async({view,document})=>{
       view.location.hash='/admin';
       await waitFor(()=>document.querySelector('#cloud-upload .location-picker'));
@@ -1505,12 +1646,14 @@
     })],
     ['Country groups localize country names without rewriting places or guessing unknown countries',()=>fixture({countryEdgeCases:true},async({view,document})=>{
       view.location.hash='/map';
-      await waitFor(()=>document.querySelectorAll('.map-place-link').length===7,'edge-case countries');
+      await waitFor(()=>document.querySelectorAll('.map-place-link').length===8,'edge-case countries');
       assert(document.querySelector('[data-country="CN"] .map-country-total').textContent==='2 photographs','Saved presets or Chinese country names were not recognized.');
       assert(document.querySelector('[data-country="FR"] .map-country-total').textContent==='2 photographs','Accented preset or full country name was not recognized.');
       assert(document.querySelector('[data-country="KR"]'),'Country alias was not recognized.');
       assert(document.querySelector('.map-country-group:last-child').dataset.country==='unspecified','Unknown countries are not grouped last.');
-      assert(document.querySelector('[data-country="unspecified"] .map-country-total').textContent==='2 photographs','Unknown locations were assigned a guessed country.');
+      const unknown=document.querySelector('[data-country="unspecified"]');
+      assert(unknown.querySelector('.map-country-total').textContent==='3 photographs','Unknown locations were assigned a guessed country.');
+      assert(unknown.querySelector('[data-map-place="constructor"] .map-place-name').textContent==='constructor','A custom location was treated as a preset.');
       assert(!document.querySelector('.map-place-list img'),'A location name was parsed as HTML.');
       for (const [language,china,korea,unknown] of [
         ['en','China','South Korea','Country not specified'],['zh','中国','韩国','未注明国家'],['fr','Chine','Corée du Sud','Pays non renseigné']
@@ -1539,6 +1682,57 @@
       }
       view.siteI18n.set('zh');
       await waitFor(()=>document.querySelector('[data-country="KR"] h2')?.textContent==='韩国','localized Korean group');
+    })],
+    ['Country groups stay correct in standalone mode with alternate browser region names',()=>fixture({standalone:true,countryCompatibility:true},async({view,document,state})=>{
+      view.frameElement.style.width='390px';
+      view.location.hash='/map';
+      await waitFor(()=>document.querySelectorAll('.map-place-link').length===14,'standalone map country links');
+      const china=document.querySelector('[data-country="CN"]');
+      assert(china?.querySelector('h2').textContent==='China','The English China group is missing.');
+      assert(china.querySelectorAll('.map-place-link').length===10,'Not all ten China locations are grouped.');
+      for (const [code,total] of [['CN',47],['FR',2],['JP',7],['KR',1],['MC',1]]) {
+        assert(document.querySelector(`[data-country="${code}"] .map-country-total`)?.textContent===
+          `${total} photograph${total===1?'':'s'}`,`Incorrect standalone group total for ${code}.`);
+      }
+      assert(!document.querySelector('[data-country="unspecified"]'),'A known country was not recognized.');
+      for (const link of document.querySelectorAll('.map-place-link')) {
+        const place=link.dataset.mapPlace;
+        assert(link.querySelector('.map-place-name').textContent===state.countryDisplayNames.get(place),'The visible label still repeats the country.');
+        assert(new URLSearchParams(new URL(link.href).hash.split('?')[1]).get('location')===place,'The saved place filter was changed.');
+      }
+      for (const [language,label] of [['zh','中国'],['fr','Chine']]) {
+        view.siteI18n.set(language);
+        await waitFor(()=>china.querySelector('h2').textContent===label,'stable localized China heading');
+      }
+    })],
+    ['Country groups use saved codes and expose conflicts without guessing',()=>fixture({countryCodeGroups:true},async({view,document,state})=>{
+      for (const mode of ['0','1']) {
+        view.location.hash=`/map?globe=${mode}`;
+        await waitFor(()=>document.querySelector('[data-map-mode]')?.dataset.mapMode===(mode==='0'?'globe':'flat') &&
+          document.querySelectorAll('.map-place-link').length===6,'country-code map places');
+        for (const [code,total] of [['PT',2],['PE',1],['CN',1],['US',1],['unspecified',3]]) {
+          assert(document.querySelector(`[data-country="${code}"] .map-country-total`)?.textContent===
+            `${total} photograph${total===1?'':'s'}`,`Incorrect country-code group: ${code}.`);
+        }
+        assert(document.querySelector('[data-country="PT"] .map-place-name').textContent==='Lisbon, Portugal',
+          'An unrecognized country suffix was blindly shortened.');
+        assert(document.querySelector('[data-country="US"] .map-place-name').textContent==='Toronto, Canada',
+          'A suffix for a different country was removed.');
+        assert(document.querySelector('[data-country="CN"] .map-place-name').textContent==='Old city',
+          'Legacy name matching no longer works.');
+        assert(document.querySelector('[data-country="unspecified"] [data-map-place="Ambiguous place"]') &&
+          document.querySelector('[data-country="unspecified"] [data-map-place="Invalid code, China"]'),
+          'Invalid or conflicting codes were guessed from names.');
+      }
+      view.siteI18n.set('fr');
+      await waitFor(()=>document.querySelector('[data-country="PT"] .map-country-total').textContent==='2 photos','localized coded country');
+      assert(document.querySelector('.map-country-group:last-child').dataset.country==='unspecified','Unknown country group was not kept last.');
+      state.records.find(photo=>photo.id==='country-0-0').location_country_code='ES';
+      const previousReads=state.reads;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.reads>previousReads && document.querySelector('[data-country="ES"] [data-map-place="Lisbon, Portugal"]'),
+        'country-code-only map refresh');
+      assert(!document.querySelector('[data-country="PT"]'),'Changing only a country code left a stale map group.');
     })],
     ['Country groups keep mobile rows readable and unchanged refresh preserves map zoom',()=>fixture({countryPlaces:true},async({view,document,state})=>{
       view.location.hash='/map';

@@ -26,7 +26,7 @@
       const {PGlite}=await import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.3.14/dist/index.js');
       database=new PGlite();
       await database.waitReady;
-      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql'].map(async filename=>{
+      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql'].map(async filename=>{
         const response=await fetch(new URL('../'+filename,location.href),{cache:'no-store'});
         if (!response.ok) throw new Error('Cannot read '+filename);
         return response.text();
@@ -66,7 +66,8 @@
         `);
         for (const source of sources) await database.exec(source);
         await administrator();
-        assert((await rpc('check')).rows[0].result.version===2,'Incorrect RPC version.');
+        const check=(await rpc('check')).rows[0].result;
+        assert(check.version===2 && check.country_codes===1,'Incorrect RPC version or country-code support.');
       });
       await check('Appends create private drafts with unique order and version 1',async()=>{
         await rpc('append',{title:'Original',category:'street',storage_path:'00000000-0000-0000-0000-000000000001.jpg'});
@@ -129,6 +130,7 @@
         await database.exec('reset role');
         await database.exec(sources[2]);
         await database.exec(sources[4]);
+        await database.exec(sources[5]);
         await administrator();
         assert(JSON.stringify(await rows())===before,'Migration changed existing metadata.');
         assert((await rpc('check')).rows[0].result.version===2,'Migration downgraded the RPC.');
@@ -169,6 +171,64 @@
         await database.exec('reset role; set role anon;');
         await reject(()=>database.query('select public.portfolio_append_photo_with_tags()'),'permission denied');
         await administrator();
+      });
+      await check('Country code migration is repeatable and accepts every selectable region',async()=>{
+        const before=JSON.stringify(await rows());
+        await database.exec('reset role');
+        await database.exec(sources[5]);
+        await administrator();
+        assert(JSON.stringify(await rows())===before,'Country migration rewrote existing records.');
+        const response=await fetch(new URL('../assets/js/map.js',location.href),{cache:'no-store'});
+        assert(response.ok,'Cannot read selectable country codes.');
+        const source=await response.text();
+        const list=source.match(/const countryCodes='([^']+)'/);
+        assert(list,'Cannot find selectable country codes.');
+        const codes=list[1].split(' ').concat([...source.matchAll(/countryCodes\.push\('([A-Z]{2})'\)/g)].map(match=>match[1]));
+        assert(codes.length>=250 && new Set(codes).size===codes.length,'Selectable country code list is incomplete or duplicated.');
+        await database.exec('begin');
+        try {
+          await database.query(`insert into public.portfolio_photos
+            (id,title,category,location,location_country_code,bundled_filename,published,sort_order)
+            select 'country-check-'||code,'Country check','street','Place',code,'code_'||code||'.jpg',false,
+              (100000+position)::integer from unnest($1::text[]) with ordinality as codes(code,position)`,[codes]);
+          const count=await database.query("select count(*)::integer as total from public.portfolio_photos where id like 'country-check-%'");
+          assert(count.rows[0].total===codes.length,'Not every selectable country was saved.');
+        } finally {await database.exec('rollback');}
+      });
+      await check('Country codes survive atomic uploads, edits, legacy clients and conflict checks',async()=>{
+        await database.query('select public.portfolio_append_photo_with_tags($1,$2::jsonb)',[
+          'country-test',JSON.stringify({title:'Country draft',category:'street',
+            storage_path:'00000000-0000-0000-0000-000000000006.jpg',tags:[],
+            location:'Lisbon, Portugal',location_status:'confirmed',location_latitude:38.7,location_longitude:-9.1,
+            location_country_code:'pt'})
+        ]);
+        let photo=(await rows()).find(item=>item.id==='country-test');
+        assert(photo.location_country_code==='PT' && !photo.published,'Upload did not store the normalized country code.');
+        await database.exec('reset role');
+        await database.exec(sources[4]);
+        await administrator();
+        assert((await rpc('check')).rows[0].result.country_codes===1,'Repeating image-editing disabled country support.');
+        const order=photo.sort_order;
+        const input={title:photo.title,category:photo.category,tags:[],location:photo.location,location_status:photo.location_status,
+          location_latitude:photo.location_latitude,location_longitude:photo.location_longitude,taken_on:null,published:false};
+        const version=photo.edit_version;
+        await rpc('save',{...input,location_country_code:'BR',expected_edit_version:version},order,order,photo.id);
+        photo=(await rows()).find(item=>item.id==='country-test');
+        assert(photo.location_country_code==='BR' && photo.edit_version===version+1,'Changing the country did not update the content version.');
+        await reject(()=>rpc('save',{...input,location_country_code:'PT',expected_edit_version:version},order,order,photo.id),'changed in another session');
+        await rpc('save',{...input,title:'Legacy editor',expected_edit_version:photo.edit_version},order,order,photo.id);
+        photo=(await rows()).find(item=>item.id==='country-test');
+        assert(photo.location_country_code==='BR','An older editor removed an unchanged country.');
+        const previousVersion=photo.edit_version;
+        await rpc('save',{...input,title:'Moved',location:'Paris, France',location_latitude:48.8,location_longitude:2.3,
+          expected_edit_version:photo.edit_version},order,order,photo.id);
+        photo=(await rows()).find(item=>item.id==='country-test');
+        assert(photo.location_country_code===null && photo.edit_version===previousVersion+1,
+          'An older editor retained a stale country or advanced the content version twice.');
+        const before=JSON.stringify(await rows());
+        await reject(()=>rpc('save',{...input,location_country_code:'ZZ',expected_edit_version:photo.edit_version},order,order,photo.id),'check constraint');
+        assert(JSON.stringify(await rows())===before,'An invalid country changed metadata or ordering.');
+        await database.query('delete from public.portfolio_photos where id=$1',[photo.id]);
       });
       await check('BnW migration renames published and draft tags without changing other metadata',async()=>{
         await database.query('update public.portfolio_photos set tags=$1 where id=$2',[

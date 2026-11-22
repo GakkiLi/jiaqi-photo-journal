@@ -30,14 +30,37 @@
   const markerSize=32*0.7;
   const shutterAnimations=new WeakSet();
   const countryCodes='AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' ');
+  countryCodes.push('XK'); // Widely used by the geocoder for Kosovo.
+  const countryCodeSet=new Set(countryCodes);
   const presetCountries={shanghai:'CN',hangzhou:'CN',arashiyama:'JP',osaka:'JP',kyoto:'JP',nice:'FR',compiegne:'FR'};
+  const portfolioCountryLabels={
+    CN:{en:'China',zh:'中国',fr:'Chine'},
+    FR:{en:'France',zh:'法国',fr:'France'},
+    JP:{en:'Japan',zh:'日本',fr:'Japon'},
+    KR:{en:'South Korea',zh:'韩国',fr:'Corée du Sud'},
+    MC:{en:'Monaco',zh:'摩纳哥',fr:'Monaco'}
+  };
 
   function normalize(value) {
     return value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase();
   }
   function countryNameKey(value) {
-    return normalize(value.normalize('NFKC')).replace(/[\u200B-\u200D\uFEFF]/g,'')
+    return value.normalize('NFKD').replace(/[\u0300-\u036f\u200B-\u200D\uFEFF]/g,'').toLowerCase()
       .replace(/[\u2018\u2019]/g,"'").replace(/[-\u2010-\u2015\u2212]/g,' ').replace(/\s+/g,' ').trim();
+  }
+  function countryLabel(code,names) {
+    return code?(portfolioCountryLabels[code]?.[siteI18n.language] ?? names.of(code)):siteI18n.t('Country not specified');
+  }
+  function normalizeCountryCode(value) {
+    const code=typeof value==='string'?value.trim().toUpperCase():'';
+    return countryCodeSet.has(code)?code:'';
+  }
+  function countryOptions() {
+    const language=siteI18n.language==='zh'?'zh-CN':siteI18n.language;
+    const names=new Intl.DisplayNames([language],{type:'region'});
+    const compare=new Intl.Collator(language,{sensitivity:'base'}).compare;
+    return countryCodes.map(code=>({code,name:countryLabel(code,names)}))
+      .sort((first,second)=>compare(first.name,second.name));
   }
   function countryDetails(location) {
     if (!countryNames) {
@@ -46,11 +69,15 @@
         const names=new Intl.DisplayNames([language],{type:'region'});
         for (const code of countryCodes) countryNames.set(countryNameKey(names.of(code)),code);
       }
+      // Saved country suffixes must not depend on the browser's localized region data.
+      for (const [code,labels] of Object.entries(portfolioCountryLabels)) {
+        for (const label of Object.values(labels)) countryNames.set(countryNameKey(label),code);
+      }
       for (const [name,code] of Object.entries({
         'united states of america':'US','usa':'US','uk':'GB','great britain':'GB',
-        'south korea':'KR','republic of korea':'KR','korea (south)':'KR','korea, republic of':'KR',
-        '韩国':'KR','韓國':'KR','南韩':'KR','南韓':'KR','대한민국':'KR','한국':'KR',
-        "people's republic of china":'CN'
+        'republic of korea':'KR','korea (south)':'KR','korea, republic of':'KR',
+        '韓國':'KR','南韩':'KR','南韓':'KR','대한민국':'KR','한국':'KR',
+        "people's republic of china":'CN','中國':'CN'
       })) countryNames.set(countryNameKey(name),code);
     }
     const parts=location.split(/[,，]/).map(part=>part.trim()).filter(Boolean);
@@ -58,7 +85,8 @@
       const code=countryNames.get(countryNameKey(parts.slice(-length).join(', ')));
       if (code) return {code,display:parts.slice(0,-length).join(', ') || location};
     }
-    return {code:(parts.length===1?presetCountries[countryNameKey(parts[0])]:'') || '',display:location};
+    const preset=parts.length===1?countryNameKey(parts[0]):'';
+    return {code:Object.hasOwn(presetCountries,preset)?presetCountries[preset]:'',display:location};
   }
   function renderPlaceList(container,places,locationHref) {
     const language=siteI18n.language==='zh'?'zh-CN':siteI18n.language;
@@ -66,12 +94,13 @@
     const compare=new Intl.Collator(language,{sensitivity:'base'}).compare;
     const groups=new Map();
     for (const place of places) {
-      const {code,display}=countryDetails(place.name);
+      const detected=countryDetails(place.name);
+      const code=place.countryConflict?'':place.countryCode || detected.code;
+      const display=code && code===detected.code?detected.display:place.name;
       if (!groups.has(code)) groups.set(code,[]);
       groups.get(code).push({...place,display});
     }
-    const countryLabel=code=>code?names.of(code):siteI18n.t('Country not specified');
-    const sorted=[...groups].sort(([first],[second])=>!first?1:!second?-1:compare(countryLabel(first),countryLabel(second)));
+    const sorted=[...groups].sort(([first],[second])=>!first?1:!second?-1:compare(countryLabel(first,names),countryLabel(second,names)));
     container.replaceChildren(...sorted.map(([code,items])=>{
       const section=document.createElement('section');
       section.className='map-country-group';
@@ -80,7 +109,7 @@
       header.className='map-country-heading';
       const heading=document.createElement('h2');
       heading.id=`map-country-${code || 'unspecified'}`;
-      heading.textContent=countryLabel(code);
+      heading.textContent=countryLabel(code,names);
       section.setAttribute('aria-labelledby',heading.id);
       const total=document.createElement('span');
       total.className='map-country-total';
@@ -121,7 +150,7 @@
     const sections=[...container.querySelectorAll('.map-country-group')];
     for (const section of sections) {
       const code=section.dataset.country==='unspecified'?'':section.dataset.country;
-      section.querySelector('h2').textContent=code?names.of(code):siteI18n.t('Country not specified');
+      section.querySelector('h2').textContent=countryLabel(code,names);
       const links=[...section.querySelectorAll('.map-place-link')];
       let total=0;
       for (const link of links) {
@@ -305,7 +334,7 @@
     const resolved=[];
     for (let index=0;index<entries.length;index+=3) {
       const batch=await Promise.all(entries.slice(index,index+3).map(async ([name,place])=>{
-        try {return {name,count:place.count,coordinates:place.coordinates || await geocode(name)};}
+        try {return {name,...place,coordinates:place.coordinates || await geocode(name)};}
         catch (error) {console.warn('Map location could not be resolved:',name,error);return null;}
       }));
       resolved.push(...batch.filter(Boolean));
@@ -605,12 +634,13 @@
       if (!validCoordinates(coordinates)) return [];
       const properties=feature.properties || {};
       const country=typeof properties.country==='string'?properties.country.trim():'';
+      const countryCode=normalizeCountryCode(properties.countrycode);
       const parts=[...new Set([properties.name,properties.city,properties.state]
         .filter(value=>typeof value==='string' && value.trim()).map(value=>value.trim()))].filter(value=>value!==country);
       if (country) parts.push(country);
       if (!parts.length) return [];
       const value=confirmedLocationValue(parts,country);
-      return value?[{name:parts[0].slice(0,80),label:parts.join(', '),value,coordinates}]:[];
+      return value?[{name:parts[0].slice(0,80),label:parts.join(', '),value,coordinates,countryCode}]:[];
     });
   }
   async function locationPreview(svg,onSelect) {
@@ -801,10 +831,18 @@
       const location = photo.location?.trim();
       if (!location || photo.location_status==='pending') continue;
       const point=[photo.location_latitude,photo.location_longitude];
-      const existing=locations.get(location) || {count:0,coordinates:null};
+      if (photo.location_status==='confirmed' && !validCoordinates(point)) continue;
+      const existing=locations.get(location) || {count:0,coordinates:null,countryCode:'',countryConflict:false};
       existing.count++;
       if (validCoordinates(point)) existing.coordinates=point;
-      if (photo.location_status==='confirmed' && !validCoordinates(point)) continue;
+      if (photo.location_country_code) {
+        const code=normalizeCountryCode(photo.location_country_code);
+        if (!code || (existing.countryCode && existing.countryCode!==code)) {
+          if (!existing.countryConflict) console.warn('Invalid or conflicting country codes for map location:',location);
+          existing.countryCode='';
+          existing.countryConflict=true;
+        } else if (!existing.countryConflict) existing.countryCode=code;
+      }
       locations.set(location,existing);
     }
     empty.hidden = locations.size > 0;
@@ -847,7 +885,7 @@
       const resolved = [];
       for (let index=0; index<entries.length; index+=3) {
         const batch = await Promise.all(entries.slice(index,index+3).map(async ([name,place])=>{
-          try { return {name,count:place.count,coordinates:place.coordinates || await geocode(name)}; }
+          try { return {name,...place,coordinates:place.coordinates || await geocode(name)}; }
           catch (error) { console.warn('Map location could not be resolved:',name,error); return null; }
         }));
         resolved.push(...batch.filter(Boolean));
@@ -946,5 +984,5 @@
     }
   }
   window.addEventListener('themechange',()=>redrawActiveMap());
-  window.siteMap = {render,dispose,localize:()=>localizeActiveMap(),searchLocations,locationPreview,validCoordinates};
+  window.siteMap = {render,dispose,localize:()=>localizeActiveMap(),searchLocations,locationPreview,validCoordinates,normalizeCountryCode,countryOptions};
 })();
