@@ -18,6 +18,7 @@ const cloud = (() => {
   let loadVersion = 0;
   let adminSnapshot = '';
   let started = false;
+  let restorePreview = null;
   const signedImages = new Map();
   const pendingImages = new Map();
   const imageSignQueue = new Map();
@@ -509,7 +510,19 @@ const cloud = (() => {
       content = '<p>This account does not have administrator access.</p><button class="button button-outline" data-admin-action="logout">Sign out</button>';
     } else {
       content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button><button class="button button-outline" data-admin-action="optimize">${icon('image-down')}Optimize existing images</button><button class="button button-outline" data-admin-action="normalize-order">${icon('list-ordered')}Normalize photo order</button></div>
-        <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep the backup private. Restore/import from backups is not included yet.</p>
+        <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep backups private.</p>
+        <section class="admin-form"><h2>Full backup and restore</h2>
+        <p>Backups contain private drafts and images. Uploaded images were compressed; keep camera originals separately. Browser archives are limited to 512 MiB.</p>
+        <button class="button button-outline" type="button" data-admin-action="backup-export">Download full backup</button>
+        <label>Backup file<input id="backup-file" type="file" accept=".zip,.json,application/zip,application/json"></label>
+        <button class="button button-outline" type="button" data-admin-action="backup-preview">Preview restore</button>
+        ${restorePreview ? `<div id="backup-preview-result"><p>${escapeHTML(restorePreview.summary)}</p>
+          <details><summary>${escapeHTML(siteI18n.t('Photos to restore'))}</summary><ul>
+            ${restorePreview.affected.map(item=>`<li>${escapeHTML(item)}</li>`).join('')}
+          </ul></details>
+          ${restorePreview.skipped.length ? `<ul>${restorePreview.skipped.map(item=>`<li>${escapeHTML(item)}</li>`).join('')}</ul>` : ''}
+          ${restorePreview.records.length ? '<button class="button button-dark" type="button" data-admin-action="backup-restore">Restore after confirmation</button>' : ''}</div>` : ''}
+        </section>
         <p>Use Published in the editor to publish or unpublish any work. New uploads start as private drafts; unpublished bundled images are not private files. Keep original photos backed up.</p>
         <p>Import adds metadata for the 25 bundled photographs without overwriting edits. Existing image files remain on Netlify.</p>
         <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required><small data-i18n="English title capitalization is corrected when you leave this field.">English title capitalization is corrected when you leave this field.</small></label>${tagPicker()}<label>Category<select name="category" required>${categories.filter(c=>c.id!=='all').map(c=>`<option value="${c.id}" ${c.id==='street'?'selected':''}>${c.name}</option>`).join('')}</select></label>${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
@@ -812,6 +825,154 @@ const cloud = (() => {
     }
     message = `Metadata download requested: ${records.length} saved cloud records and ${libraryPhotos.length} bundled defaults. Check your downloads. Images are not included.`;
   }
+  function backupProgress(text) {
+    const target=$('#admin-message');
+    if (target) target.textContent=text;
+  }
+  async function downloadBackupImage(path, allowMissing=false) {
+    const {data,error}=await client.storage.from(bucket).download(path);
+    if (error) {
+      if (allowMissing && (Number(error.status)===404 ||
+        Number(error.status)===400 && Number(error.statusCode)===404)) return null;
+      fail(error);
+    }
+    if (!data || !data.size) {
+      if (allowMissing) return null;
+      throw new Error(`${siteI18n.t('Image is empty')}: ${path}`);
+    }
+    const header=new Uint8Array(await data.slice(0,3).arrayBuffer());
+    if (header.length!==3 || header[0]!==0xff || header[1]!==0xd8 || header[2]!==0xff) {
+      if (allowMissing) return null;
+      throw new Error(`${siteI18n.t('Invalid JPEG image')}: ${path}`);
+    }
+    return data;
+  }
+  async function exportFullBackup() {
+    requireAdmin();
+    await requireCountrySchema();
+    await requireImageEditingSchema();
+    const records=await rows(client,true);
+    const result=await siteBackup.create(records,libraryPhotos.map(photo=>photo.image),
+      {project_url:projectURL,bucket},path=>downloadBackupImage(path),
+      (current,total)=>backupProgress(siteI18n.t('Backing up images: {current} / {total}')
+        .replace('{current}',current).replace('{total}',total)));
+    if (JSON.stringify(await rows(client,true))!==JSON.stringify(records)) {
+      throw new Error(siteI18n.t('Photographs changed during backup. Pause editing and retry.'));
+    }
+    requireAdmin();
+    const url=URL.createObjectURL(result.blob), link=document.createElement('a');
+    link.href=url;
+    link.download=`jiaqi-photo-backup-${result.manifest.exported_at.replace(/[:.]/g,'-')}.zip`;
+    try { document.body.append(link); link.click(); }
+    finally { link.remove(); setTimeout(()=>URL.revokeObjectURL(url),60000); }
+    message=siteI18n.t('Full backup download requested. Check your downloads and keep it private.');
+  }
+  async function checkRestoreRPC() {
+    requireAdmin();
+    const {data,error}=await client.rpc('portfolio_restore_backup',{});
+    if (error && ['PGRST202','42883'].includes(error.code)) {
+      throw new Error(siteI18n.t('Database update required: run database/migrations/supabase-backup-restore.sql before restoring.'));
+    }
+    fail(error);
+    if (data?.version!==1) throw new Error(siteI18n.t('Backup restore support is unavailable.'));
+  }
+  async function previewBackup(file) {
+    restorePreview=null;
+    requireAdmin();
+    if (!file) throw new Error(siteI18n.t('Choose a backup file first.'));
+    await requireCountrySchema();
+    await requireImageEditingSchema();
+    await checkRestoreRPC();
+    const archive=await siteBackup.read(file,{project_url:projectURL,bucket});
+    const current=await rows(client,true), skipped=[], records=[];
+    const bundled=new Map(), cloud=new Map();
+    for (const photo of archive.records) {
+      let missing='';
+      if (photo.bundled_filename) {
+        const name=photo.bundled_filename;
+        if (!bundled.has(name)) {
+          try {
+            const bytes=await siteBackup.bundledBytes(name);
+            bundled.set(name,!archive.files || await siteBackup.digest(bytes)===await siteBackup.digest(archive.files.get(`bundled/${name}`)));
+          } catch (error) {
+            if (error.status!==404 && error.code!=='INVALID_IMAGE') throw error;
+            bundled.set(name,false);
+          }
+        }
+        if (!bundled.get(name)) missing=`${siteI18n.t('Bundled image needs manual deployment')}: ${name}`;
+      }
+      if (!archive.files) {
+        for (const path of siteBackup.cloudPaths(photo)) {
+          if (!cloud.has(path)) cloud.set(path,Boolean(await downloadBackupImage(path,true)));
+          if (!cloud.get(path)) missing=`${siteI18n.t('Image missing or invalid in Storage')}: ${path}`;
+        }
+      }
+      if (missing) skipped.push(`${photo.title}: ${missing}`);
+      else records.push(photo);
+    }
+    const ids=new Set(current.map(photo=>photo.id));
+    const overwrite=records.filter(photo=>ids.has(photo.id)).length;
+    const added=records.length-overwrite;
+    const affected=records.map(photo=>`${siteI18n.t(ids.has(photo.id)?'Overwrite existing photo':'Restore as private draft')}: ${photo.title} (${photo.id})`);
+    const summary=siteI18n.t('Restore preview: {existing} existing photos overwritten, {added} missing photos restored as private drafts, {skipped} skipped. Existing publication states and photos outside the backup are preserved. Restored photos follow backup order; other photos follow afterwards.')
+      .replace('{existing}',overwrite).replace('{added}',added).replace('{skipped}',skipped.length);
+    restorePreview={archive,records,current,skipped,summary,affected};
+    message=siteI18n.t('Review the restore preview before confirming.');
+  }
+  async function restoreBackup() {
+    requireAdmin();
+    const preview=restorePreview;
+    if (!preview || !preview.records.length) throw new Error(siteI18n.t('Preview a restorable backup first.'));
+    await checkRestoreRPC();
+    if (JSON.stringify(await rows(client,true))!==JSON.stringify(preview.current)) {
+      restorePreview=null;
+      throw new Error(siteI18n.t('Photographs changed after the restore preview. Preview again.'));
+    }
+    const uploads=[], records=structuredClone(preview.records);
+    let requestStarted=false;
+    try {
+      if (preview.archive.files) {
+        for (const photo of records) {
+          for (const [field,variants] of [['storage_path',photo.image_variants],['edited_storage_path',photo.edited_image_variants]]) {
+            const original=photo[field];
+            if (!original) continue;
+            const paths=[original,...(variants?[siteBackup.variant(original,'thumb'),siteBackup.variant(original,'display')]:[])];
+            let reusable=!preview.current.some(current=>current.id!==photo.id &&
+              (current.storage_path===original || current.edited_storage_path===original));
+            for (const path of paths) {
+              const existing=await downloadBackupImage(path,true);
+              if (!existing || await siteBackup.digest(await existing.arrayBuffer())!==
+                await siteBackup.digest(preview.archive.files.get(`cloud/${path}`))) reusable=false;
+            }
+            if (reusable) continue;
+            const replacement=crypto.randomUUID()+'.jpg';
+            const destinations=[replacement,...(variants?[siteBackup.variant(replacement,'thumb'),siteBackup.variant(replacement,'display')]:[])];
+            for (let i=0;i<paths.length;i++) {
+              uploads.push(destinations[i]);
+              const {error}=await client.storage.from(bucket).upload(destinations[i],
+                new Blob([preview.archive.files.get(`cloud/${paths[i]}`)],{type:'image/jpeg'}),
+                {contentType:'image/jpeg',upsert:false,cacheControl:'60'});
+              fail(error);
+            }
+            photo[field]=replacement;
+          }
+        }
+      }
+      requireAdmin();
+      requestStarted=true;
+      const {data,error}=await client.rpc('portfolio_restore_backup',{p_expected:preview.current,p_photos:records});
+      fail(error);
+      if (data?.restored!==records.length) throw new Error(siteI18n.t('Restore response could not be confirmed.'));
+      restorePreview=null;
+      await changed();
+      message=siteI18n.t('Restore completed: {restored} photos. {skipped} skipped.')
+        .replace('{restored}',records.length).replace('{skipped}',preview.skipped.length);
+    } catch (error) {
+      restorePreview=null;
+      if (uploads.length || requestStarted) throw new Error(`${error.message} ${siteI18n.t('Check the photo list before retrying.')}${uploads.length ? ` ${siteI18n.t('Storage objects may need review')}: ${uploads.join(', ')}.` : ''}`);
+      throw error;
+    }
+  }
   async function changed() {
     await refresh(true);
     message = 'Saved to the cloud. Public changes are visible on the next page load.';
@@ -945,6 +1106,7 @@ const cloud = (() => {
         user = session?.user || null;
         if (previous !== user?.id) {
           adminRows = [];
+          restorePreview = null;
           selectedId = '';
           newlyUploadedId = '';
           if (!busy) setTimeout(()=>action(async()=>{await refresh(isAdmin());}),0);
@@ -998,14 +1160,15 @@ const cloud = (() => {
     const button = event.target.closest('[data-admin-action]');
     if (!button || busy) return;
     const actionName=button.dataset.adminAction;
-    if (!['export','save-image','restore-image'].includes(actionName) && !discardEdits()) return;
+    if (!['export','backup-export','save-image','restore-image'].includes(actionName) && !discardEdits()) return;
     if (button.dataset.adminAction==='normalize-order' && !confirm(siteI18n.t('Renumber photos as 10, 20, 30 while keeping their current sequence?'))) return;
+    if (actionName==='backup-restore' && !confirm(siteI18n.t('Restore the previewed photos? Existing metadata may be overwritten.'))) return;
     action(async()=>{
       switch(button.dataset.adminAction) {
         case 'logout': {
           const {error} = await client.auth.signOut({scope:'local'});
           fail(error);
-          user=null; adminRows=[]; selectedId=''; newlyUploadedId=''; message='Signed out.';
+          user=null; adminRows=[]; selectedId=''; newlyUploadedId=''; restorePreview=null; message='Signed out.';
           await refresh(false);
           break;
         }
@@ -1014,6 +1177,15 @@ const cloud = (() => {
         case 'cancel': selectedId=''; newlyUploadedId=''; break;
         case 'delete': await remove(); break;
         case 'export': await exportMetadata(); break;
+        case 'backup-export': await exportFullBackup(); break;
+        case 'backup-preview':
+          try { await previewBackup($('#backup-file')?.files[0]); }
+          catch (error) { renderAdmin(); throw error; }
+          break;
+        case 'backup-restore':
+          try { await restoreBackup(); }
+          catch (error) { renderAdmin(); throw error; }
+          break;
         case 'save-image': {
           const status=button.closest('[data-image-editor]').querySelector('[data-image-editor-status]');
           status.textContent=siteI18n.t('Saving image adjustment…');
@@ -1033,7 +1205,7 @@ const cloud = (() => {
           await orderRequest(button.dataset.adminAction==='move-up'?'up':'down',{p_photo_id:button.dataset.orderId});
           await changed(); message=siteI18n.t('Photo order updated.'); break;
       }
-    },!['export','save-image','restore-image'].includes(actionName)).then(()=>{
+    },!['export','backup-export','save-image','restore-image'].includes(actionName)).then(()=>{
       if (!button.dataset.orderId || !route().isAdmin) return;
       const target=$('#main').querySelector(`[data-order-id="${CSS.escape(button.dataset.orderId)}"][data-admin-action="${button.dataset.adminAction}"]`);
       const focus=target?.disabled?target.parentElement.querySelector('button:not(:disabled)'):target;
@@ -1042,6 +1214,11 @@ const cloud = (() => {
   });
   document.addEventListener('input',event=>{
     if (event.target.matches('#cloud-edit [name="sort_order"]')) updateOrderStatus();
+  });
+  document.addEventListener('change',event=>{
+    if (event.target.id!=='backup-file') return;
+    restorePreview=null;
+    $('#backup-preview-result')?.remove();
   });
   document.addEventListener('focusout',event=>{
     const input=event.target;

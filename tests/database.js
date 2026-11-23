@@ -26,7 +26,7 @@
       const {PGlite}=await import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.3.14/dist/index.js');
       database=new PGlite();
       await database.waitReady;
-      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql'].map(async filename=>{
+      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql','database/migrations/supabase-backup-restore.sql'].map(async filename=>{
         const response=await fetch(new URL('../'+filename,location.href),{cache:'no-store'});
         if (!response.ok) throw new Error('Cannot read '+filename);
         return response.text();
@@ -262,6 +262,48 @@
         await administrator();
         assert(JSON.stringify(await rows())===before,'Upload-tag migration changed existing records.');
         assert((await rpc('check')).rows[0].result.version===2,'Upload-tag migration changed conflict protection.');
+      });
+      await check('Backup restore preserves existing publication and retains new photos',async()=>{
+        await database.exec('reset role');
+        await database.exec(sources[6]);
+        await database.exec(`grant usage on schema storage to authenticated;
+          grant select on storage.objects to authenticated;
+          insert into storage.objects(id,name,bucket_id) values
+          ('00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000002.jpg','portfolio-images'),
+          ('00000000-0000-0000-0000-000000000102','00000000-0000-0000-0000-000000000007.jpg','portfolio-images');`);
+        await administrator();
+        const before=await rows();
+        const existing=before.find(photo=>photo.id==='second-test');
+        const backup=[{...existing,title:'Restored title',image_variants:false},
+          {...existing,id:'restored-test',title:'Restored draft',storage_path:'00000000-0000-0000-0000-000000000007.jpg',
+            published:true,image_variants:false,sort_order:30}];
+        const result=await database.query('select public.portfolio_restore_backup($1::jsonb,$2::jsonb) as result',[
+          JSON.stringify(before),JSON.stringify(backup)
+        ]);
+        const after=await rows();
+        assert(result.rows[0].result.restored===2,'Restore returned an incorrect count.');
+        assert(after.find(photo=>photo.id==='second-test').title==='Restored title' &&
+          after.find(photo=>photo.id==='second-test').published===existing.published,'Existing publication state was changed.');
+        assert(after.find(photo=>photo.id==='restored-test').published===false,'A restored photo became public.');
+        assert(before.every(photo=>after.some(item=>item.id===photo.id)),'Restore removed a newer photograph.');
+      });
+      await check('Backup restore rejects stale previews and missing images without changing metadata',async()=>{
+        const before=await rows();
+        const target=before.find(photo=>photo.id==='restored-test');
+        const missing={...target,storage_path:'00000000-0000-0000-0000-000000000099.jpg'};
+        await reject(()=>database.query('select public.portfolio_restore_backup($1::jsonb,$2::jsonb)',[
+          JSON.stringify(before),JSON.stringify([missing])
+        ]),'required image is missing');
+        assert(JSON.stringify(await rows())===JSON.stringify(before),'Missing image changed metadata.');
+        await database.query('update public.portfolio_photos set title=$1 where id=$2',['Newer edit',target.id]);
+        const changed=await rows();
+        await reject(()=>database.query('select public.portfolio_restore_backup($1::jsonb,$2::jsonb)',[
+          JSON.stringify(before),JSON.stringify([target])
+        ]),'changed after the restore preview');
+        assert(JSON.stringify(await rows())===JSON.stringify(changed),'Stale preview overwrote a newer edit.');
+        await database.exec('reset role; set role anon;');
+        await reject(()=>database.query('select public.portfolio_restore_backup()'),'permission denied');
+        await administrator();
       });
       status.textContent=`${passed}/${passed} database checks passed`;
       status.dataset.result='pass';

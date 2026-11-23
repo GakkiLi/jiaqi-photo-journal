@@ -64,6 +64,11 @@
     if (options.cloudVariants) Object.assign(records[0],{
       bundled_filename:null,storage_path:'00000000-0000-0000-0000-000000000002.jpg',image_variants:true
     });
+    if (options.backup) records.forEach(photo=>Object.assign(photo,{
+      storage_path:null,image_variants:false,created_at:'2026-01-01T00:00:00+00:00',
+      location_status:photo.location_status || 'legacy',
+      location_latitude:photo.location_latitude ?? null,location_longitude:photo.location_longitude ?? null
+    }));
     state.records=records;
     if (options.legacyKoreaName) {
       const originalRegionName=Intl.DisplayNames.prototype.of;
@@ -174,6 +179,14 @@
     canvas.width=32;canvas.height=24;
     canvas.getContext('2d').fillRect(0,0,32,24);
     const fixtureImage=canvas.toDataURL('image/jpeg');
+    const backupImage=Uint8Array.from(atob(fixtureImage.split(',')[1]),character=>character.charCodeAt(0));
+    if (options.backup) {
+      Object.assign(records[0],{bundled_filename:null,storage_path:'00000000-0000-0000-0000-000000000002.jpg'});
+      state.objects.set(records[0].storage_path,new Blob([backupImage],{type:'image/jpeg'}));
+      const createObjectURL=URL.createObjectURL.bind(URL);
+      URL.createObjectURL=blob=>{state.backupDownload=blob;return createObjectURL(blob);};
+      HTMLAnchorElement.prototype.click=function(){state.backupDownloadName=this.download;};
+    }
     const NativeImage=globalThis.Image;
     const imageSource=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
     globalThis.Image=function(...dimensions){
@@ -207,6 +220,8 @@
     globalThis.fetch = async (input,init)=>{
       const url = new URL(input instanceof Request ? input.url : input,location.href);
       const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (options.backup && url.pathname.includes('/Leica_Photo/')) return new Response(
+        url.pathname.endsWith(`/${state.invalidBundledName}`)?'invalid image':backupImage,{headers:{'Content-Type':'image/jpeg'}});
       if (url.hostname.endsWith('.supabase.co')) {
         if (method==='POST' && url.pathname==='/storage/v1/object/sign/portfolio-images') {
           state.signReads++;
@@ -313,6 +328,17 @@
         return {data:{id},error:null};
       }})})}),insert:forbid}),
       rpc:async(name,parameters)=>{
+        if (name==='portfolio_restore_backup' && options.backup) {
+          if (!parameters.p_photos) return {data:{version:1},error:null};
+          if (JSON.stringify(parameters.p_expected)!==JSON.stringify(records)) return {error:{message:'Photographs changed after the restore preview. Preview again.'}};
+          write({type:'restore'});
+          for (const photo of parameters.p_photos) {
+            const existing=records.find(item=>item.id===photo.id);
+            if (existing) Object.assign(existing,structuredClone(photo),{published:existing.published,edit_version:existing.edit_version+1});
+            else records.push({...structuredClone(photo),published:false,edit_version:1});
+          }
+          return {data:{version:1,restored:parameters.p_photos.length},error:null};
+        }
         if (name==='portfolio_append_photo_with_tags') {
           if (options.missingUploadTags) return {error:{code:'PGRST202',message:'Fixture RPC missing'}};
           if (!parameters.p_photo_id && !parameters.p_photo) return {data:{version:1},error:null};
@@ -359,7 +385,7 @@
         download:async path=>{
           if (state.failedDownloadPath===path) return {data:null,error:{message:'Fixture download failed'}};
           const data=state.objects.get(path);
-          return data ? {data,error:null} : {data:null,error:{message:'Fixture object missing'}};
+          return data ? {data,error:null} : {data:null,error:{message:'Fixture object missing',status:400,statusCode:'404'}};
         },
         remove:async paths=>{
           write({type:'remove',paths});
@@ -2572,6 +2598,101 @@
       assert((state.externalMapRequests || 0)===0,
         `The map requested world geometry from an external CDN: ${(state.externalMapURLs || []).join(', ')}.`);
     })],
+    ['Backup archives verify images and restore without exposing drafts or deleting newer photos',async()=>{
+      await fixture({admin:true,mutable:true,backup:true},async({view,document,state})=>{
+        view.location.hash='/admin';
+        await waitFor(()=>document.querySelector('[data-admin-action="backup-export"]'));
+        document.querySelector('[data-admin-action="backup-export"]').click();
+        await waitFor(()=>state.backupDownload && state.backupDownloadName,'backup download');
+        const file=new view.File([state.backupDownload],'backup.zip',{type:'application/zip'});
+        const source={project_url:'https://ejvwbttrqakzgzjshlqq.supabase.co',bucket:'portfolio-images'};
+        const decoded=await view.siteBackup.read(file,source);
+        assert(decoded.records.length===3 && decoded.files.size>=26,'Backup omitted records or images.');
+        const broken=view.fflate.unzipSync(new Uint8Array(await file.arrayBuffer()));
+        broken[Object.keys(broken).find(path=>path.startsWith('cloud/'))][0]^=1;
+        const corrupted=new view.File([view.fflate.zipSync(broken,{level:0})],'corrupt.zip');
+        let rejected=false;
+        try { await view.siteBackup.read(corrupted,source); } catch(error) { rejected=error.message.includes('verification'); }
+        assert(rejected,'A corrupted backup image was accepted.');
+        const damaged=new Uint8Array(await file.arrayBuffer());
+        const text=new TextEncoder().encode('Shanghai street');
+        const position=damaged.findIndex((byte,index)=>byte===text[0] &&
+          text.every((value,offset)=>damaged[index+offset]===value));
+        assert(position>=0,'Backup metadata was not found for the corruption test.');
+        damaged[position]^=1;
+        rejected=false;
+        try { await view.siteBackup.read(new view.File([damaged],'damaged.zip'),source); }
+        catch(error) { rejected=error.message.includes('checksum'); }
+        assert(rejected,'Corrupted backup metadata was accepted.');
+        const removed=state.records.splice(1,1)[0];
+        state.records[0].title='Newer title';
+        state.records[0].published=false;
+        state.records[0].edit_version++;
+        state.records.push({...removed,id:'new-after-backup',title:'Newer photograph',sort_order:40});
+        state.objects.set(state.records[0].storage_path,new Blob(['invalid image'],{type:'image/jpeg'}));
+        state.invalidBundledName='L1000014.jpg';
+        const transfer=new view.DataTransfer();
+        transfer.items.add(file);
+        document.querySelector('#backup-file').files=transfer.files;
+        document.querySelector('[data-admin-action="backup-preview"]').click();
+        await waitFor(()=>document.querySelector('[data-admin-action="backup-restore"]'),'restore preview');
+        assert(document.querySelector('#main').textContent.includes('Bundled image needs manual deployment'),
+          'A damaged bundled image was not reported for manual deployment.');
+        state.accept=true;
+        document.querySelector('[data-admin-action="backup-restore"]').click();
+        await waitFor(()=>document.querySelector('#admin-message').textContent.includes('Restore completed'),'restore completion');
+        assert(state.records.find(photo=>photo.id==='test-first').title==='Shanghai street' &&
+          !state.records.find(photo=>photo.id==='test-first').published,'Restore did not preserve the current publication state.');
+        assert(state.records.find(photo=>photo.id===removed.id)?.published===false,'A restored photo became public.');
+        assert(state.records.some(photo=>photo.id==='new-after-backup'),'Restore removed a newer photo.');
+        assert(state.operations.some(item=>item.type==='upload') &&
+          state.records[0].storage_path!=='00000000-0000-0000-0000-000000000002.jpg',
+          'A damaged existing image was not restored to a new Storage object.');
+      });
+    }],
+    ['Backup legacy previews skip missing images and reject stale edits',async()=>{
+      await fixture({admin:true,mutable:true,backup:true},async({view,document,state})=>{
+        view.location.hash='/admin';
+        await waitFor(()=>document.querySelector('[data-admin-action="backup-preview"]'));
+        const backup={format:'jiaqi-photo-journal-metadata',version:1,includes_images:false,
+          source:{project_url:'https://ejvwbttrqakzgzjshlqq.supabase.co',bucket:'portfolio-images'},
+          cloud_photos:structuredClone(state.records)};
+        state.objects.clear();
+        const transfer=new view.DataTransfer();
+        transfer.items.add(new view.File([JSON.stringify(backup)],'old.json',{type:'application/json'}));
+        document.querySelector('#backup-file').files=transfer.files;
+        document.querySelector('[data-admin-action="backup-preview"]').click();
+        await waitFor(()=>document.querySelector('[data-admin-action="backup-restore"]'),'legacy preview');
+        assert(document.querySelector('#main').textContent.includes('Image missing or invalid in Storage'),'Missing legacy image was not reported.');
+        state.records[1].title='Concurrent change';
+        state.records[1].edit_version++;
+        state.accept=true;
+        document.querySelector('[data-admin-action="backup-restore"]').click();
+        await waitFor(()=>document.querySelector('#admin-message').textContent.includes('changed after the restore preview'),'stale restore rejection');
+        assert(state.fixtureWrites===0 && state.records[1].title==='Concurrent change','Stale restore changed data.');
+      });
+    }],
+    ['Backup restore reports failed uploads and does not change metadata',async()=>{
+      await fixture({admin:true,mutable:true,backup:true,uploadFailure:true},async({view,document,state})=>{
+        view.location.hash='/admin';
+        await waitFor(()=>document.querySelector('[data-admin-action="backup-export"]'));
+        document.querySelector('[data-admin-action="backup-export"]').click();
+        await waitFor(()=>state.backupDownload && state.backupDownloadName,'backup download');
+        const file=new view.File([state.backupDownload],'backup.zip',{type:'application/zip'});
+        state.objects.clear();
+        const before=JSON.stringify(state.records);
+        const transfer=new view.DataTransfer();
+        transfer.items.add(file);
+        document.querySelector('#backup-file').files=transfer.files;
+        document.querySelector('[data-admin-action="backup-preview"]').click();
+        await waitFor(()=>document.querySelector('[data-admin-action="backup-restore"]'),'restore preview');
+        state.accept=true;
+        document.querySelector('[data-admin-action="backup-restore"]').click();
+        await waitFor(()=>document.querySelector('#admin-message').textContent.includes('Storage objects may need review'),'upload failure');
+        assert(JSON.stringify(state.records)===before && !state.operations.some(item=>item.type==='restore'),
+          'A failed image upload changed metadata.');
+      });
+    }],
     ['3D map automatically falls back when WebGL or Moon imagery is unavailable',async()=>{
       for (const options of [{webglUnavailable:true},{moonAssetUnavailable:true}]) {
         await fixture({globePlaces:true,...options},async({view,document})=>{
