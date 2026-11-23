@@ -20,7 +20,7 @@ For a new installation, run these scripts in this order:
 
 The updated setup includes location, image-variant, and bundled-unpublishing
 support. Existing installations may need these upgrades as described in the
-root README:
+[project guide](../docs/PROJECT-GUIDE.md):
 
 - `migrations/supabase-unpublish.sql`: allow bundled works to be unpublished.
 - `migrations/supabase-locations.sql`: structured location metadata.
