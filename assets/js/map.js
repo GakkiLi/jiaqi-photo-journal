@@ -1,5 +1,5 @@
 (() => {
-  const topologyURL = 'https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json';
+  const topologyURL = new URL('vendor/world-atlas-2.0.2-countries-110m.json',document.baseURI);
   const cachePrefix = 'jiaqi-map-location:';
   const cityCoordinates = {
     'shanghai':[31.2304,121.4737],'xinzhuang':[31.111,121.381],
@@ -846,9 +846,11 @@
       locations.set(location,existing);
     }
     empty.hidden = locations.size > 0;
+    let topologyLoaded=false;
     try {
       const topology = await loadTopology();
       if (currentRender !== renderId || !svg.isConnected) return;
+      topologyLoaded=true;
       if (isGlobeMode()) {
         const globeLand=topojson.merge(topology,topology.objects.countries.geometries);
         await renderGlobe(svg,empty,locations,locationHref,globeLand,currentRender,onMoonPlace);
@@ -970,6 +972,11 @@
       };
     } catch (error) {
       if (currentRender !== renderId || !svg.isConnected) return;
+      if (topologyLoaded && isGlobeMode()) {
+        console.warn('3D globe could not load; switching to the flat map.',error);
+        location.hash='/map?globe=0';
+        return;
+      }
       const globeCanvas=svg.parentElement.querySelector('#world-map-globe');
       if (globeCanvas) globeCanvas.hidden=true;
       const flatCanvas=svg.parentElement.querySelector('#world-map-dots');

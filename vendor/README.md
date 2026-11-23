@@ -13,8 +13,11 @@ Keep the accompanying licenses when deploying or updating them.
 | d3-selection | 3.0.0 | https://www.npmjs.com/package/d3-selection/v/3.0.0 |
 | three | 0.180.0 | https://www.npmjs.com/package/three/v/0.180.0 |
 | topojson-client | 3.1.0 | https://www.npmjs.com/package/topojson-client/v/3.1.0 |
+| world-atlas | 2.0.2 | https://www.npmjs.com/package/world-atlas/v/2.0.2 |
 
 Sources: `https://cdn.jsdelivr.net/npm/<package>@<version>/<distribution>`.
 The map libraries are loaded sequentially on demand; d3-geo depends on d3-array.
-Google Fonts, Supabase APIs, Photon search, and world-atlas map data still use
-external services. Vendoring executable scripts does not make the site offline.
+The Natural Earth country geometry is served from
+`world-atlas-2.0.2-countries-110m.json` with its upstream license alongside it.
+Google Fonts, Supabase APIs, and Photon search still use external services.
+Vendoring assets does not make the site offline.

@@ -149,6 +149,12 @@
         ['Dongying, Shandong Province','Shanghai','Hangzhou, Zhejiang','Kyoto, Kyoto Prefecture','Arashiyama, Kyoto, Kyoto Prefecture','Seoul','Compiègne, Hauts-de-France','Osaka, Osaka Prefecture','Dunhuang, Gansu Province','Wuzhen, Jiaxing, Zhejiang',"Marseille, Provence-Alpes-Côte d'Azur","Nice, Provence-Alpes-Côte d'Azur",'Wuxi, Jiangsu Province','Hiroshima, Hiroshima Prefecture','Xinchang, Shaoxing, Zhejiang','Yandangshan, Wenzhou, Zhejiang'];
       state.countryDisplayNames=new Map(state.placeSpecs.map(([name],index)=>[name,displayNames[index]]));
     }
+    if (options.webglUnavailable) {
+      const getContext=HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext=function(type,...args) {
+        return ['webgl','webgl2','experimental-webgl'].includes(type)?null:getContext.call(this,type,...args);
+      };
+    }
     if (options.timeline) {
       const base=records[0];
       records.splice(0,records.length,...[
@@ -175,7 +181,12 @@
       let source='';
       Object.defineProperty(image,'src',{
         get:()=>imageSource.get.call(image),
-        set:value=>{source=String(value);imageSource.set.call(image,source.startsWith('Leica_Photo/') || options.imageEditing && source.includes('supabase.co')?fixtureImage:value);}
+        set:value=>{
+          source=String(value);
+          const moonImageUnavailable=options.moonAssetUnavailable && source.includes('/assets/moon-albedo.png');
+          imageSource.set.call(image,moonImageUnavailable?'assets/moon-albedo-missing-regression.png':
+            source.startsWith('Leica_Photo/') || options.imageEditing && source.includes('supabase.co')?fixtureImage:value);
+        }
       });
       image.decode=()=>{
         const loaded=image.complete && image.naturalWidth?Promise.resolve():new Promise((resolve,reject)=>{
@@ -217,7 +228,7 @@
         }
         return Response.json(records.filter(record=>record.published));
       }
-      if (url.hostname === 'cdn.jsdelivr.net') {
+      if (url.pathname.endsWith('/vendor/world-atlas-2.0.2-countries-110m.json')) {
         state.topologyReads++;
         if (state.topologyReads <= (options.topologyFailures || 0)) return Response.json({},{status:503});
         const geometries=[{type:'Polygon',id:'001',arcs:[[0]]}];
@@ -229,6 +240,12 @@
         }
         state.topology={type:'Topology',objects:{countries:{type:'GeometryCollection',geometries}},arcs};
         return Response.json(state.topology);
+      }
+      if (url.hostname==='cdn.jsdelivr.net' && url.pathname.endsWith('/countries-110m.json')) {
+        state.externalMapRequests=(state.externalMapRequests || 0)+1;
+        state.externalMapURLs??=[];
+        state.externalMapURLs.push(url.href);
+        throw new Error('World map data must be loaded from the same origin.');
       }
       if (url.hostname === 'photon.komoot.io') {
         const properties=options.countryCodeLocations?[
@@ -2552,7 +2569,22 @@
       const canvas=document.querySelector('#world-map-dots');
       const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
       assert(new Set(data).size>3,'Map canvas is blank.');
-    })]
+      assert((state.externalMapRequests || 0)===0,
+        `The map requested world geometry from an external CDN: ${(state.externalMapURLs || []).join(', ')}.`);
+    })],
+    ['3D map automatically falls back when WebGL or Moon imagery is unavailable',async()=>{
+      for (const options of [{webglUnavailable:true},{moonAssetUnavailable:true}]) {
+        await fixture({globePlaces:true,...options},async({view,document})=>{
+          view.location.hash='/map';
+          await waitFor(()=>view.location.hash==='#/map?globe=0' &&
+            document.querySelector('#world-map-dots') && !document.querySelector('#world-map-dots').hidden &&
+            document.querySelector('.map-marker'),'flat map fallback');
+          assert(!document.querySelector('.map-error'),'A 3D failure replaced the working flat map with an error.');
+          assert(document.querySelector('[data-map-mode-toggle]')?.dataset.mapMode==='globe',
+            'The fallback map does not offer a 3D retry toggle.');
+        });
+      }
+    }]
   ];
   const caseFilter=new URLSearchParams(location.search).get('case') || '';
   const selectedCases=cases.filter(([name])=>name.includes(caseFilter));
