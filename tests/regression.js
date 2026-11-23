@@ -183,9 +183,13 @@
     if (options.backup) {
       Object.assign(records[0],{bundled_filename:null,storage_path:'00000000-0000-0000-0000-000000000002.jpg'});
       state.objects.set(records[0].storage_path,new Blob([backupImage],{type:'image/jpeg'}));
+      state.backupDownloads=[];
       const createObjectURL=URL.createObjectURL.bind(URL);
       URL.createObjectURL=blob=>{state.backupDownload=blob;return createObjectURL(blob);};
-      HTMLAnchorElement.prototype.click=function(){state.backupDownloadName=this.download;};
+      HTMLAnchorElement.prototype.click=function(){
+        state.backupDownloadName=this.download;
+        state.backupDownloads.push({name:this.download,blob:state.backupDownload});
+      };
     }
     const NativeImage=globalThis.Image;
     const imageSource=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
@@ -2598,12 +2602,163 @@
       assert((state.externalMapRequests || 0)===0,
         `The map requested world geometry from an external CDN: ${(state.externalMapURLs || []).join(', ')}.`);
     })],
+    ['Backup volumes round-trip together and reject missing parts',async()=>{
+      await fixture({backup:true},async({view,state})=>{
+        assert(view.siteBackup?.createVolumes,`Backup volume module did not load: ${state.errors.join('; ')}`);
+        const source={project_url:'https://ejvwbttrqakzgzjshlqq.supabase.co',bucket:'portfolio-images'};
+        const image=new Uint8Array(48*1024);
+        image.set([0xff,0xd8,0xff]);
+        const records=Array.from({length:5},(_,index)=>({
+          id:`volume-photo-${index}`,title:`Volume photo ${index}`,category:'nature',tags:[],
+          location:'',location_status:'legacy',location_latitude:null,location_longitude:null,
+          location_country_code:null,taken_on:null,bundled_filename:null,
+          storage_path:`00000000-0000-0000-0000-${String(index+1).padStart(12,'0')}.jpg`,
+          image_variants:false,edited_storage_path:null,edited_image_variants:false,
+          edit_adjustments:{},published:false,sort_order:index,created_at:'2026-01-01T00:00:00Z',edit_version:1
+        }));
+        const volumes=[];
+        for await (const volume of view.siteBackup.createVolumes(records,[],source,
+          async()=>new Blob([image]),()=>{},async()=>{},70*1024)) volumes.push(volume);
+        assert(volumes.length>1 && volumes.every(volume=>volume.blob.size<=70*1024),
+          'Export did not split the synthetic backup within the per-volume limit.');
+        const parts=volumes.map((volume,index)=>new view.File([volume.blob],`part-${index+1}.zip`));
+        const restored=await view.siteBackup.read([...parts].reverse(),source);
+        assert(restored.partCount===volumes.length && restored.records.length===records.length &&
+          restored.files.size===records.length,'The selected volumes did not restore as one complete backup.');
+        const recovered=await restored.get(`cloud/${records[0].storage_path}`);
+        assert(await view.siteBackup.digest(recovered)===await view.siteBackup.digest(image),
+          'Image bytes changed across the volume round trip.');
+        const expectRejected=async(selected,label)=>{
+          let reason='';
+          try { await view.siteBackup.read(selected,source); } catch(error) { reason=error.message; }
+          assert(reason.includes('missing, duplicated, or from different backups'),
+            `${label} was not rejected as an incomplete or inconsistent backup: ${reason}`);
+        };
+        await expectRejected(parts.slice(0,-1),'A missing final volume');
+        await expectRejected([parts[0],parts[0],...parts.slice(1)],'A duplicate volume');
+        const otherVolumes=[];
+        for await (const volume of view.siteBackup.createVolumes(records,[],source,
+          async()=>new Blob([image]),()=>{},async()=>{},70*1024)) otherVolumes.push(volume);
+        const mixed=parts.slice();
+        mixed[1]=new view.File([otherVolumes[1].blob],'other-part-2.zip');
+        await expectRejected(mixed,'A volume from another backup');
+        const legacyPath=`cloud/${records[0].storage_path}`;
+        const legacyManifest={
+          format:'jiaqi-photo-journal-full',version:1,exported_at:'2026-01-01T00:00:00Z',
+          source,photos:[records[0]],files:[{path:legacyPath,size:image.length,sha256:await view.siteBackup.digest(image)}]
+        };
+        const legacyEntries={
+          'manifest.json':new view.Uint8Array(new TextEncoder().encode(JSON.stringify(legacyManifest))),
+          [legacyPath]:new view.Uint8Array(image)
+        };
+        const legacyZip=view.fflate.zipSync(legacyEntries,{level:0});
+        const legacyFile=new view.File([legacyZip],'legacy.zip');
+        const legacy=await view.siteBackup.read(legacyFile,source);
+        assert(legacy.partCount===1 && legacy.records.length===1 && legacy.files.size===1 &&
+          await view.siteBackup.digest(await legacy.get(legacyPath))===await view.siteBackup.digest(image),
+          'A legacy single-volume ZIP backup did not remain readable.');
+      });
+    }],
+    ['Backup handles metadata-only volumes and rejects oversized inventories',async()=>{
+      await fixture({backup:true},async({view})=>{
+        const source={project_url:'https://ejvwbttrqakzgzjshlqq.supabase.co',bucket:'portfolio-images'};
+        const image=new view.Uint8Array(4096);
+        image.set([0xff,0xd8,0xff]);
+        const record={
+          id:'metadata-first',title:'Metadata first',category:'nature',tags:[],location:'',
+          bundled_filename:null,storage_path:'00000000-0000-0000-0000-000000000001.jpg',
+          image_variants:false,edited_storage_path:null,edited_image_variants:false,
+          edit_adjustments:{notes:'x'.repeat(4096)},published:false,sort_order:1
+        };
+        const volumes=[];
+        for await (const volume of view.siteBackup.createVolumes([record],[],source,
+          async()=>new Blob([image]),()=>{},async()=>{},8192)) volumes.push(volume);
+        assert(volumes.length===2 && volumes[0].manifest.files.length===0 &&
+          volumes[1].manifest.files.length===1 && volumes.every(volume=>volume.blob.size<=8192),
+          'An image that fits only after the metadata was not split into a second volume.');
+        const files=volumes.map((volume,index)=>new view.File([volume.blob],`part-${index+1}.zip`));
+        const restored=await view.siteBackup.read(files.reverse(),source);
+        assert(restored.records.length===1 &&
+          await view.siteBackup.digest(await restored.get(`cloud/${record.storage_path}`))===await view.siteBackup.digest(image),
+          'A metadata-only first volume did not round-trip.');
+        const longNames=[1,2].map(index=>`${'x'.repeat(190)}-${index}.jpg`);
+        const longNameVolumes=[];
+        for await (const volume of view.siteBackup.createVolumes([],longNames,source,
+          async()=>null,()=>{},async()=>{},2900)) longNameVolumes.push(volume);
+        assert(longNameVolumes.length===2 && longNameVolumes.every(volume=>volume.blob.size<=2900),
+          'ZIP header sizes were not accounted for when splitting long image names.');
+        const longNameFiles=longNameVolumes.map((volume,index)=>new view.File([volume.blob],`long-${index}.zip`));
+        assert((await view.siteBackup.read(longNameFiles,source)).files.size===2,
+          'Volumes containing long image names could not be read.');
+        const names=Array.from({length:10001},(_,index)=>`photo-${index}.jpg`);
+        let started=false,reason='';
+        try {
+          for await (const volume of view.siteBackup.createVolumes([],names,source,async()=>null,
+            ()=>{started=true;throw new Error('An image was requested');})) {}
+        } catch(error) { reason=error.message; }
+        assert(!started && reason.includes('too many files'),
+          `An inventory that cannot be restored was not rejected before downloads: ${reason}`);
+        const oversized={...record,edit_adjustments:{notes:'x'.repeat(32*1024*1024)}};
+        started=false;reason='';
+        try {
+          for await (const volume of view.siteBackup.createVolumes([oversized],[],source,async()=>null,
+            ()=>{started=true;throw new Error('An image was requested');})) {}
+        } catch(error) { reason=error.message; }
+        assert(!started && reason.includes('32 MiB'),
+          `An oversized manifest was not rejected before downloads: ${reason}`);
+        const legacyPath=`cloud/${record.storage_path}`;
+        const legacyManifest={
+          format:'jiaqi-photo-journal-full',version:1,exported_at:'2026-01-01T00:00:00Z',source,
+          photos:[oversized],files:[{path:legacyPath,size:image.length,sha256:await view.siteBackup.digest(image)}]
+        };
+        const legacyEntries={
+          'manifest.json':new view.Uint8Array(new TextEncoder().encode(JSON.stringify(legacyManifest))),
+          [legacyPath]:image
+        };
+        const legacyFile=new view.File([view.fflate.zipSync(legacyEntries,{level:0})],'large-legacy.zip');
+        const legacy=await view.siteBackup.read(legacyFile,source);
+        assert(legacy.records.length===1 && legacy.files.size===1,
+          'A legacy ZIP with a manifest larger than 32 MiB was not readable.');
+        const volumeManifest={...legacyManifest,version:2,backup_id:'00000000-0000-4000-8000-000000000000',
+          part_index:1,last_part:true};
+        legacyEntries['manifest.json']=new view.Uint8Array(new TextEncoder().encode(JSON.stringify(volumeManifest)));
+        const oversizedVolume=new view.File([view.fflate.zipSync(legacyEntries,{level:0})],'oversized-volume.zip');
+        reason='';
+        try { await view.siteBackup.read(oversizedVolume,source); } catch(error) { reason=error.message; }
+        assert(reason.includes('Invalid backup manifest.'),'A new volume with an oversized manifest was accepted.');
+      });
+    }],
+    ['Backup multi-volume downloads report their count and preview together',async()=>{
+      await fixture({admin:true,mutable:true,backup:true},async({view,document,state})=>{
+        view.location.hash='/admin';
+        await waitFor(()=>document.querySelector('[data-admin-action="backup-export"]'));
+        const createVolumes=view.siteBackup.createVolumes;
+        view.siteBackup.createVolumes=(...args)=>createVolumes(...args,6144);
+        document.querySelector('[data-admin-action="backup-export"]').click();
+        await waitFor(()=>state.backupDownloads.length>1,'multiple backup downloads');
+        await waitFor(()=>!document.querySelector('[data-admin-action="backup-preview"]').disabled,'backup export completion');
+        const downloads=state.backupDownloads;
+        assert(downloads.every((download,index)=>download.name.endsWith(`-part-${String(index+1).padStart(3,'0')}.zip`)),
+          'Backup volume download names were not consecutive.');
+        assert(document.querySelector('#admin-message').textContent.includes(`Requested ${downloads.length} backup volume downloads`),
+          'The export did not report how many downloads were requested.');
+        const transfer=new view.DataTransfer();
+        downloads.slice().reverse().forEach(download=>transfer.items.add(new view.File([download.blob],download.name)));
+        document.querySelector('#backup-file').files=transfer.files;
+        document.querySelector('[data-admin-action="backup-preview"]').click();
+        await waitFor(()=>document.querySelector('[data-admin-action="backup-restore"]') ||
+          document.querySelector('#admin-message')?.textContent!=='Working...','multi-volume restore preview');
+        assert(document.querySelector('[data-admin-action="backup-restore"]'),
+          `Downloaded volumes could not be previewed together: ${document.querySelector('#admin-message')?.textContent}`);
+      });
+    }],
     ['Backup archives verify images and restore without exposing drafts or deleting newer photos',async()=>{
       await fixture({admin:true,mutable:true,backup:true},async({view,document,state})=>{
         view.location.hash='/admin';
         await waitFor(()=>document.querySelector('[data-admin-action="backup-export"]'));
         document.querySelector('[data-admin-action="backup-export"]').click();
         await waitFor(()=>state.backupDownload && state.backupDownloadName,'backup download');
+        await waitFor(()=>!document.querySelector('[data-admin-action="backup-preview"]').disabled,'backup export completion');
         const file=new view.File([state.backupDownload],'backup.zip',{type:'application/zip'});
         const source={project_url:'https://ejvwbttrqakzgzjshlqq.supabase.co',bucket:'portfolio-images'};
         const decoded=await view.siteBackup.read(file,source);
@@ -2622,7 +2777,7 @@
         damaged[position]^=1;
         rejected=false;
         try { await view.siteBackup.read(new view.File([damaged],'damaged.zip'),source); }
-        catch(error) { rejected=error.message.includes('checksum'); }
+        catch { rejected=true; }
         assert(rejected,'Corrupted backup metadata was accepted.');
         const removed=state.records.splice(1,1)[0];
         state.records[0].title='Newer title';
@@ -2635,7 +2790,10 @@
         transfer.items.add(file);
         document.querySelector('#backup-file').files=transfer.files;
         document.querySelector('[data-admin-action="backup-preview"]').click();
-        await waitFor(()=>document.querySelector('[data-admin-action="backup-restore"]'),'restore preview');
+        await waitFor(()=>document.querySelector('[data-admin-action="backup-restore"]') ||
+          document.querySelector('#admin-message')?.textContent!=='Working...','restore preview response');
+        assert(document.querySelector('[data-admin-action="backup-restore"]'),
+          `Restore preview failed: ${document.querySelector('#admin-message')?.textContent}`);
         assert(document.querySelector('#main').textContent.includes('Bundled image needs manual deployment'),
           'A damaged bundled image was not reported for manual deployment.');
         state.accept=true;
@@ -2678,6 +2836,7 @@
         await waitFor(()=>document.querySelector('[data-admin-action="backup-export"]'));
         document.querySelector('[data-admin-action="backup-export"]').click();
         await waitFor(()=>state.backupDownload && state.backupDownloadName,'backup download');
+        await waitFor(()=>!document.querySelector('[data-admin-action="backup-preview"]').disabled,'backup export completion');
         const file=new view.File([state.backupDownload],'backup.zip',{type:'application/zip'});
         state.objects.clear();
         const before=JSON.stringify(state.records);

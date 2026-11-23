@@ -512,9 +512,9 @@ const cloud = (() => {
       content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button><button class="button button-outline" data-admin-action="optimize">${icon('image-down')}Optimize existing images</button><button class="button button-outline" data-admin-action="normalize-order">${icon('list-ordered')}Normalize photo order</button></div>
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep backups private.</p>
         <section class="admin-form"><h2>Full backup and restore</h2>
-        <p>Backups contain private drafts and images. Uploaded images were compressed; keep camera originals separately. Browser archives are limited to 512 MiB.</p>
+        <p>Backups contain private drafts and images. Uploaded images were compressed; keep camera originals separately. Large backups are split into ZIP volumes of at most 256 MiB each. Allow multiple downloads if your browser asks, and select all volumes together to restore.</p>
         <button class="button button-outline" type="button" data-admin-action="backup-export">Download full backup</button>
-        <label>Backup file<input id="backup-file" type="file" accept=".zip,.json,application/zip,application/json"></label>
+        <label>Backup files<input id="backup-file" type="file" accept=".zip,.json,application/zip,application/json" multiple></label>
         <button class="button button-outline" type="button" data-admin-action="backup-preview">Preview restore</button>
         ${restorePreview ? `<div id="backup-preview-result"><p>${escapeHTML(restorePreview.summary)}</p>
           <details><summary>${escapeHTML(siteI18n.t('Photos to restore'))}</summary><ul>
@@ -852,20 +852,35 @@ const cloud = (() => {
     await requireCountrySchema();
     await requireImageEditingSchema();
     const records=await rows(client,true);
-    const result=await siteBackup.create(records,libraryPhotos.map(photo=>photo.image),
+    let partCount=0,exportedAt='';
+    for await (const volume of siteBackup.createVolumes(records,libraryPhotos.map(photo=>photo.image),
       {project_url:projectURL,bucket},path=>downloadBackupImage(path),
       (current,total)=>backupProgress(siteI18n.t('Backing up images: {current} / {total}')
-        .replace('{current}',current).replace('{total}',total)));
-    if (JSON.stringify(await rows(client,true))!==JSON.stringify(records)) {
-      throw new Error(siteI18n.t('Photographs changed during backup. Pause editing and retry.'));
+        .replace('{current}',current).replace('{total}',total)),
+      async()=>{
+        requireAdmin();
+        if (JSON.stringify(await rows(client,true))!==JSON.stringify(records)) {
+          throw new Error(siteI18n.t('Photographs changed during backup. Pause editing and retry.'));
+        }
+      })) {
+      partCount=volume.manifest.part_index;
+      exportedAt=volume.manifest.exported_at;
+      const url=URL.createObjectURL(volume.blob),link=document.createElement('a');
+      link.href=url;
+      link.download=`jiaqi-photo-backup-${exportedAt.replace(/[:.]/g,'-')}-part-${String(partCount).padStart(3,'0')}.zip`;
+      try { document.body.append(link); link.click(); }
+      finally {
+        link.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),10000);
+      }
+      backupProgress(siteI18n.t('Backup volume download requested: {part}')
+        .replace('{part}',partCount));
+      await new Promise(resolve=>setTimeout(resolve,250));
     }
     requireAdmin();
-    const url=URL.createObjectURL(result.blob), link=document.createElement('a');
-    link.href=url;
-    link.download=`jiaqi-photo-backup-${result.manifest.exported_at.replace(/[:.]/g,'-')}.zip`;
-    try { document.body.append(link); link.click(); }
-    finally { link.remove(); setTimeout(()=>URL.revokeObjectURL(url),60000); }
-    message=siteI18n.t('Full backup download requested. Check your downloads and keep it private.');
+    message=siteI18n.t(partCount>1?
+      'Requested {count} backup volume downloads. Allow all downloads and verify every part using Preview restore.':
+      'Full backup download requested. Check your downloads and keep it private.').replace('{count}',partCount);
   }
   async function checkRestoreRPC() {
     requireAdmin();
@@ -876,14 +891,14 @@ const cloud = (() => {
     fail(error);
     if (data?.version!==1) throw new Error(siteI18n.t('Backup restore support is unavailable.'));
   }
-  async function previewBackup(file) {
+  async function previewBackup(files) {
     restorePreview=null;
     requireAdmin();
-    if (!file) throw new Error(siteI18n.t('Choose a backup file first.'));
+    if (!files || !files.length) throw new Error(siteI18n.t('Choose a backup file first.'));
     await requireCountrySchema();
     await requireImageEditingSchema();
     await checkRestoreRPC();
-    const archive=await siteBackup.read(file,{project_url:projectURL,bucket});
+    const archive=await siteBackup.read(files,{project_url:projectURL,bucket});
     const current=await rows(client,true), skipped=[], records=[];
     const bundled=new Map(), cloud=new Map();
     for (const photo of archive.records) {
@@ -893,7 +908,8 @@ const cloud = (() => {
         if (!bundled.has(name)) {
           try {
             const bytes=await siteBackup.bundledBytes(name);
-            bundled.set(name,!archive.files || await siteBackup.digest(bytes)===await siteBackup.digest(archive.files.get(`bundled/${name}`)));
+            const archived=await archive.get(`bundled/${name}`);
+            bundled.set(name,!archive.files || archived && await siteBackup.digest(bytes)===await siteBackup.digest(archived));
           } catch (error) {
             if (error.status!==404 && error.code!=='INVALID_IMAGE') throw error;
             bundled.set(name,false);
@@ -941,16 +957,18 @@ const cloud = (() => {
               (current.storage_path===original || current.edited_storage_path===original));
             for (const path of paths) {
               const existing=await downloadBackupImage(path,true);
-              if (!existing || await siteBackup.digest(await existing.arrayBuffer())!==
-                await siteBackup.digest(preview.archive.files.get(`cloud/${path}`))) reusable=false;
+              const saved=await preview.archive.get(`cloud/${path}`);
+              if (!existing || !saved || await siteBackup.digest(await existing.arrayBuffer())!==
+                  await siteBackup.digest(saved)) reusable=false;
             }
             if (reusable) continue;
             const replacement=crypto.randomUUID()+'.jpg';
             const destinations=[replacement,...(variants?[siteBackup.variant(replacement,'thumb'),siteBackup.variant(replacement,'display')]:[])];
             for (let i=0;i<paths.length;i++) {
               uploads.push(destinations[i]);
+              const saved=await preview.archive.get(`cloud/${paths[i]}`);
               const {error}=await client.storage.from(bucket).upload(destinations[i],
-                new Blob([preview.archive.files.get(`cloud/${paths[i]}`)],{type:'image/jpeg'}),
+                new Blob([saved],{type:'image/jpeg'}),
                 {contentType:'image/jpeg',upsert:false,cacheControl:'60'});
               fail(error);
             }
@@ -1179,7 +1197,7 @@ const cloud = (() => {
         case 'export': await exportMetadata(); break;
         case 'backup-export': await exportFullBackup(); break;
         case 'backup-preview':
-          try { await previewBackup($('#backup-file')?.files[0]); }
+          try { await previewBackup($('#backup-file')?.files); }
           catch (error) { renderAdmin(); throw error; }
           break;
         case 'backup-restore':

@@ -1,5 +1,7 @@
 window.siteBackup = (() => {
   const maxBytes = 512 * 1024 * 1024;
+  const maxVolumeBytes = 256 * 1024 * 1024;
+  const maxManifestBytes = 32 * 1024 * 1024;
   const maxFiles = 10000;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder('utf-8', {fatal:true});
@@ -83,80 +85,207 @@ window.siteBackup = (() => {
       if (flags & 1 || ![0,8].includes(method) || next>end || compressed>maxBytes || expanded>maxBytes) throw new Error(siteI18n.t('Unsupported ZIP entry.'));
       const name=decoder.decode(bytes.subarray(cursor+46,cursor+46+nameLength));
       if (names.has(name) || !(name==='manifest.json' || name.startsWith('cloud/') && cloudName.test(name.slice(6)) ||
-        name.startsWith('bundled/') && bundledName.test(name.slice(8)))) throw new Error(siteI18n.t('Invalid ZIP entry name.'));
+        name.startsWith('bundled/') && bundledName.test(name.slice(8)))) throw new Error(`${siteI18n.t('Invalid ZIP entry name.')}: ${name}`);
       names.set(name,view.getUint32(cursor+16,true));
       total+=expanded;
       if (total>maxBytes) throw new Error(siteI18n.t('Backup exceeds the 512 MiB browser limit.'));
       cursor=next;
     }
     if (cursor!==end || !names.has('manifest.json')) throw new Error(siteI18n.t('Invalid ZIP directory.'));
-    return names;
+    return {checksums:names,total};
   }
-  async function create(records,bundledNames,source,download,progress) {
+  async function *createVolumes(records,bundledNames,source,download,progress=()=>{},beforeComplete=()=>{},volumeLimit=maxVolumeBytes) {
     validateRecords(records);
     const names=new Set(bundledNames);
     records.forEach(photo=>{if (photo.bundled_filename) names.add(photo.bundled_filename);});
-    const cloud=new Set(records.flatMap(cloudPaths));
-    const entries=Object.create(null), files=[];
-    let total=0, completed=0;
-    for (const [prefix,values] of [['bundled',names],['cloud',cloud]]) {
-      for (const name of values) {
-        progress(++completed,names.size+cloud.size);
-        const bytes=prefix==='bundled' ? await bundledBytes(name) : new Uint8Array(await (await download(name)).arrayBuffer());
-        if (!bytes.length) throw new Error(`${siteI18n.t('Image is empty')}: ${name}`);
-        total+=bytes.length;
-        if (total>maxBytes) throw new Error(siteI18n.t('Backup exceeds the 512 MiB browser limit.'));
-        const path=`${prefix}/${name}`;
-        entries[path]=bytes;
-        files.push({path,size:bytes.length,sha256:await digest(bytes)});
-      }
+    const assets=new Map();
+    for (const name of names) assets.set(`bundled/${name}`,{prefix:'bundled',name});
+    for (const photo of records) for (const name of cloudPaths(photo)) assets.set(`cloud/${name}`,{prefix:'cloud',name});
+    if (assets.size>maxFiles) throw new Error(siteI18n.t('Backup contains too many files.'));
+    if (!Number.isInteger(volumeLimit) || volumeLimit<1024 || volumeLimit>maxVolumeBytes) {
+      throw new Error(siteI18n.t('Invalid backup volume limit.'));
     }
-    const manifest={format:'jiaqi-photo-journal-full',version:1,exported_at:new Date().toISOString(),source,photos:records,files};
-    entries['manifest.json']=encoder.encode(JSON.stringify(manifest,null,2));
-    if (files.length+1>maxFiles || total+entries['manifest.json'].length>maxBytes) throw new Error(siteI18n.t('Backup exceeds the browser limit.'));
-    const blob=new Blob([fflate.zipSync(entries,{level:0})],{type:'application/zip'});
-    if (blob.size>maxBytes) throw new Error(siteI18n.t('Backup exceeds the 512 MiB browser limit.'));
-    return {blob,manifest};
+    const exportedAt=new Date().toISOString(), backupId=crypto.randomUUID();
+    let entries=Object.create(null), files=[], payloadBytes=0, partIndex=1, completed=0;
+    const paths=[...assets.entries()];
+    // Local headers, central directory entries and the end record for stored ZIP entries.
+    const entryOverhead=path=>76+2*encoder.encode(path).length;
+    const manifestOverhead=22+entryOverhead('manifest.json');
+    const manifestFor=(lastPart)=>({
+      format:'jiaqi-photo-journal-full',version:2,exported_at:exportedAt,source,backup_id:backupId,
+      part_index:partIndex,last_part:lastPart,photos:partIndex===1?records:null,files
+    });
+    let manifestBytes=encoder.encode(JSON.stringify(manifestFor(false))).length;
+    if (manifestBytes>maxManifestBytes) throw new Error(siteI18n.t('Backup metadata exceeds the 32 MiB limit.'));
+    if (manifestBytes+manifestOverhead>volumeLimit) throw new Error(siteI18n.t('Backup metadata exceeds a single volume.'));
+    const buildVolume=lastPart=>{
+      if (files.length+1>maxFiles) throw new Error(siteI18n.t('Backup contains too many files.'));
+      const manifest=manifestFor(lastPart);
+      entries['manifest.json']=encoder.encode(JSON.stringify(manifest));
+      if (entries['manifest.json'].length>maxManifestBytes) throw new Error(siteI18n.t('Backup metadata exceeds the 32 MiB limit.'));
+      const blob=new Blob([fflate.zipSync(entries,{level:0})],{type:'application/zip'});
+      if (blob.size>volumeLimit) throw new Error(siteI18n.t('Backup volume exceeds the 256 MiB limit.'));
+      return {blob,manifest};
+    };
+    for (const [path,asset] of paths) {
+      progress(++completed,paths.length);
+      const data=asset.prefix==='bundled' ? await bundledBytes(asset.name) :
+        new Uint8Array(await (await download(asset.name)).arrayBuffer());
+      if (!data.length) throw new Error(`${siteI18n.t('Image is empty')}: ${asset.name}`);
+      const file={path,size:data.length,sha256:await digest(data)};
+      const fileManifestBytes=encoder.encode(JSON.stringify(file)).length;
+      const fileBytes=data.length+entryOverhead(path);
+      const combinedManifestBytes=manifestBytes+fileManifestBytes+(files.length?1:0);
+      if (combinedManifestBytes>maxManifestBytes || files.length+2>maxFiles ||
+        payloadBytes+fileBytes+combinedManifestBytes+manifestOverhead>volumeLimit) {
+        const nextManifest={...manifestFor(false),part_index:partIndex+1,photos:null,files:[]};
+        const nextManifestBytes=encoder.encode(JSON.stringify(nextManifest)).length+fileManifestBytes;
+        if (nextManifestBytes>maxManifestBytes || fileBytes+nextManifestBytes+manifestOverhead>volumeLimit) {
+          throw new Error(siteI18n.t('A backup image is too large for one volume.'));
+        }
+        const volume=buildVolume(false);
+        yield volume;
+        partIndex++;
+        entries=Object.create(null);
+        files=[];
+        payloadBytes=0;
+        manifestBytes=nextManifestBytes;
+      } else manifestBytes=combinedManifestBytes;
+      files.push(file);
+      entries[path]=data;
+      payloadBytes+=fileBytes;
+    }
+    await beforeComplete();
+    yield buildVolume(true);
   }
-  async function read(file,source) {
+  async function readZip(file) {
     if (!file || file.size>maxBytes) throw new Error(siteI18n.t('Backup exceeds the 512 MiB browser limit.'));
     const bytes=new Uint8Array(await file.arrayBuffer());
-    if (file.name.toLowerCase().endsWith('.json')) {
-      const old=JSON.parse(decoder.decode(bytes));
-      if (!old || old.format!=='jiaqi-photo-journal-metadata' || old.version!==1 || old.includes_images!==false ||
-        !Array.isArray(old.cloud_photos)) throw new Error(siteI18n.t('Unsupported metadata backup.'));
-      if (old.source?.project_url!==source.project_url || old.source?.bucket!==source.bucket) throw new Error(siteI18n.t('Backup belongs to a different project.'));
-      const records=old.cloud_photos.map(photo=>({...photo,location_country_code:photo.location_country_code ?? null}));
-      validateRecords(records);
-      return {records,files:null,exportedAt:old.exported_at};
+    const {checksums,total}=checkZip(bytes);
+    const preview=fflate.unzipSync(bytes,{filter:item=>item.name==='manifest.json'});
+    const manifestBytes=preview['manifest.json'];
+    if (!manifestBytes || crc32(manifestBytes)!==checksums.get('manifest.json')) {
+      throw new Error(siteI18n.t('Invalid backup manifest.'));
     }
-    const checksums=checkZip(bytes);
+    let manifest;
+    try { manifest=JSON.parse(decoder.decode(manifestBytes)); }
+    catch { throw new Error(siteI18n.t('Invalid backup manifest.')); }
+    if (manifest?.version===2 && manifestBytes.length>maxManifestBytes) throw new Error(siteI18n.t('Invalid backup manifest.'));
+    const volumeLimit=manifest?.version===2?maxVolumeBytes:maxBytes;
+    if (file.size>volumeLimit || total>volumeLimit) throw new Error(siteI18n.t('Invalid or oversized backup volume.'));
     const entries=fflate.unzipSync(bytes);
     for (const [name,checksum] of checksums) {
       if (!Object.hasOwn(entries,name) || crc32(entries[name])!==checksum) {
         throw new Error(`${siteI18n.t('ZIP entry failed checksum')}: ${name}`);
       }
     }
-    const manifest=JSON.parse(decoder.decode(entries['manifest.json']));
-    if (!manifest || manifest.format!=='jiaqi-photo-journal-full' || manifest.version!==1 ||
-      manifest.source?.project_url!==source.project_url || manifest.source?.bucket!==source.bucket ||
-      !Array.isArray(manifest.files)) throw new Error(siteI18n.t('Unsupported backup or different project.'));
-    validateRecords(manifest.photos);
-    const verified=new Map();
-    for (const item of manifest.files) {
-      if (!item || typeof item.path!=='string' || !Object.hasOwn(entries,item.path)) throw new Error(siteI18n.t('Invalid backup image entry.'));
-      const data=entries[item.path];
-      if (!data || verified.has(item.path) || !Number.isInteger(item.size) || item.size!==data.length ||
-        !/^[0-9a-f]{64}$/.test(item.sha256 || '') || await digest(data)!==item.sha256) throw new Error(`${siteI18n.t('Backup image failed verification')}: ${item.path}`);
-      if (data.length<3 || data[0]!==0xff || data[1]!==0xd8 || data[2]!==0xff) throw new Error(`${siteI18n.t('Invalid JPEG image')}: ${item.path}`);
-      verified.set(item.path,data);
-    }
-    if (verified.size+1!==Object.keys(entries).length) throw new Error(siteI18n.t('Backup contains unlisted files.'));
-    for (const photo of manifest.photos) {
-      for (const path of cloudPaths(photo)) if (!verified.has(`cloud/${path}`)) throw new Error(`${siteI18n.t('Backup is missing image')}: ${path}`);
-      if (photo.bundled_filename && !verified.has(`bundled/${photo.bundled_filename}`)) throw new Error(`${siteI18n.t('Backup is missing image')}: ${photo.bundled_filename}`);
-    }
-    return {records:manifest.photos,files:verified,exportedAt:manifest.exported_at};
+    return {entries,total,manifest};
   }
-  return {create,read,digest,bundledBytes,cloudPaths,variant};
+  async function read(inputFiles,source) {
+    const selected=Array.from(inputFiles instanceof FileList ? inputFiles : Array.isArray(inputFiles) ? inputFiles : [inputFiles]);
+    if (!selected.length) throw new Error(siteI18n.t('Choose a backup file first.'));
+    if (selected.some(file=>!file || file.size>maxBytes)) throw new Error(siteI18n.t('Backup exceeds the 512 MiB browser limit.'));
+    if (selected.length===1 && selected[0].name.toLowerCase().endsWith('.json')) {
+      const old=JSON.parse(decoder.decode(new Uint8Array(await selected[0].arrayBuffer())));
+      if (!old || old.format!=='jiaqi-photo-journal-metadata' || old.version!==1 || old.includes_images!==false ||
+        !Array.isArray(old.cloud_photos)) throw new Error(siteI18n.t('Unsupported metadata backup.'));
+      if (old.source?.project_url!==source.project_url || old.source?.bucket!==source.bucket) throw new Error(siteI18n.t('Backup belongs to a different project.'));
+      const records=old.cloud_photos.map(photo=>({...photo,location_country_code:photo.location_country_code ?? null}));
+      validateRecords(records);
+      return {records,files:null,get:async()=>null,exportedAt:old.exported_at,partCount:0};
+    }
+    if (selected.some(file=>file.name.toLowerCase().endsWith('.json'))) {
+      throw new Error(siteI18n.t('Select ZIP volumes only, or one legacy metadata JSON file.'));
+    }
+    const volumes=[];
+    let legacy=null;
+    for (const file of selected) {
+      const {entries,total,manifest}=await readZip(file);
+      if (!manifest || manifest.format!=='jiaqi-photo-journal-full' ||
+        manifest.source?.project_url!==source.project_url || manifest.source?.bucket!==source.bucket ||
+        !Array.isArray(manifest.files)) throw new Error(siteI18n.t('Unsupported backup or different project.'));
+      if (manifest.version===1) {
+        if (selected.length!==1 || legacy) throw new Error(siteI18n.t('Do not mix legacy backups and ZIP volumes.'));
+        validateRecords(manifest.photos);
+        const verified=new Map();
+        for (const item of manifest.files) {
+          if (!item || typeof item.path!=='string' || !Object.hasOwn(entries,item.path)) throw new Error(siteI18n.t('Invalid backup image entry.'));
+          const data=entries[item.path];
+          if (!data || verified.has(item.path) || !Number.isInteger(item.size) || item.size!==data.length ||
+            !/^[0-9a-f]{64}$/.test(item.sha256 || '') || await digest(data)!==item.sha256) throw new Error(`${siteI18n.t('Backup image failed verification')}: ${item.path}`);
+          if (data.length<3 || data[0]!==0xff || data[1]!==0xd8 || data[2]!==0xff) throw new Error(`${siteI18n.t('Invalid JPEG image')}: ${item.path}`);
+          verified.set(item.path,data);
+        }
+        if (verified.size+1!==Object.keys(entries).length) throw new Error(siteI18n.t('Backup contains unlisted files.'));
+        legacy={records:manifest.photos,files:verified,exportedAt:manifest.exported_at};
+        continue;
+      }
+      if (manifest.version!==2 || !/^[0-9a-f-]{36}$/i.test(manifest.backup_id || '') ||
+        !Number.isInteger(manifest.part_index) || manifest.part_index<1 ||
+        typeof manifest.last_part!=='boolean' || (manifest.part_index===1?!Array.isArray(manifest.photos):manifest.photos!==null) ||
+        total>maxVolumeBytes || file.size>maxVolumeBytes) {
+        throw new Error(siteI18n.t('Invalid or oversized backup volume.'));
+      }
+      const listed=new Set();
+      for (const item of manifest.files) {
+        if (!item || typeof item.path!=='string' || !Object.hasOwn(entries,item.path) || listed.has(item.path)) {
+          throw new Error(siteI18n.t('Invalid backup image entry.'));
+        }
+        const data=entries[item.path];
+        if (!data || !Number.isInteger(item.size) || item.size!==data.length ||
+          !/^[0-9a-f]{64}$/.test(item.sha256 || '') || await digest(data)!==item.sha256) {
+          throw new Error(`${siteI18n.t('Backup image failed verification')}: ${item.path}`);
+        }
+        if (data.length<3 || data[0]!==0xff || data[1]!==0xd8 || data[2]!==0xff) {
+          throw new Error(`${siteI18n.t('Invalid JPEG image')}: ${item.path}`);
+        }
+        listed.add(item.path);
+      }
+      if (listed.size+1!==Object.keys(entries).length) throw new Error(siteI18n.t('Backup contains unlisted files.'));
+      volumes.push({file,manifest,paths:[...listed]});
+    }
+    if (legacy) {
+      for (const photo of legacy.records) {
+        for (const path of cloudPaths(photo)) if (!legacy.files.has(`cloud/${path}`)) throw new Error(`${siteI18n.t('Backup is missing image')}: ${path}`);
+        if (photo.bundled_filename && !legacy.files.has(`bundled/${photo.bundled_filename}`)) throw new Error(`${siteI18n.t('Backup is missing image')}: ${photo.bundled_filename}`);
+      }
+      return {...legacy,get:async path=>legacy.files.get(path),partCount:1};
+    }
+    if (!volumes.length) throw new Error(siteI18n.t('Invalid or incomplete backup volumes.'));
+    volumes.sort((a,b)=>a.manifest.part_index-b.manifest.part_index);
+    const first=volumes[0].manifest, last=volumes[volumes.length-1].manifest;
+    if (first.part_index!==1 || !last.last_part ||
+      volumes.some((volume,index)=>volume.manifest.part_index!==index+1 ||
+        volume.manifest.backup_id!==first.backup_id || volume.manifest.exported_at!==first.exported_at ||
+        volume.manifest.source?.project_url!==first.source.project_url || volume.manifest.source?.bucket!==first.source.bucket ||
+        volume.manifest.last_part!==(index===volumes.length-1))) {
+      throw new Error(siteI18n.t('Backup volumes are missing, duplicated, or from different backups.'));
+    }
+    const records=first.photos;
+    validateRecords(records);
+    const files=new Map();
+    volumes.forEach((volume,index)=>{
+      for (const path of volume.paths) {
+        if (files.has(path)) throw new Error(siteI18n.t('Backup contains duplicate image entries.'));
+        files.set(path,index);
+      }
+    });
+    if (files.size>maxFiles) throw new Error(siteI18n.t('Backup contains too many files.'));
+    for (const photo of records) {
+      for (const path of cloudPaths(photo)) if (!files.has(`cloud/${path}`)) throw new Error(`${siteI18n.t('Backup is missing image')}: ${path}`);
+      if (photo.bundled_filename && !files.has(`bundled/${photo.bundled_filename}`)) throw new Error(`${siteI18n.t('Backup is missing image')}: ${photo.bundled_filename}`);
+    }
+    let cachedIndex=-1, cachedEntries=null;
+    const get=async path=>{
+      const index=files.get(path);
+      if (index===undefined) return null;
+      if (cachedIndex!==index) {
+        cachedEntries=(await readZip(volumes[index].file)).entries;
+        cachedIndex=index;
+      }
+      return cachedEntries[path] || null;
+    };
+    return {records,files,get,exportedAt:first.exported_at,partCount:volumes.length};
+  }
+  return {createVolumes,read,digest,bundledBytes,cloudPaths,variant,maxVolumeBytes};
 })();
