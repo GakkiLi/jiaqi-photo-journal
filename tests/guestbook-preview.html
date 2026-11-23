@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Guestbook · Local Preview</title>
+    <style>
+      *{box-sizing:border-box}
+      html,body{height:100%;margin:0}
+      body{display:flex;flex-direction:column;background:#fafaf8;color:#191919;font:13px/1.5 system-ui,sans-serif}
+      .preview-notice{padding:9px 16px;border-bottom:1px solid #d8d8d4;text-align:center}
+      .preview-notice strong{margin-right:8px}
+      iframe{display:block;flex:1;min-height:0;width:100%;border:0}
+    </style>
+  </head>
+  <body>
+    <div class="preview-notice"><strong>LOCAL PREVIEW / 本地预览</strong> Demonstration only · No messages are saved or sent · 刷新后演示留言会消失</div>
+    <iframe title="Guestbook preview" id="site"></iframe>
+    <script>
+      (() => {
+        const notice=document.querySelector('.preview-notice');
+        const frame=document.querySelector('#site');
+        if (!['localhost','127.0.0.1','[::1]'].includes(location.hostname)) {
+          notice.textContent='This demonstration is available only on a local server.';
+          return;
+        }
+
+        const words={
+          en:{
+            eyebrow:'A NOTE FROM YOU',title:'Guestbook',
+            intro:'A quiet space to share a thought, a memory, or simply say hello.',
+            examples:'EXAMPLE MESSAGES',name:'Name',message:'Message',submit:'Preview submission',
+            explanation:'Local preview only. Nothing is sent or saved. In the proposed version, messages are reviewed before appearing here.',
+            submitted:'Demo only: your message is waiting in the simulated review list below. Nothing was sent or saved.',
+            invalid:'Please enter text.',
+            review:'SIMULATED REVIEW · LOCAL PREVIEW ONLY',empty:'No messages awaiting review.',
+            approve:'Show in preview',reject:'Remove from preview',
+            samples:[['Ming','Thank you for sharing these quiet moments.'],['Claire','I love the way you see the city.']]
+          },
+          zh:{
+            eyebrow:'来自你的留言',title:'留言板',
+            intro:'留下一点想法、一段回忆，或简单地说声你好。',
+            examples:'示例留言',name:'昵称',message:'留言内容',submit:'体验提交',
+            explanation:'仅供本地预览，不会发送或保存。正式版计划在审核后公开留言。',
+            submitted:'仅为演示：留言已进入下方模拟审核列表，未发送或保存。',
+            invalid:'请输入内容。',
+            review:'模拟审核 · 仅供本地预览',empty:'暂无待审核的演示留言。',
+            approve:'在预览中公开',reject:'从预览中移除',
+            samples:[['Ming','谢谢你分享这些安静的瞬间。'],['Claire','很喜欢你眼中的城市。']]
+          },
+          fr:{
+            eyebrow:'UN MOT DE VOUS',title:"Livre d’or",
+            intro:'Un espace tranquille pour partager une pensée, un souvenir ou simplement dire bonjour.',
+            examples:'MESSAGES EXEMPLES',name:'Nom',message:'Message',submit:'Tester l’envoi',
+            explanation:'Aperçu local uniquement. Rien n’est envoyé ni enregistré. Les messages seraient publiés après vérification.',
+            submitted:'Démonstration : votre message attend dans la liste de vérification ci-dessous. Rien n’a été envoyé ni enregistré.',
+            invalid:'Veuillez saisir du texte.',
+            review:'VÉRIFICATION SIMULÉE · APERÇU LOCAL',empty:'Aucun message en attente.',
+            approve:'Afficher dans l’aperçu',reject:'Retirer de l’aperçu',
+            samples:[['Ming','Merci de partager ces moments paisibles.'],['Claire','J’aime votre regard sur la ville.']]
+          }
+        };
+        const state={pending:[],published:[],name:'',message:'',submitted:false};
+        let initiallyScrolled=false;
+
+        frame.addEventListener('load',()=>{
+          const view=frame.contentWindow;
+          const doc=frame.contentDocument;
+          const style=doc.createElement('style');
+          style.textContent=`
+            :root #guestbook{display:none}
+            :root .guestbook-preview{border-top:1px solid var(--line);padding:45px 0 70px}
+            :root .guestbook-preview h2{font:400 28px/1.3 var(--sans);margin:15px 0}
+            :root .guestbook-preview p{font-size:13px;line-height:1.8}
+            :root .guestbook-intro,:root .guestbook-hint,:root .guestbook-status{color:var(--muted)}
+            :root .guestbook-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10%;margin-top:38px}
+            :root .guestbook-preview form{display:grid;gap:17px;align-content:start}
+            :root .guestbook-preview label{display:grid;gap:8px;font-size:11px;color:var(--muted)}
+            :root .guestbook-preview input,:root .guestbook-preview textarea{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);font:13px/1.6 var(--sans)}
+            :root .guestbook-preview textarea{resize:vertical;min-height:120px}
+            :root .guestbook-preview input:focus,:root .guestbook-preview textarea:focus{outline:1px solid var(--ink);outline-offset:1px}
+            :root .guestbook-preview button{width:max-content;padding:11px 18px;border:1px solid var(--ink);background:var(--ink);color:var(--paper);font:11px var(--sans);cursor:pointer}
+            :root .guestbook-preview button:focus-visible,:root .guestbook-preview summary:focus-visible{outline:1px solid var(--ink);outline-offset:4px}
+            :root .guestbook-preview .guestbook-hint,:root .guestbook-preview .guestbook-status{font-size:11px;margin:0}
+            :root .guestbook-list{margin:0;padding:0;list-style:none}
+            :root .guestbook-list[data-public]{margin-top:18px}
+            :root .guestbook-list li{padding:20px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+            :root .guestbook-list li:first-child{padding-top:0}
+            :root .guestbook-list strong{font-size:11px;font-weight:600}
+            :root .guestbook-list p{margin:8px 0 0;color:var(--ink);white-space:pre-wrap}
+            :root .guestbook-review{margin-top:45px;border-top:1px solid var(--line);padding-top:20px}
+            :root .guestbook-review summary{width:max-content;max-width:100%;cursor:pointer;color:var(--muted);font-size:10px;letter-spacing:.06em}
+            :root .guestbook-review ul{margin:18px 0 0}
+            :root .guestbook-review button{margin:12px 10px 0 0;padding:8px 12px}
+            :root .guestbook-review button[data-reject]{background:transparent;color:var(--ink)}
+            @media(max-width:700px){:root .guestbook-layout{grid-template-columns:1fr;gap:42px}:root .guestbook-preview{padding-bottom:50px}}
+          `;
+          doc.head.append(style);
+
+          function addEntry(list,entry,controls) {
+            const item=doc.createElement('li');
+            const name=doc.createElement('strong');
+            const message=doc.createElement('p');
+            name.textContent=entry.name;
+            message.textContent=entry.message;
+            item.append(name,message);
+            if (controls) {
+              const approve=doc.createElement('button');
+              const reject=doc.createElement('button');
+              approve.type=reject.type='button';
+              approve.textContent=controls.approve;
+              reject.textContent=controls.reject;
+              reject.dataset.reject='';
+              approve.addEventListener('click',()=>{
+                state.pending=state.pending.filter(value=>value!==entry);
+                state.published.unshift(entry);
+                state.submitted=false;
+                doc.querySelector('.guestbook-status').textContent='';
+                updateLists();
+              });
+              reject.addEventListener('click',()=>{
+                state.pending=state.pending.filter(value=>value!==entry);
+                state.submitted=false;
+                doc.querySelector('.guestbook-status').textContent='';
+                updateLists();
+              });
+              item.append(approve,reject);
+            }
+            list.append(item);
+          }
+
+          function updateLists() {
+            const section=doc.querySelector('#guestbook-preview');
+            if (!section) return;
+            const text=words[view.siteI18n?.language] || words.en;
+            const publicList=section.querySelector('[data-public]');
+            const pendingList=section.querySelector('[data-pending]');
+            publicList.replaceChildren();
+            pendingList.replaceChildren();
+            state.published.forEach(entry=>addEntry(publicList,entry));
+            text.samples.forEach(([name,message])=>addEntry(publicList,{name,message}));
+            state.pending.forEach(entry=>addEntry(pendingList,entry,text));
+            section.querySelector('[data-empty]').hidden=state.pending.length>0;
+          }
+
+          function mount() {
+            const contact=doc.querySelector('#contact');
+            if (!contact || doc.querySelector('#guestbook-preview')) return;
+            const text=words[view.siteI18n?.language] || words.en;
+            const section=doc.createElement('section');
+            section.id='guestbook-preview';
+            section.className='guestbook-preview';
+            section.setAttribute('aria-labelledby','guestbook-preview-title');
+            section.innerHTML=`
+              <span class="eyebrow">${text.eyebrow}</span>
+              <h2 id="guestbook-preview-title">${text.title}</h2>
+              <p class="guestbook-intro">${text.intro}</p>
+              <div class="guestbook-layout">
+                <form>
+                  <label>${text.name}<input name="name" maxlength="40" required autocomplete="nickname"></label>
+                  <label>${text.message}<textarea name="message" maxlength="500" required></textarea></label>
+                  <p class="guestbook-hint">${text.explanation}</p>
+                  <button type="submit">${text.submit}</button>
+                  <p class="guestbook-status" role="status"></p>
+                </form>
+                <div><span class="eyebrow">${text.examples}</span><ul class="guestbook-list" data-public></ul></div>
+              </div>
+              <details class="guestbook-review"><summary>${text.review}</summary>
+                <p class="guestbook-hint" data-empty>${text.empty}</p>
+                <ul class="guestbook-list" data-pending></ul>
+              </details>`;
+            contact.after(section);
+            const form=section.querySelector('form');
+            form.elements.name.value=state.name;
+            form.elements.message.value=state.message;
+            if (state.submitted) section.querySelector('.guestbook-status').textContent=text.submitted;
+            form.addEventListener('input',()=>{
+              state.name=form.elements.name.value;
+              state.message=form.elements.message.value;
+            });
+            form.addEventListener('submit',event=>{
+              event.preventDefault();
+              const name=form.elements.name.value.trim();
+              const message=form.elements.message.value.trim();
+              if (!name || !message) {
+                (name?form.elements.message:form.elements.name).setCustomValidity(text.invalid);
+                (name?form.elements.message:form.elements.name).reportValidity();
+                return;
+              }
+              state.pending.push({name,message});
+              state.name=state.message='';
+              state.submitted=true;
+              form.reset();
+              section.querySelector('.guestbook-status').textContent=text.submitted;
+              section.querySelector('.guestbook-review').open=true;
+              updateLists();
+            });
+            form.addEventListener('input',event=>event.target.setCustomValidity(''));
+            updateLists();
+            if (!initiallyScrolled) {
+              initiallyScrolled=true;
+              view.requestAnimationFrame(()=>section.scrollIntoView({block:'start'}));
+            }
+          }
+          const observer=new MutationObserver(mount);
+          observer.observe(doc.querySelector('#main'),{childList:true,subtree:true});
+          mount();
+        });
+        frame.src='../index.html#/about';
+      })();
+    </script>
+  </body>
+</html>

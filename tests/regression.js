@@ -70,6 +70,30 @@
       location_latitude:photo.location_latitude ?? null,location_longitude:photo.location_longitude ?? null
     }));
     state.records=records;
+    state.guestbookEntries=options.guestbook ? [
+      ...Array.from({length:12},(_,index)=>({
+        id:`00000000-0000-4000-8000-${String(index+1).padStart(12,'0')}`,
+        display_name:index===11?'Name':`Visitor ${index+1}`,
+        message:index===11?'Home':`Message ${index+1}`,
+        created_at:new Date(Date.UTC(2026,0,index+1,12)).toISOString(),
+        published:true,approved_at:new Date(Date.UTC(2026,0,index+2,12)).toISOString()
+      })),
+      ...Array.from({length:2},(_,index)=>({
+        id:`00000000-0000-4000-8000-${String(index+101).padStart(12,'0')}`,
+        display_name:`Pending ${index+1}`,message:`Private message ${index+1}`,
+        created_at:new Date(Date.UTC(2026,1,index+1,12)).toISOString(),
+        published:false,approved_at:null
+      }))
+    ] : [];
+    state.guestbookRevision=0;
+    state.holdGuestbookAdminRead=Boolean(options.holdGuestbookAdminRead);
+    const guestbookPage=(parameters,admin)=>state.guestbookEntries
+      .filter(entry=>(admin || entry.published) &&
+        (parameters.p_published===null || entry.published===parameters.p_published) &&
+        (!parameters.p_before_created_at || entry.created_at<parameters.p_before_created_at ||
+          entry.created_at===parameters.p_before_created_at && entry.id<parameters.p_before_id))
+      .sort((first,second)=>second.created_at.localeCompare(first.created_at) || second.id.localeCompare(first.id))
+      .slice(0,parameters.p_limit).map(entry=>structuredClone(entry));
     if (options.legacyKoreaName) {
       const originalRegionName=Intl.DisplayNames.prototype.of;
       Intl.DisplayNames.prototype.of=function(code){
@@ -227,6 +251,25 @@
       if (options.backup && url.pathname.includes('/Leica_Photo/')) return new Response(
         url.pathname.endsWith(`/${state.invalidBundledName}`)?'invalid image':backupImage,{headers:{'Content-Type':'image/jpeg'}});
       if (url.hostname.endsWith('.supabase.co')) {
+        if (method==='POST' && url.pathname==='/rest/v1/rpc/portfolio_guestbook_page') {
+          state.guestbookReads=(state.guestbookReads || 0)+1;
+          if (options.guestbookMissing) return Response.json({code:'PGRST202',message:'Fixture guestbook migration missing'},{status:404});
+          if (state.guestbookReadFailure) return Response.json({message:'Fixture guestbook outage'},{status:503});
+          return Response.json(guestbookPage(JSON.parse(init.body),false));
+        }
+        if (method==='POST' && url.pathname==='/rest/v1/rpc/portfolio_submit_guestbook' && options.guestbook) {
+          if (state.guestbookSubmitFailure) return Response.json({message:'Fixture guestbook outage'},{status:503});
+          const submitted=JSON.parse(init.body);
+          state.fixtureWrites++;
+          state.operations.push({type:'guestbook-submit'});
+          state.guestbookEntries.push({
+            id:`00000000-0000-4000-8000-${String(200+state.fixtureWrites).padStart(12,'0')}`,
+            display_name:submitted.p_name,message:submitted.p_message,
+            created_at:new Date().toISOString(),published:false,approved_at:null
+          });
+          state.guestbookRevision++;
+          return Response.json({status:'pending'});
+        }
         if (method==='POST' && url.pathname==='/storage/v1/object/sign/portfolio-images') {
           state.signReads++;
           const paths=JSON.parse(init.body).paths;
@@ -332,6 +375,44 @@
         return {data:{id},error:null};
       }})})}),insert:forbid}),
       rpc:async(name,parameters)=>{
+        if (name==='portfolio_guestbook_page') {
+          if (!options.admin) return forbid();
+          if (state.holdGuestbookAdminRead) await new Promise(resolve=>{state.releaseGuestbookAdminRead=resolve;});
+          if (options.guestbookMissing) return {error:{code:'PGRST202',message:'Fixture guestbook migration missing'}};
+          if (state.guestbookAdminFailure) return {error:{message:'Fixture guestbook outage'}};
+          const page=guestbookPage(parameters,true);
+          if (parameters.p_published===null && state.changeDuringGuestbookBackup) {
+            state.guestbookRevision++;
+            state.changeDuringGuestbookBackup=false;
+          }
+          return {data:page,error:null};
+        }
+        if (name==='portfolio_guestbook_revision') {
+          if (!options.admin) return forbid();
+          return {data:String(state.guestbookRevision),error:null};
+        }
+        if (name==='portfolio_moderate_guestbook') {
+          if (!options.guestbook || !options.admin || !options.mutable) return forbid();
+          const entry=state.guestbookEntries.find(item=>item.id===parameters.p_id);
+          if (!entry || parameters.p_action==='approve' && entry.published) return {error:{message:'Fixture message changed'}};
+          write({type:'guestbook-moderate',action:parameters.p_action,id:entry.id});
+          if (parameters.p_action==='approve') Object.assign(entry,{published:true,approved_at:new Date().toISOString()});
+          else state.guestbookEntries=state.guestbookEntries.filter(item=>item!==entry);
+          state.guestbookRevision++;
+          return {data:{action:parameters.p_action},error:null};
+        }
+        if (name==='portfolio_restore_guestbook') {
+          if (!options.guestbook || !options.admin || !options.mutable) return forbid();
+          let restored=0;
+          for (const entry of parameters.p_entries) {
+            if (state.guestbookEntries.some(item=>item.id===entry.id)) continue;
+            state.guestbookEntries.push({...structuredClone(entry),published:false,approved_at:null});
+            restored++;
+          }
+          write({type:'guestbook-restore',count:restored});
+          state.guestbookRevision++;
+          return {data:{restored,skipped:parameters.p_entries.length-restored},error:null};
+        }
         if (name==='portfolio_restore_backup' && options.backup) {
           if (!parameters.p_photos) return {data:{version:1},error:null};
           if (JSON.stringify(parameters.p_expected)!==JSON.stringify(records)) return {error:{message:'Photographs changed after the restore preview. Preview again.'}};
@@ -419,6 +500,7 @@
     if (!response.ok) throw new Error('Serve the project root over HTTP before running checks.');
     const documentCopy = new DOMParser().parseFromString(await response.text(),'text/html');
     documentCopy.querySelector('script[src*="supabase-"]').remove();
+    if (options.guestbookScriptMissing) documentCopy.querySelector('script[src*="guestbook.js"]').remove();
     documentCopy.querySelectorAll('link[href*="fonts."]').forEach(link=>link.remove());
     if (options.cachedMapBackground) {
       const cachedStyle=documentCopy.createElement('style');
@@ -2010,6 +2092,45 @@
         'Earth orbited or crossed the Moon while the lunar view was idle.');
       delete document.hidden;
     })],
+    ['Moon rim keeps close-up dots within the silhouette in both themes',()=>fixture({globePlaces:true,reducedMotion:true},async({view,document})=>{
+      const NativeDate=view.Date;
+      view.Date=class extends NativeDate {
+        constructor(...args) { super(...(args.length?args:['2026-11-23T12:00:00Z'])); }
+      };
+      const {svg,canvas}=await focusMoon(view,document);
+      for (const theme of ['light','dark']) {
+        if (theme==='dark') document.querySelector('#theme-toggle').click();
+        for (const zoom of [100,200]) {
+          document.querySelector('[data-map-zoom="reset"]').click();
+          if (zoom===200) for (let count=0;count<3;count++) document.querySelector('[data-map-zoom="in"]').click();
+          assert(document.querySelector('#map-zoom-level').textContent===`${zoom}%`,'The requested lunar zoom was not applied.');
+          for (let angle=0;angle<2;angle++) {
+            if (angle) dragGlobe(view,svg,75,25);
+            const pixels=globePixels(canvas);
+            const {width,height}=canvas;
+            const radius=height/2*(zoom/100)*0.12/(Math.tan(20*Math.PI/180)*Math.sqrt(0.46**2-0.12**2));
+            const histogram=new Uint32Array(256);
+            let outside=0,samples=0;
+            for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
+              const distance=Math.hypot(x-width/2,y-height/2)/radius;
+              const offset=(y*width+x)*4;
+              if (distance>1.012 && distance<1.035) {
+                samples++;
+                if (pixels[offset+3]>16) outside++;
+              }
+              if (distance<0.7 && pixels[offset+3]>250) histogram[pixels[offset]]++;
+            }
+            let background=0;
+            for (let level=1;level<256;level++) if (histogram[level]>histogram[background]) background=level;
+            let detail=0;
+            for (let level=0;level<256;level++) if (Math.abs(level-background)>35) detail+=histogram[level];
+            assert(samples>300 && outside/samples<0.02,
+              `Lunar dots leaked beyond the silhouette (${theme}, ${zoom}%, angle ${angle}: ${outside}/${samples}).`);
+            assert(detail>1000,`The lunar texture did not render (${theme}, ${zoom}%, angle ${angle}).`);
+          }
+        }
+      }
+    })],
     ['Moon easter egg keeps the Earth reachable and restores its previous view',()=>fixture({globePlaces:true,reducedMotion:true},async({view,document})=>{
       document.querySelector('#theme-toggle').click();
       const {svg,canvas,earth,marker,farDensity,farFrame}=await focusMoon(view,document,true);
@@ -2850,6 +2971,163 @@
         await waitFor(()=>document.querySelector('#admin-message').textContent.includes('Storage objects may need review'),'upload failure');
         assert(JSON.stringify(state.records)===before && !state.operations.some(item=>item.type==='restore'),
           'A failed image upload changed metadata.');
+      });
+    }],
+    ['Guestbook shows approved messages in pages and preserves drafts across language changes',()=>fixture({guestbook:true},async({view,document,state})=>{
+      view.location.hash='/about';
+      await waitFor(()=>document.querySelectorAll('[data-guestbook-list] .guestbook-entry').length===10,'guestbook first page');
+      assert(document.querySelector('[data-guestbook-list] .guestbook-entry strong').textContent==='Name' &&
+        document.querySelector('[data-guestbook-list] .guestbook-entry p').textContent==='Home',
+        'Guestbook messages are not ordered by submission time.');
+      assert([...document.querySelectorAll('[data-guestbook-list] time')].every(time=>time.dateTime && time.textContent),
+        'Published messages do not show their submission times.');
+      assert(!document.querySelector('[data-guestbook-list]').textContent.includes('Private message'),
+        'Pending messages appeared publicly.');
+      document.querySelector('[data-guestbook-more]').click();
+      await waitFor(()=>document.querySelectorAll('[data-guestbook-list] .guestbook-entry').length===12,'guestbook second page');
+      assert(document.querySelector('[data-guestbook-more]').hidden,'The last page still offers more messages.');
+      const form=document.querySelector('#guestbook-form');
+      form.elements.name.value='Draft visitor';
+      form.elements.message.value='Draft message';
+      form.elements.message.dispatchEvent(new view.Event('input',{bubbles:true}));
+      view.siteI18n.set('zh');
+      await waitFor(()=>document.querySelector('#guestbook-title')?.textContent==='留言板','guestbook translation');
+      assert(document.querySelector('#guestbook-form').elements.name.value==='Draft visitor' &&
+        document.querySelector('#guestbook-form').elements.message.value==='Draft message','Language switching erased the draft.');
+      assert(document.querySelector('[data-guestbook-list] .guestbook-entry p').textContent==='Home',
+        'A visitor message was translated as interface text.');
+      assert(state.guestbookReads===2,'Changing language reloaded or duplicated guestbook pages.');
+      view.frameElement.style.width='375px';
+      await waitFor(()=>view.innerWidth===375,'mobile guestbook viewport');
+      assert(parseFloat(view.getComputedStyle(document.querySelector('#guestbook-form input')).fontSize)>=16 &&
+        parseFloat(view.getComputedStyle(document.querySelector('#guestbook-form textarea')).fontSize)>=16 &&
+        document.querySelector('#guestbook-form button').getBoundingClientRect().height>=44,
+        'Guestbook form controls are too small on mobile.');
+      for (let theme=0;theme<2;theme++) {
+        assert(document.documentElement.scrollWidth<=document.documentElement.clientWidth,
+          'The mobile guestbook overflows the page.');
+        document.querySelector('#theme-toggle').click();
+      }
+    })],
+    ['Guestbook submits for review and preserves uncertain submissions',()=>fixture({guestbook:true},async({view,document,state})=>{
+      view.location.hash='/about';
+      await waitFor(()=>document.querySelector('#guestbook-form button') && !document.querySelector('#guestbook-form button').disabled,'guestbook submission');
+      let form=document.querySelector('#guestbook-form');
+      form.elements.name.value='<Visitor>';
+      form.elements.message.value='<script>not executable</script>';
+      form.elements.message.dispatchEvent(new view.Event('input',{bubbles:true}));
+      form.requestSubmit();
+      await waitFor(()=>document.querySelector('[data-guestbook-submit-status]').textContent.includes('awaiting review'),'guestbook submission result');
+      const submitted=state.guestbookEntries.find(entry=>entry.display_name==='<Visitor>');
+      assert(submitted && !submitted.published && submitted.message==='<script>not executable</script>' &&
+        !document.querySelector('[data-guestbook-list]').textContent.includes('<Visitor>'),
+        'Submission was not kept private for review.');
+      assert(!document.querySelector('[data-guestbook-list] script'),'Guestbook interpreted visitor text as HTML.');
+      state.guestbookSubmitFailure=true;
+      form=document.querySelector('#guestbook-form');
+      form.elements.name.value='Retry visitor';
+      form.elements.message.value='Please retain this text';
+      form.elements.message.dispatchEvent(new view.Event('input',{bubbles:true}));
+      form.requestSubmit();
+      await waitFor(()=>document.querySelector('[data-guestbook-submit-status]').textContent.includes('may have been received'),'uncertain submission');
+      assert(document.querySelector('#guestbook-form').elements.message.value==='Please retain this text' &&
+        state.guestbookEntries.filter(entry=>!entry.published).length===3,
+        'A failed submission erased the draft or created another message.');
+    })],
+    ['Guestbook administrators approve and delete messages without discarding photo edits',()=>fixture({guestbook:true,admin:true,mutable:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelectorAll('[data-guestbook-admin-list] .guestbook-entry').length===2 &&
+        !document.querySelector('[data-guestbook-admin-refresh]').disabled,'guestbook admin');
+      const uploadTitle=document.querySelector('#cloud-upload [name="title"]');
+      uploadTitle.value='Unsaved photo title';
+      uploadTitle.dispatchEvent(new view.Event('input',{bubbles:true}));
+      const pendingId=state.guestbookEntries.find(entry=>entry.display_name==='Pending 2').id;
+      document.querySelector(`[data-guestbook-action="approve"][data-guestbook-id="${pendingId}"]`).click();
+      await waitFor(()=>state.guestbookEntries.find(entry=>entry.id===pendingId)?.published,'guestbook approval');
+      await waitFor(()=>!document.querySelector('[data-guestbook-admin-refresh]').disabled,'guestbook approval completion');
+      assert(document.querySelector('#cloud-upload [name="title"]').value==='Unsaved photo title' &&
+        !state.confirmations,'Guestbook moderation discarded or interrupted a photo draft.');
+      document.querySelector('[data-guestbook-filter="approved"]').click();
+      await waitFor(()=>document.querySelector(`[data-guestbook-action="delete"][data-guestbook-id="${pendingId}"]`),'published guestbook');
+      state.accept=true;
+      document.querySelector(`[data-guestbook-action="delete"][data-guestbook-id="${pendingId}"]`).click();
+      await waitFor(()=>!state.guestbookEntries.some(entry=>entry.id===pendingId),'guestbook deletion');
+      assert(state.confirmations===1 && document.querySelector('#cloud-upload [name="title"]').value==='Unsaved photo title',
+        'Deletion did not confirm or preserve the photo draft.');
+    })],
+    ['Guestbook backups reject concurrent changes and restore only missing private messages',()=>fixture({guestbook:true,admin:true,mutable:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('[data-guestbook-export]') &&
+        !document.querySelector('[data-guestbook-export]').disabled,'guestbook backup controls');
+      const createObjectURL=view.URL.createObjectURL.bind(view.URL);
+      view.URL.createObjectURL=blob=>{state.guestbookDownload=blob;return createObjectURL(blob);};
+      view.HTMLAnchorElement.prototype.click=function(){state.guestbookDownloadName=this.download;};
+      document.querySelector('[data-guestbook-export]').click();
+      await waitFor(()=>state.guestbookDownloadName && !document.querySelector('[data-guestbook-export]').disabled,'guestbook backup');
+      const backup=JSON.parse(await state.guestbookDownload.text());
+      assert(backup.messages.length===14 && backup.messages.some(entry=>!entry.published) &&
+        backup.format==='jiaqi-photo-journal-guestbook','Backup did not include both public and pending messages.');
+      state.guestbookDownload=null;
+      state.guestbookDownloadName='';
+      state.changeDuringGuestbookBackup=true;
+      document.querySelector('[data-guestbook-export]').click();
+      await waitFor(()=>document.querySelector('[data-guestbook-admin-status]').textContent.includes('changed during backup'),'concurrent guestbook backup');
+      assert(!state.guestbookDownload,'A changed guestbook produced a partial backup.');
+      await waitFor(()=>!document.querySelector('[data-guestbook-backup-file]').disabled,'backup retry controls');
+      const missing=backup.messages.find(entry=>entry.published);
+      state.guestbookEntries=state.guestbookEntries.filter(entry=>entry.id!==missing.id);
+      const input=document.querySelector('[data-guestbook-backup-file]');
+      const transfer=new view.DataTransfer();
+      transfer.items.add(new view.File([JSON.stringify(backup)],'guestbook.json',{type:'application/json'}));
+      input.files=transfer.files;
+      input.dispatchEvent(new view.Event('change',{bubbles:true}));
+      await waitFor(()=>!document.querySelector('[data-guestbook-restore]').hidden &&
+        !document.querySelector('[data-guestbook-restore]').disabled,'guestbook restore preview');
+      assert(document.querySelector('[data-guestbook-backup-preview]').textContent.includes('14 messages'),
+        'Guestbook restore did not report the backup size.');
+      state.accept=true;
+      document.querySelector('[data-guestbook-restore]').click();
+      await waitFor(()=>document.querySelector('[data-guestbook-admin-status]').textContent.includes('Restored 1 messages'),'guestbook restore');
+      assert(state.guestbookEntries.find(entry=>entry.id===missing.id)?.published===false &&
+        state.guestbookEntries.length===14,'Restore exposed a missing message or replaced existing messages.');
+      await waitFor(()=>!document.querySelector('[data-guestbook-backup-file]').disabled,'guestbook restore completion');
+      const foreign={...backup,project_url:'https://other.invalid'};
+      const invalid=new view.DataTransfer();
+      invalid.items.add(new view.File([JSON.stringify(foreign)],'foreign.json',{type:'application/json'}));
+      input.files=invalid.files;
+      input.dispatchEvent(new view.Event('change',{bubbles:true}));
+      await waitFor(()=>document.querySelector('[data-guestbook-admin-status]').textContent.includes('not a guestbook backup'),'foreign backup rejection');
+      assert(document.querySelector('[data-guestbook-restore]').hidden,'A foreign backup remained restorable.');
+    })],
+    ['Guestbook failures and slow reads do not block photographs',async()=>{
+      await fixture({admin:true,guestbookMissing:true},async({view,document})=>{
+        view.location.hash='/about';
+        await waitFor(()=>document.querySelector('[data-guestbook-list-status]')?.textContent.includes('could not load'),'missing public guestbook');
+        assert(document.querySelector('#guestbook-form button').disabled &&
+          !document.querySelector('[data-guestbook-retry]').hidden && document.querySelector('.about-image img'),
+          'A missing guestbook migration hid photographs or enabled submission.');
+        view.location.hash='/admin';
+        await waitFor(()=>document.querySelector('[data-guestbook-admin-status]')?.textContent.includes('Database update required'),'missing admin guestbook');
+        assert(document.querySelector('#cloud-upload'),'The missing guestbook migration blocked photo administration.');
+      });
+      await fixture({admin:true,holdGuestbookAdminRead:true},async({view,document,state})=>{
+        view.location.hash='/admin';
+        await waitFor(()=>state.releaseGuestbookAdminRead && document.querySelector('#cloud-upload'),'delayed guestbook read');
+        assert(!document.querySelector('#cloud-upload button[type="submit"]').disabled,
+          'A slow guestbook read blocked photo administration.');
+        state.holdGuestbookAdminRead=false;
+        state.releaseGuestbookAdminRead();
+        await waitFor(()=>!document.querySelector('[data-guestbook-admin-refresh]').disabled,'guestbook read completion');
+      });
+      await fixture({admin:true,guestbookScriptMissing:true},async({view,document})=>{
+        view.location.hash='/about';
+        await waitFor(()=>document.querySelector('#guestbook')?.textContent.includes('unavailable'),'missing guestbook script');
+        assert(document.querySelector('.about-image img') && document.querySelector('#guestbook[role="status"]'),
+          'A missing guestbook script hid the About page or its error.');
+        view.location.hash='/admin';
+        await waitFor(()=>document.querySelector('#guestbook-admin')?.textContent.includes('unavailable'),'missing admin guestbook script');
+        assert(document.querySelector('#cloud-upload') && document.querySelector('#guestbook-admin[role="status"]'),
+          'A missing guestbook script blocked photo administration or hid its error.');
       });
     }],
     ['3D map automatically falls back when WebGL or Moon imagery is unavailable',async()=>{

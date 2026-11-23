@@ -16,6 +16,7 @@ For a new installation, run these scripts in this order:
 5. `migrations/supabase-image-editing.sql`
 6. `migrations/supabase-location-countries.sql`
 7. `migrations/supabase-backup-restore.sql`
+8. `migrations/supabase-guestbook.sql` (when enabling the guestbook)
 
 The updated setup includes location, image-variant, and bundled-unpublishing
 support. Existing installations may need these upgrades as described in the
@@ -27,6 +28,7 @@ root README:
 - `migrations/supabase-image-editing.sql`: non-destructive image adjustments and published edit copies.
 - `migrations/supabase-location-countries.sql`: optional country/region codes for location grouping and editing.
 - `migrations/supabase-backup-restore.sql`: administrator-only backup restore with preview conflict checks.
+- `migrations/supabase-guestbook.sql`: moderated guestbook, separate from photo data and backups.
 
 Do not run every file alphabetically. Reapplying ordering defines an older RPC;
 reapply edit-conflicts afterwards. Reapplying edit-conflicts or image-variants

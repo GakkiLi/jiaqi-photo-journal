@@ -137,6 +137,28 @@
 :root .admin-form .admin-check{display:flex;align-items:center}
 :root .admin-check input{width:18px;height:18px}
 :root .admin-actions{display:flex;gap:12px;flex-wrap:wrap}
+:root .guestbook-section{border-top:1px solid var(--line);padding:45px 0 70px}
+:root .guestbook-section h2{font:400 28px/1.3 var(--sans);margin:15px 0}
+:root .guestbook-section p{font-size:13px;line-height:1.8}
+:root .guestbook-intro,:root .guestbook-hint,:root .guestbook-status{color:var(--muted)}
+:root .guestbook-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10%;margin-top:38px}
+:root #guestbook-form{display:grid;gap:17px;align-content:start}
+:root #guestbook-form label{display:grid;gap:8px;font-size:11px;color:var(--muted)}
+:root #guestbook-form input,:root #guestbook-form textarea{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);font:13px/1.6 var(--sans)}
+:root #guestbook-form textarea{resize:vertical;min-height:120px}
+:root #guestbook-form .button{width:max-content}
+:root .guestbook-section .guestbook-hint,:root .guestbook-section .guestbook-status{font-size:11px;margin:0}
+:root .guestbook-list{margin:18px 0 0;padding:0;list-style:none}
+:root .guestbook-entry{padding:20px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+:root .guestbook-entry:first-child{padding-top:0}
+:root .guestbook-entry-header{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+:root .guestbook-entry strong{font-size:11px;font-weight:600}
+:root .guestbook-entry time{font-size:10px;color:var(--muted)}
+:root .guestbook-entry p,:root .admin-form .guestbook-entry p{margin:8px 0 0;color:var(--ink);white-space:pre-wrap}
+:root .guestbook-entry .admin-actions{margin-top:14px}
+:root #guestbook-admin [data-guestbook-filter][aria-pressed="true"]{border-color:var(--ink);color:var(--ink)}
+:root .guestbook-section button[hidden],:root #guestbook-admin button[hidden]{display:none}
+@media(max-width:700px){:root .guestbook-layout{grid-template-columns:1fr;gap:42px}:root .guestbook-section{padding-bottom:50px}:root #guestbook-form input,:root #guestbook-form textarea{font-size:16px}:root #guestbook .button,:root #guestbook-admin .button{min-height:44px}}
 :root .admin-image-editor{max-width:900px;margin:30px 0;border:1px solid var(--line);padding:20px}
 :root .admin-image-editor summary{cursor:pointer;font-size:14px}
 :root .admin-image-editor>p{font-size:12px;line-height:1.8;color:var(--muted)}

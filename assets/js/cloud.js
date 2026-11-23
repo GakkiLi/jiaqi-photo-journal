@@ -77,6 +77,69 @@ const cloud = (() => {
     }
     return data;
   }
+  function guestbookParameters(published,cursor,limit) {
+    return {
+      p_published:published,
+      p_before_created_at:cursor?.created_at || null,
+      p_before_id:cursor?.id || null,
+      p_limit:limit
+    };
+  }
+  function checkGuestbookPage(data,published,limit) {
+    if (!Array.isArray(data) || data.length>limit || data.some(entry=>
+      !entry || typeof entry.id!=='string' || typeof entry.display_name!=='string' ||
+      typeof entry.message!=='string' || typeof entry.created_at!=='string' ||
+      !Number.isFinite(Date.parse(entry.created_at)) || typeof entry.published!=='boolean' ||
+      published!==null && entry.published!==published ||
+      (entry.published ? typeof entry.approved_at!=='string' || !Number.isFinite(Date.parse(entry.approved_at)) : entry.approved_at!==null)
+    )) throw new Error('Invalid guestbook response.');
+    return data;
+  }
+  async function guestbookPublicPage(cursor=null) {
+    const data=await publicRequest('/rest/v1/rpc/portfolio_guestbook_page',guestbookParameters(true,cursor,11));
+    return checkGuestbookPage(data,true,11);
+  }
+  async function guestbookSubmit(name,message) {
+    const data=await publicRequest('/rest/v1/rpc/portfolio_submit_guestbook',{p_name:name,p_message:message});
+    if (data?.status!=='pending') throw new Error('The guestbook submission could not be confirmed.');
+  }
+  function failGuestbook(error) {
+    if (error && ['PGRST202','42883'].includes(error.code)) {
+      throw new Error('Database update required: run the guestbook migration before using this feature.');
+    }
+    fail(error);
+  }
+  async function guestbookAdminPage(published,cursor=null,limit=11) {
+    requireAdmin();
+    const {data,error}=await client.rpc('portfolio_guestbook_page',guestbookParameters(published,cursor,limit));
+    failGuestbook(error);
+    requireAdmin();
+    return checkGuestbookPage(data,published,limit);
+  }
+  async function guestbookModerate(id,operation) {
+    requireAdmin();
+    const {data,error}=await client.rpc('portfolio_moderate_guestbook',{p_id:id,p_action:operation});
+    failGuestbook(error);
+    if (data?.action!==operation) throw new Error('The guestbook action could not be confirmed.');
+  }
+  async function guestbookRevision() {
+    requireAdmin();
+    const {data,error}=await client.rpc('portfolio_guestbook_revision');
+    failGuestbook(error);
+    requireAdmin();
+    if (typeof data!=='string' || !/^\d+$/.test(data)) throw new Error('The guestbook backup version is unavailable.');
+    return data;
+  }
+  async function guestbookRestore(entries) {
+    requireAdmin();
+    const {data,error}=await client.rpc('portfolio_restore_guestbook',{p_entries:entries});
+    failGuestbook(error);
+    if (!Number.isInteger(data?.restored) || !Number.isInteger(data?.skipped) ||
+      data.restored<0 || data.skipped<0 || data.restored+data.skipped!==entries.length) {
+      throw new Error('The guestbook restore result could not be confirmed.');
+    }
+    return data;
+  }
   async function rows(api, includeUnpublished = false) {
     const result = [];
     let offset=0;
@@ -510,6 +573,7 @@ const cloud = (() => {
       content = '<p>This account does not have administrator access.</p><button class="button button-outline" data-admin-action="logout">Sign out</button>';
     } else {
       content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button><button class="button button-outline" data-admin-action="optimize">${icon('image-down')}Optimize existing images</button><button class="button button-outline" data-admin-action="normalize-order">${icon('list-ordered')}Normalize photo order</button></div>
+        <section id="guestbook-admin" class="admin-form" aria-labelledby="guestbook-admin-title"></section>
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep backups private.</p>
         <section class="admin-form"><h2>Full backup and restore</h2>
         <p>Backups contain private drafts and images. Uploaded images were compressed; keep camera originals separately. Large backups are split into ZIP volumes of at most 256 MiB each. Allow multiple downloads if your browser asks, and select all volumes together to restore.</p>
@@ -529,6 +593,15 @@ const cloud = (() => {
         ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(adminPhoto).join('')}</div>`;
     }
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
+    if ($('#guestbook-admin')) {
+      if (globalThis.siteGuestbook) siteGuestbook.mountAdmin($('#guestbook-admin'));
+      else {
+        console.error('Guestbook script could not load.');
+        $('#guestbook-admin').removeAttribute('aria-labelledby');
+        $('#guestbook-admin').setAttribute('role','status');
+        $('#guestbook-admin').textContent=siteI18n.t('Guestbook is unavailable. Please reload.');
+      }
+    }
     setBusy(busy);
     if (globalThis.siteI18n) siteI18n.apply($('#main'));
     siteLocations.mount($('#main'));
@@ -548,6 +621,7 @@ const cloud = (() => {
   function setBusy(value) {
     busy = value;
     $('#main').querySelectorAll('.admin-shell button,.admin-shell input,.admin-shell select').forEach(input=>{input.disabled=value || input.dataset.orderBoundary==='true';});
+    globalThis.siteGuestbook?.setAdminBusy(value);
   }
   async function action(operation, rerender = true) {
     if (busy) return;
@@ -1123,6 +1197,7 @@ const cloud = (() => {
         const previous = user?.id;
         user = session?.user || null;
         if (previous !== user?.id) {
+          globalThis.siteGuestbook?.resetAdmin();
           adminRows = [];
           restorePreview = null;
           selectedId = '';
@@ -1187,6 +1262,7 @@ const cloud = (() => {
           const {error} = await client.auth.signOut({scope:'local'});
           fail(error);
           user=null; adminRows=[]; selectedId=''; newlyUploadedId=''; restorePreview=null; message='Signed out.';
+          globalThis.siteGuestbook?.resetAdmin();
           await refresh(false);
           break;
         }
@@ -1247,5 +1323,7 @@ const cloud = (() => {
     event.preventDefault();
     event.returnValue='';
   });
-  return {photos,renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure};
+  return {photos,renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,
+    guestbook:{projectURL,publicPage:guestbookPublicPage,submit:guestbookSubmit,adminPage:guestbookAdminPage,
+      moderate:guestbookModerate,revision:guestbookRevision,restore:guestbookRestore,setBusy}};
 })();

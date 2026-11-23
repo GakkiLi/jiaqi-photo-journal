@@ -215,7 +215,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     const size=mare?2.8:1.5;
     const opacity=mare?1:0.46;
     const color=mare?cssColor('--ink','#151515'):cssColor('--muted','#888888');
-    const geometry=sampleSurface(isMoonMare,step,moonRadius+0.004,mare,90);
+    const geometry=sampleSurface(isMoonMare,step,moonRadius+(detail?0.0001:0.004),mare,90);
     geometry.setAttribute('moonPointScale',new THREE.Float32BufferAttribute(
       new Float32Array(geometry.attributes.position.count),1));
     const material=new THREE.PointsMaterial({
@@ -223,10 +223,24 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       transparent:true,depthWrite:false
     });
     material.onBeforeCompile=shader=>{
+      const pointSize=detail?`
+        vec3 moonNormal = normalize(mat3(modelViewMatrix) * position);
+        float moonFacing = dot(moonNormal, normalize(-mvPosition.xyz));
+        moonRimFade = smoothstep(0.02, 0.55, moonFacing);
+        gl_PointSize = size * moonPointScale * smoothstep(0.02, 0.25, moonFacing);
+        if (moonFacing <= 0.02) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      `:'gl_PointSize = size * moonPointScale;';
       shader.vertexShader=shader.vertexShader
-        .replace('#include <common>','#include <common>\nattribute float moonPointScale;')
-        .replace('gl_PointSize = size;','gl_PointSize = size * moonPointScale;');
+        .replace('#include <common>',`#include <common>
+          attribute float moonPointScale;${detail?'\n          varying float moonRimFade;':''}`)
+        .replace('gl_PointSize = size;',pointSize);
+      if (detail) {
+        shader.fragmentShader=shader.fragmentShader
+          .replace('#include <common>','#include <common>\nvarying float moonRimFade;')
+          .replace('#include <alphatest_fragment>','diffuseColor.a *= moonRimFade;\n#include <alphatest_fragment>');
+      }
     };
+    material.customProgramCacheKey=()=>detail?'moon-detail-rim-1':'moon-distant-1';
     const points=new THREE.Points(geometry,material);
     points.visible=!detail;
     moon.add(points);

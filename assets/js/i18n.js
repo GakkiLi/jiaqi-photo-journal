@@ -1,6 +1,59 @@
 (() => {
   const storageKey = 'jiaqi-photo-language';
   const translations = {
+    'A NOTE FROM YOU': {zh:'来自你的留言',fr:'UN MOT DE VOUS'},
+    'Guestbook': {zh:'留言板',fr:'Livre d’or'},
+    'Guestbook is unavailable. Please reload.': {zh:'留言板暂不可用，请重新加载页面。',fr:'Le livre d’or est indisponible. Rechargez la page.'},
+    'A quiet space to share a thought, a memory, or simply say hello.': {zh:'留下一点想法、一段回忆，或简单地说声你好。',fr:'Un espace tranquille pour partager une pensée, un souvenir ou simplement dire bonjour.'},
+    'Name': {zh:'昵称',fr:'Nom'},
+    'Message': {zh:'留言内容',fr:'Message'},
+    'MESSAGES': {zh:'留言',fr:'MESSAGES'},
+    'Messages are public after review. A salted network-address hash is used for spam limits.': {zh:'留言经审核后公开。为限制垃圾留言，系统会使用加盐后的网络地址摘要。',fr:'Les messages sont publics après vérification. Une empreinte salée de l’adresse réseau limite les envois indésirables.'},
+    'Send message': {zh:'提交留言',fr:'Envoyer le message'},
+    'Load more messages': {zh:'查看更多留言',fr:'Afficher plus de messages'},
+    'Loading messages…': {zh:'正在加载留言……',fr:'Chargement des messages…'},
+    'No messages yet.': {zh:'暂时还没有留言。',fr:'Aucun message pour le moment.'},
+    'Guestbook messages could not load. Please retry.': {zh:'留言加载失败，请重试。',fr:'Impossible de charger les messages. Réessayez.'},
+    'Enter a name and a message.': {zh:'请输入昵称和留言内容。',fr:'Saisissez un nom et un message.'},
+    'Sending message…': {zh:'正在提交留言……',fr:'Envoi du message…'},
+    'Thank you. Your message was received and is awaiting review.': {zh:'谢谢你的留言！已收到，审核通过后会公开。',fr:'Merci ! Votre message a été reçu et sera publié après vérification.'},
+    'Could not confirm your submission. It may have been received; please wait before retrying.': {zh:'无法确认留言是否提交成功；可能已经收到，请稍后再试。',fr:'Impossible de confirmer l’envoi. Le message a peut-être été reçu ; attendez avant de réessayer.'},
+    'Name must contain 1 to 40 characters and no control characters.': {zh:'昵称需为 1 至 40 个字符，且不能包含控制字符。',fr:'Le nom doit contenir 1 à 40 caractères, sans caractères de contrôle.'},
+    'Message must contain 1 to 500 characters.': {zh:'留言内容需为 1 至 500 个字符。',fr:'Le message doit contenir 1 à 500 caractères.'},
+    'Guestbook submission is unavailable. Please try again later.': {zh:'暂时无法提交留言，请稍后重试。',fr:'L’envoi est momentanément indisponible. Réessayez plus tard.'},
+    'Too many guestbook submissions. Please try again in 10 minutes.': {zh:'留言提交过于频繁，请 10 分钟后再试。',fr:'Trop de messages envoyés. Réessayez dans 10 minutes.'},
+    'The guestbook review queue is full. Please try again later.': {zh:'待审核留言已满，请稍后再试。',fr:'La file de vérification est pleine. Réessayez plus tard.'},
+    'Review messages before publication. Guestbook backups are separate from photo backups and include private pending messages.': {zh:'留言须审核后才会公开。留言备份独立于照片备份，包含未公开的待审核留言。',fr:'Vérifiez les messages avant publication. Les sauvegardes du livre d’or sont séparées des photos et contiennent les messages en attente.'},
+    'Pending': {zh:'待审核',fr:'En attente'},
+    'Refresh messages': {zh:'刷新留言',fr:'Actualiser les messages'},
+    'No messages in this list.': {zh:'此列表暂无留言。',fr:'Aucun message dans cette liste.'},
+    'Approve': {zh:'通过审核',fr:'Approuver'},
+    'Delete message': {zh:'删除留言',fr:'Supprimer le message'},
+    'Permanently delete this guestbook message?': {zh:'确定永久删除这条留言吗？',fr:'Supprimer définitivement ce message ?'},
+    'Working…': {zh:'正在处理……',fr:'Traitement…'},
+    'Message approved.': {zh:'留言已通过审核并公开。',fr:'Le message est approuvé et publié.'},
+    'Message deleted.': {zh:'留言已删除。',fr:'Le message a été supprimé.'},
+    'Could not confirm the action. Refresh the guestbook before retrying.': {zh:'无法确认操作结果，请先刷新留言列表再重试。',fr:'Impossible de confirmer l’action. Actualisez les messages avant de réessayer.'},
+    'Database update required: run the guestbook migration before using this feature.': {zh:'需要先运行留言板数据库迁移，才能使用此功能。',fr:'Exécutez la migration du livre d’or avant d’utiliser cette fonction.'},
+    'Guestbook backup': {zh:'留言备份',fr:'Sauvegarde du livre d’or'},
+    'Download guestbook backup': {zh:'下载留言备份',fr:'Télécharger la sauvegarde du livre d’or'},
+    'Guestbook backup file': {zh:'留言备份文件',fr:'Fichier de sauvegarde du livre d’or'},
+    'Restore missing messages': {zh:'恢复缺失留言',fr:'Restaurer les messages manquants'},
+    'Backup ready: {count} messages. Existing messages stay unchanged; restored messages await review.': {zh:'备份已检查：{count} 条留言。现有留言不变，恢复的留言需重新审核。',fr:'Sauvegarde vérifiée : {count} messages. Les messages existants restent inchangés ; les messages restaurés attendent vérification.'},
+    'Preparing guestbook backup…': {zh:'正在准备留言备份……',fr:'Préparation de la sauvegarde…'},
+    'Guestbook changed during backup. Please retry.': {zh:'备份过程中留言发生变化，请重试。',fr:'Les messages ont changé pendant la sauvegarde. Réessayez.'},
+    'Guestbook backup exceeds the 32 MiB browser limit.': {zh:'留言备份超过浏览器 32 MiB 限制，请使用数据库导出。',fr:'La sauvegarde dépasse la limite de 32 MiB du navigateur. Utilisez un export de base de données.'},
+    'Guestbook backup download requested. Check your downloads and keep it private.': {zh:'已请求下载留言备份。请检查下载文件并妥善保密。',fr:'Le téléchargement a été demandé. Vérifiez le fichier et gardez-le privé.'},
+    'Guestbook backup failed. No backup was downloaded.': {zh:'留言备份失败，未下载任何备份。',fr:'Échec de la sauvegarde. Aucun fichier n’a été téléchargé.'},
+    'Checking guestbook backup…': {zh:'正在检查留言备份……',fr:'Vérification de la sauvegarde…'},
+    'Guestbook backup checked. No messages have been changed.': {zh:'留言备份已检查，尚未修改任何留言。',fr:'Sauvegarde vérifiée. Aucun message n’a été modifié.'},
+    'This is not a guestbook backup from this project.': {zh:'这不是来自当前项目的留言备份。',fr:'Ce fichier n’est pas une sauvegarde du livre d’or de ce projet.'},
+    'The guestbook backup contains an invalid or duplicate message.': {zh:'留言备份包含无效或重复的留言。',fr:'La sauvegarde contient un message invalide ou en double.'},
+    'Guestbook backup could not be read. No messages have been changed.': {zh:'无法读取留言备份，尚未修改任何留言。',fr:'Impossible de lire la sauvegarde. Aucun message n’a été modifié.'},
+    'Restore missing guestbook messages as pending? Existing messages will not be changed.': {zh:'将缺失的留言恢复为待审核状态？现有留言不会改变。',fr:'Restaurer les messages manquants en attente de vérification ? Les messages existants resteront inchangés.'},
+    'Restoring guestbook messages…': {zh:'正在恢复留言……',fr:'Restauration des messages…'},
+    'Restored {restored} messages; skipped {skipped} existing messages. Restored messages await review.': {zh:'已恢复 {restored} 条，跳过 {skipped} 条现有留言。恢复的留言需重新审核。',fr:'{restored} messages restaurés ; {skipped} messages existants ignorés. Les messages restaurés attendent vérification.'},
+    'Restore stopped after {restored} confirmed messages. Some changes may have succeeded; retry the same backup to skip existing messages.': {zh:'恢复中止，已确认恢复 {restored} 条。其他操作可能已成功；可重试同一备份，现有留言会被跳过。',fr:'Restauration interrompue après {restored} messages confirmés. Certaines opérations ont pu réussir ; réessayez la même sauvegarde pour ignorer les messages existants.'},
     'Administration': {zh:'照片管理',fr:'Administration'},
     'You are offline. Reconnect before saving changes.': {zh:'当前离线，请恢复网络后再保存修改。',fr:'Vous êtes hors ligne. Reconnectez-vous avant d’enregistrer les modifications.'},
     'Copy WeChat ID': {zh:'复制微信号',fr:'Copier l’identifiant WeChat'},
@@ -395,7 +448,7 @@
     while (walker.nextNode()) nodes.push(walker.currentNode);
     for (const node of nodes) {
       const parent = node.parentElement;
-      if (!parent || parent.closest('.photo-card,.photo-caption,.photo-meta,.tags,.tag-option,.detail-info h2,.detail-info>p:not(.source-label),.admin-item h3,.admin-location,.map-marker,.map-place-name')) continue;
+      if (!parent || parent.closest('.photo-card,.photo-caption,.photo-meta,.tags,.tag-option,.detail-info h2,.detail-info>p:not(.source-label),.admin-item h3,.admin-location,.map-marker,.map-place-name,.guestbook-entry')) continue;
       if (!sourceTexts.has(node)) sourceTexts.set(node,node.nodeValue);
       const original = sourceTexts.get(node);
       const leading = original.match(/^\s*/)?.[0] || '';

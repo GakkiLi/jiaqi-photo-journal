@@ -26,7 +26,7 @@
       const {PGlite}=await import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.3.14/dist/index.js');
       database=new PGlite();
       await database.waitReady;
-      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql','database/migrations/supabase-backup-restore.sql'].map(async filename=>{
+      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql','database/migrations/supabase-backup-restore.sql','database/migrations/supabase-guestbook.sql'].map(async filename=>{
         const response=await fetch(new URL('../'+filename,location.href),{cache:'no-store'});
         if (!response.ok) throw new Error('Cannot read '+filename);
         return response.text();
@@ -304,6 +304,125 @@
         await database.exec('reset role; set role anon;');
         await reject(()=>database.query('select public.portfolio_restore_backup()'),'permission denied');
         await administrator();
+      });
+      const guestbookPage=async(published=null,before=null,limit=11)=>(await database.query(
+        'select * from public.portfolio_guestbook_page($1,$2::timestamptz,$3::uuid,$4)',
+        [published,before?.created_at || null,before?.id || null,limit]
+      )).rows;
+      const guestbookSubmit=(name,message)=>database.query(
+        'select public.portfolio_submit_guestbook($1,$2) as result',[name,message]);
+      const anonymous=async(address='192.0.2.1')=>{
+        await database.exec("reset role; set role anon; select set_config('request.jwt.claim.sub','',false);");
+        await database.query("select set_config('request.headers',$1,false)",[JSON.stringify({'x-forwarded-for':address})]);
+      };
+      await check('Guestbook submissions remain private until administrator approval',async()=>{
+        await anonymous();
+        await guestbookSubmit('Visitor','A private message');
+        assert((await guestbookPage()).length===0 && (await guestbookPage(null)).length===0,
+          'An anonymous reader saw a pending message.');
+        await reject(()=>database.query("insert into public.portfolio_guestbook(display_name,message,published) values ('X','Y',true)"),'permission denied');
+        await reject(()=>database.query('select public.portfolio_moderate_guestbook(null,$1)',['approve']),'permission denied');
+        await reject(()=>database.query('select * from portfolio_guestbook_private.rate_limits'),'permission denied');
+        await administrator();
+        const pending=await guestbookPage(false);
+        assert(pending.length===1 && !pending[0].published && !pending[0].approved_at,'Submission was not a private pending message.');
+        await database.query('select public.portfolio_moderate_guestbook($1,$2)',[pending[0].id,'approve']);
+        await anonymous();
+        const visible=await guestbookPage();
+        assert(visible.length===1 && visible[0].published && visible[0].approved_at,'Approved message was not public.');
+        await guestbookSubmit('Another visitor','Another private message');
+        await database.exec("reset role; set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000099',false);");
+        const nonAdminVisible=await guestbookPage(null);
+        assert(nonAdminVisible.length===1 && nonAdminVisible.every(entry=>entry.published),
+          'A non-administrator could read pending messages.');
+        await reject(()=>database.query("update public.portfolio_guestbook set published=true"),'permission denied');
+        await reject(()=>database.query('delete from public.portfolio_guestbook'),'permission denied');
+        await reject(()=>database.query('select public.portfolio_moderate_guestbook($1,$2)',[pending[0].id,'delete']),'Administrator sign in');
+        await reject(()=>database.query('select public.portfolio_guestbook_revision()'),'Administrator sign in');
+        await administrator();
+        const remainingPending=await guestbookPage(false);
+        assert(remainingPending.length===1,'The second submission was not pending.');
+        await database.query('select public.portfolio_moderate_guestbook($1,$2)',[remainingPending[0].id,'delete']);
+      });
+      await check('Guestbook validates input and limits each network source',async()=>{
+        await anonymous('192.0.2.2');
+        await reject(()=>guestbookSubmit('   ','hello'),'Name must contain');
+        await reject(()=>guestbookSubmit('visitor',' \n\t '),'Message must contain');
+        await reject(()=>guestbookSubmit('X'.repeat(41),'hello'),'Name must contain');
+        await reject(()=>guestbookSubmit('visitor','X'.repeat(501)),'Message must contain');
+        await database.query("select set_config('request.headers',$1,false)",['{}']);
+        await reject(()=>guestbookSubmit('visitor','hello'),'submission is unavailable');
+        await database.query("select set_config('request.headers',$1,false)",[JSON.stringify({'x-forwarded-for':'not-an-address'})]);
+        await reject(()=>guestbookSubmit('visitor','hello'),'submission is unavailable');
+        await anonymous('192.0.2.2');
+        for (let count=0;count<3;count++) await guestbookSubmit('visitor','hello');
+        await reject(()=>guestbookSubmit('visitor','hello'),'Too many guestbook submissions');
+        await anonymous('192.0.2.3');
+        await guestbookSubmit('another visitor','hello');
+        await administrator();
+        const records=await guestbookPage(null);
+        assert(records.length===5,'Rejected submissions changed the guestbook.');
+      });
+      await check('Guestbook pagination is stable at identical submission timestamps',async()=>{
+        await database.exec('reset role');
+        await database.exec(`insert into public.portfolio_guestbook(id,display_name,message,created_at,published,approved_at)
+          select ('00000000-0000-0000-0000-' || lpad(number::text,12,'0'))::uuid,
+            'Page visitor','Page message','2026-01-01T00:00:00Z'::timestamptz,true,now()
+          from generate_series(1,12) number;`);
+        await anonymous();
+        const first=await guestbookPage(true,null,10);
+        const second=await guestbookPage(true,first.at(-1),10);
+        const ids=[...first,...second].map(entry=>entry.id);
+        assert(ids.length===13 && new Set(ids).size===13,'Pagination skipped or duplicated messages.');
+        await reject(()=>guestbookPage(true,null,102),'Invalid guestbook page');
+        await reject(()=>database.query('select * from public.portfolio_guestbook_page(true,now(),null,10)'),'Invalid guestbook page');
+        await administrator();
+      });
+      await check('Guestbook restore is private, idempotent and rolls back invalid batches',async()=>{
+        const before=(await database.query('select public.portfolio_guestbook_revision() as revision')).rows[0].revision;
+        const existing=(await guestbookPage(true))[0];
+        const restored={id:'00000000-0000-4000-8000-000000000999',display_name:'Restored',
+          message:'Restored message',created_at:'2026-02-01T12:00:00Z',published:true};
+        const batch=[{...existing,message:'Must not overwrite'},restored];
+        const restore=async entries=>(await database.query(
+          'select public.portfolio_restore_guestbook($1::jsonb) as result',[JSON.stringify(entries)]
+        )).rows[0].result;
+        const result=await restore(batch);
+        assert(result.restored===1 && result.skipped===1,'Restore did not skip the existing entry.');
+        const after=await guestbookPage(null);
+        assert(after.find(entry=>entry.id===existing.id).message===existing.message &&
+          after.find(entry=>entry.id===restored.id).published===false,'Restore overwrote or publicly exposed an entry.');
+        const repeat=await restore(batch);
+        assert(repeat.restored===0 && repeat.skipped===2,'Repeating the restore was not idempotent.');
+        const invalidId='00000000-0000-4000-8000-000000000998';
+        await reject(()=>restore([{...restored,id:invalidId},{...restored,id:'invalid'}]),'Invalid guestbook backup identifier');
+        assert(!(await guestbookPage(null)).some(entry=>entry.id===invalidId),'An invalid restore batch partially committed.');
+        const revision=(await database.query('select public.portfolio_guestbook_revision() as revision')).rows[0].revision;
+        assert(revision!==before,'Guestbook changes did not advance the backup revision.');
+        await anonymous();
+        await reject(()=>database.query('select public.portfolio_restore_guestbook($1::jsonb)',['[]']),'permission denied');
+        await administrator();
+      });
+      await check('Guestbook review queue has a bounded capacity',async()=>{
+        await database.exec('reset role');
+        await database.exec(`delete from public.portfolio_guestbook;
+          insert into public.portfolio_guestbook(display_name,message)
+          select 'Queue visitor','Pending message' from generate_series(1,500);`);
+        await anonymous('192.0.2.4');
+        await reject(()=>guestbookSubmit('visitor','hello'),'review queue is full');
+        await administrator();
+        const pending=await guestbookPage(false);
+        await database.query('select public.portfolio_moderate_guestbook($1,$2)',[pending[0].id,'delete']);
+        await anonymous('192.0.2.4');
+        await guestbookSubmit('visitor','hello');
+        await administrator();
+      });
+      await check('Repeating the guestbook migration preserves records and moderation state',async()=>{
+        const before=JSON.stringify(await guestbookPage(null));
+        await database.exec('reset role');
+        await database.exec(sources[7]);
+        await administrator();
+        assert(JSON.stringify(await guestbookPage(null))===before,'Repeating the migration changed guestbook records.');
       });
       status.textContent=`${passed}/${passed} database checks passed`;
       status.dataset.result='pass';

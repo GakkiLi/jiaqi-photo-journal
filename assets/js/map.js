@@ -422,7 +422,7 @@
     }
     flatCanvas.hidden=true;
     globeCanvas.hidden=false;
-    const {mountGlobe,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js?v=moon-detail-2',document.baseURI));
+    const {mountGlobe,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js?v=moon-rim-1',document.baseURI));
     const moonAlbedo=await loadMoonAlbedo();
     if (currentRender!==renderId || !svg.isConnected) return;
     const controls=mapWrap.querySelector('.map-controls');
