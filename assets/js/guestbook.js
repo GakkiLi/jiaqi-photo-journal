@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 globalThis.siteGuestbook = (() => {
   const pageSize=10;
   const backupPageSize=100;
@@ -14,7 +15,8 @@ globalThis.siteGuestbook = (() => {
     'The guestbook review queue is full. Please try again later.'
   ]);
   const publicState={
-    entries:[],cursor:null,more:false,started:false,loading:false,loaded:false,error:'',generation:0,
+    entries:[],cursor:null,more:false,started:false,loading:false,refreshing:false,loaded:false,error:'',
+    refreshFailed:false,generation:0,
     name:'',message:'',submitting:false,submissionStatus:''
   };
   let externalBusy=false;
@@ -87,10 +89,10 @@ globalThis.siteGuestbook = (() => {
       (publicState.loaded && !publicState.entries.length?'No messages yet.':''));
     const more=section.querySelector('[data-guestbook-more]');
     more.hidden=!publicState.more || Boolean(publicState.error);
-    more.disabled=publicState.loading;
+    more.disabled=publicState.loading || publicState.refreshing;
     const retry=section.querySelector('[data-guestbook-retry]');
     retry.hidden=!publicState.error;
-    retry.disabled=publicState.loading;
+    retry.disabled=publicState.loading || publicState.refreshing;
     const form=section.querySelector('form');
     form.querySelector('button').disabled=publicState.submitting || !publicState.loaded;
     form.querySelectorAll('input,textarea').forEach(input=>{input.disabled=publicState.submitting;});
@@ -98,7 +100,7 @@ globalThis.siteGuestbook = (() => {
   }
 
   async function loadPublic(reset=false) {
-    if (publicState.loading) return;
+    if (publicState.loading || publicState.refreshing) return;
     if (reset) {
       publicState.entries=[];
       publicState.cursor=null;
@@ -108,6 +110,7 @@ globalThis.siteGuestbook = (() => {
     publicState.started=true;
     publicState.loading=true;
     publicState.error='';
+    publicState.refreshFailed=false;
     const generation=publicState.generation;
     renderPublic();
     try {
@@ -125,6 +128,36 @@ globalThis.siteGuestbook = (() => {
     } finally {
       if (generation===publicState.generation) {
         publicState.loading=false;
+        renderPublic();
+      }
+    }
+  }
+
+  async function refreshPublic() {
+    if (!publicState.loaded || publicState.loading || publicState.refreshing) return;
+    publicState.refreshing=true;
+    const generation=++publicState.generation;
+    renderPublic();
+    try {
+      const page=await cloud.guestbook.publicPage();
+      if (generation!==publicState.generation) return;
+      const older=publicState.entries.slice(pageSize);
+      const merged=new Map(older.map(entry=>[entry.id,entry]));
+      page.slice(0,pageSize).forEach(entry=>merged.set(entry.id,entry));
+      publicState.entries=[...merged.values()].sort((first,second)=>
+        second.created_at.localeCompare(first.created_at) || second.id.localeCompare(first.id));
+      publicState.cursor=publicState.entries.length?cursorFor(publicState.entries[publicState.entries.length-1]):null;
+      publicState.more=page.length>pageSize || older.length>0;
+      publicState.error='';
+      publicState.refreshFailed=false;
+    } catch (error) {
+      if (generation!==publicState.generation) return;
+      console.error('Guestbook messages could not refresh:',error);
+      publicState.error='Guestbook messages could not load. Please retry.';
+      publicState.refreshFailed=true;
+    } finally {
+      if (generation===publicState.generation) {
+        publicState.refreshing=false;
         renderPublic();
       }
     }
@@ -159,7 +192,7 @@ globalThis.siteGuestbook = (() => {
     }
   }
 
-  function mountPublic(section) {
+  function mountPublic(section,refreshOnMount=false) {
     section.innerHTML=`
       <span class="eyebrow">A NOTE FROM YOU</span>
       <h2 id="guestbook-title">Guestbook</h2>
@@ -189,10 +222,15 @@ globalThis.siteGuestbook = (() => {
     });
     form.addEventListener('submit',event=>{event.preventDefault();submitPublic();});
     section.querySelector('[data-guestbook-more]').addEventListener('click',()=>loadPublic());
-    section.querySelector('[data-guestbook-retry]').addEventListener('click',()=>loadPublic(!publicState.loaded));
+    section.querySelector('[data-guestbook-retry]').addEventListener('click',()=>{
+      if (publicState.refreshFailed) refreshPublic();
+      else loadPublic(!publicState.loaded);
+    });
     siteI18n.apply(section);
     renderPublic();
-    if (!publicState.started) loadPublic();
+    if (!publicState.started || !publicState.loaded) {
+      if (!publicState.loading) loadPublic(publicState.started);
+    } else if (refreshOnMount) refreshPublic();
   }
 
   function invalidatePublic() {
@@ -203,7 +241,9 @@ globalThis.siteGuestbook = (() => {
     publicState.loaded=false;
     publicState.started=false;
     publicState.loading=false;
+    publicState.refreshing=false;
     publicState.error='';
+    publicState.refreshFailed=false;
   }
 
   function renderAdmin() {

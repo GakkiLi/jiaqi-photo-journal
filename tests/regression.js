@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 (() => {
   const script = document.currentScript;
   if (script?.dataset.fixture) {
@@ -17,6 +18,14 @@
       disconnect() {}
     };
     state.holdPublicRead=Boolean(options.holdPublicRead);
+    state.pendingPublicReads=[];
+    if (options.capturePublicRefreshTimer) {
+      const nativeSetInterval=globalThis.setInterval.bind(globalThis);
+      globalThis.setInterval=(callback,delay,...args)=>{
+        if (delay===180000) state.triggerPublicRefresh=()=>callback(...args);
+        return nativeSetInterval(callback,delay,...args);
+      };
+    }
     globalThis.regressionState = state;
     const nativeMatchMedia=globalThis.matchMedia.bind(globalThis);
     globalThis.matchMedia=query=>query==='(display-mode: standalone)'?
@@ -283,8 +292,23 @@
           throw new Error('Real cloud operations are forbidden in regression tests.');
         }
         state.reads++;
+        const shouldFail=state.failPublicRead || state.reads <= (options.failures || 0);
+        if (state.holdConcurrentPublicReads) {
+          const pending={fail:shouldFail,release:null};
+          await new Promise(resolve=>{
+            pending.release=resolve;
+            state.pendingPublicReads.push(pending);
+          });
+          if (pending.fail) {
+            state.failedPublicReads=(state.failedPublicReads || 0)+1;
+            return Response.json({message:'Fixture outage'},{status:503});
+          }
+        }
         if (state.holdPublicRead) await new Promise(resolve=>{state.releasePublicRead=resolve;});
-        if (state.reads <= (options.failures || 0)) return Response.json({message:'Fixture outage'},{status:503});
+        if (shouldFail) {
+          state.failedPublicReads=(state.failedPublicReads || 0)+1;
+          return Response.json({message:'Fixture outage'},{status:503});
+        }
         if (options.missingCountryColumn && url.searchParams.get('select')?.includes('location_country_code')) {
           return Response.json({code:'42703',message:'column portfolio_photos.location_country_code does not exist'},{status:400});
         }
@@ -495,6 +519,20 @@
       await new Promise(resolve=>setTimeout(resolve,30));
     }
   };
+  async function refreshOnline(view,document,state) {
+    const status=document.querySelector('#cloud-status');
+    let updated=false;
+    const observer=new view.MutationObserver(()=>{updated=true;});
+    observer.observe(status,{childList:true});
+    try {
+      const previous=state.reads;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.reads>previous && updated && status.textContent==='' &&
+        !status.hasAttribute('data-loading'),'completed online refresh');
+    } finally {
+      observer.disconnect();
+    }
+  }
   async function fixture(options,check) {
     const response = await fetch(new URL(`index.html?regression=${Date.now()}`,root),{cache:'no-store'});
     if (!response.ok) throw new Error('Serve the project root over HTTP before running checks.');
@@ -743,7 +781,7 @@
       view.location.hash=brand.getAttribute('href');
       await waitFor(()=>document.title==='About · Jiaqi LI','confirmed About navigation');
     })],
-    ['Public loading status does not shift the page',()=>fixture({holdPublicRead:true},async({view,document,state})=>{
+    ['Public refresh initial loading status does not shift the page',()=>fixture({holdPublicRead:true},async({view,document,state})=>{
       await waitFor(()=>state.releasePublicRead,'held public refresh');
       const status=document.querySelector('#cloud-status');
       assert(status.hasAttribute('data-loading'),'Public refresh did not mark its loading status.');
@@ -751,6 +789,101 @@
       state.holdPublicRead=false;
       state.releasePublicRead();
       await waitFor(()=>status.textContent==='' && !status.hasAttribute('data-loading'),'completed public refresh');
+    })],
+    ['Public refresh automatic triggers stay silent and update photographs',()=>fixture({capturePublicRefreshTimer:true},async({view,document,state})=>{
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]') &&
+        document.querySelector('#cloud-status').textContent==='','initial public load');
+      Object.defineProperty(document,'hidden',{value:false,configurable:true});
+      const status=document.querySelector('#cloud-status');
+      const triggers=[
+        ()=>state.triggerPublicRefresh(),
+        ()=>document.dispatchEvent(new view.Event('visibilitychange')),
+        ()=>view.dispatchEvent(new view.Event('online'))
+      ];
+      assert(typeof state.triggerPublicRefresh==='function','Periodic public refresh was not scheduled.');
+      for (let index=0;index<triggers.length;index++) {
+        const title=`Refreshed photo ${index}`;
+        state.records[0].title=title;
+        state.holdPublicRead=true;
+        delete state.releasePublicRead;
+        const previous=state.reads;
+        triggers[index]();
+        await waitFor(()=>state.reads>previous && state.releasePublicRead,'held automatic public refresh');
+        assert(status.textContent==='' && !status.hasAttribute('data-loading'),
+          'Automatic refresh displayed a loading status.');
+        assert(document.querySelector('[data-photo="test-first"]'),'Automatic refresh hid the existing photograph.');
+        state.holdPublicRead=false;
+        state.releasePublicRead();
+        await waitFor(()=>document.querySelector('[data-photo="test-first"]')?.getAttribute('aria-label')===`View photograph: ${title}`,
+          'automatically refreshed photograph');
+        assert(status.textContent==='' && !status.hasAttribute('data-loading'),
+          'Successful automatic refresh left a status message.');
+      }
+    })],
+    ['Public refresh reports automatic failures and preserves retry feedback',()=>fixture({},async({view,document,state})=>{
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]') &&
+        document.querySelector('#cloud-status').textContent==='','initial public load');
+      const status=document.querySelector('#cloud-status');
+      state.failPublicRead=true;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>status.querySelector('button'),'automatic refresh failure');
+      assert(status.textContent.includes('Fixture outage') && !status.hasAttribute('data-loading'),
+        'Automatic refresh failure was not reported.');
+      assert(document.querySelector('[data-photo="test-first"]'),'Automatic refresh failure hid existing photographs.');
+
+      state.failPublicRead=false;
+      state.holdPublicRead=true;
+      delete state.releasePublicRead;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.releasePublicRead,'held automatic recovery');
+      assert(status.textContent.includes('Fixture outage') && status.querySelector('button') &&
+        !status.hasAttribute('data-loading'),'Automatic recovery hid the previous error while loading.');
+      state.holdPublicRead=false;
+      state.releasePublicRead();
+      await waitFor(()=>status.textContent==='' && !status.hasAttribute('data-loading'),'automatic recovery');
+
+      state.failPublicRead=true;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>status.querySelector('button'),'second automatic refresh failure');
+      state.failPublicRead=false;
+      state.holdPublicRead=true;
+      delete state.releasePublicRead;
+      status.querySelector('button').click();
+      await waitFor(()=>state.releasePublicRead,'held manual retry');
+      assert(status.hasAttribute('data-loading') && status.textContent.includes('Loading published photographs'),
+        'Manual retry did not show loading feedback.');
+      state.holdPublicRead=false;
+      state.releasePublicRead();
+      await waitFor(()=>status.textContent==='' && !status.hasAttribute('data-loading'),'manual retry completion');
+    })],
+    ['Older public refresh failures cannot overwrite newer refresh success',()=>fixture({},async({view,document,state})=>{
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]') &&
+        document.querySelector('#cloud-status').textContent==='','initial public load');
+      const status=document.querySelector('#cloud-status');
+      state.holdConcurrentPublicReads=true;
+      state.failPublicRead=true;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.pendingPublicReads.length===1,'older held public refresh');
+
+      state.failPublicRead=false;
+      state.records[0].title='Newest successful refresh';
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.pendingPublicReads.length===2,'newer held public refresh');
+
+      state.pendingPublicReads[1].release();
+      await waitFor(()=>document.querySelector('.photo-meta h3')?.textContent==='Newest successful refresh',
+        'newer public refresh success');
+      assert(status.textContent==='' && !status.hasAttribute('data-loading'),
+        'Successful refresh left a loading or error status.');
+
+      const failures=state.failedPublicReads || 0;
+      state.pendingPublicReads[0].release();
+      await waitFor(()=>state.failedPublicReads>failures,'older public refresh failure');
+      await new Promise(resolve=>setTimeout(resolve,0));
+      assert(status.textContent==='' && !status.hasAttribute('data-loading'),
+        'An older failure overwrote the latest successful refresh.');
+      assert(document.querySelector('[data-photo="test-first"]'),'A stale failed request hid the latest photographs.');
     })],
     ['Unsaved forms survive language changes and cancelled navigation',()=>fixture({admin:true},async({view,document,state})=>{
       view.location.hash='/admin';
@@ -832,9 +965,7 @@
       assert(title.value==='Unsaved Metadata Remains','Restoring the image discarded unrelated unsaved metadata.');
       const cloudPhoto=state.records.find(record=>record.id==='test-second');
       Object.assign(cloudPhoto,{bundled_filename:null,storage_path:'00000000-0000-0000-0000-000000000022.jpg'});
-      const previousReads=state.reads;
-      view.dispatchEvent(new view.Event('online'));
-      await waitFor(()=>state.reads>previousReads && document.querySelector('#cloud-status').textContent==='','refreshed cloud original');
+      await refreshOnline(view,document,state);
       document.querySelector('[data-edit-id="test-second"]').click();
       const cloudEditor=document.querySelector('[data-image-editor]');
       cloudEditor.open=true;
@@ -919,9 +1050,7 @@
       state.records[0].title='Saved in another window';
       state.records[0].published=false;
       state.records[0].edit_version=2;
-      const previous=state.reads;
-      view.dispatchEvent(new view.Event('online'));
-      await waitFor(()=>state.reads>previous && document.querySelector('#cloud-status').textContent==='');
+      await refreshOnline(view,document,state);
       assert(document.querySelector('[name="expected_edit_version"]').value==='1','Background reads changed the editor version.');
       document.querySelector('#cloud-edit').requestSubmit();
       await waitFor(()=>document.querySelector('#admin-message').textContent.includes('another session'));
@@ -1126,9 +1255,7 @@
       document.querySelector('#cloud-status button').click();
       await waitFor(()=>document.querySelectorAll('[data-photo]').length===2);
       assert(!document.querySelector('[data-photo="test-draft"]'),'A draft was exposed.');
-      const previous=state.reads;
-      view.dispatchEvent(new view.Event('online'));
-      await waitFor(()=>state.reads>previous && document.querySelector('#cloud-status').textContent==='');
+      await refreshOnline(view,document,state);
     })],
     ['Admin read failure does not hide public photos',()=>fixture({admin:true,adminFailure:true},async({document})=>{
       await waitFor(()=>document.querySelectorAll('[data-photo]').length===2);
@@ -1219,9 +1346,7 @@
       document.querySelector('[data-map-zoom="in"]').click();
       const svg=document.querySelector('#world-map');
       const bounds=svg.getAttribute('viewBox');
-      const previous=state.reads;
-      view.dispatchEvent(new view.Event('online'));
-      await waitFor(()=>state.reads>previous && document.querySelector('#cloud-status').textContent==='');
+      await refreshOnline(view,document,state);
       assert(document.querySelector('#world-map')===svg,'Refresh recreated the map.');
       assert(svg.getAttribute('viewBox')===bounds,'Refresh reset the map zoom.');
     })],
@@ -1277,8 +1402,8 @@
       document.querySelector('[data-step="1"]').click();
       assert(document.querySelector('.detail-info h2').textContent==='Second photo','Home viewer did not use carousel order.');
       state.records[0].title='Updated first photo';
-      view.dispatchEvent(new view.Event('online'));
-      await waitFor(()=>document.querySelector('#cloud-status').textContent==='' && document.querySelector('#photo-dialog').dataset.sequence==='carousel','refreshed home viewer');
+      await refreshOnline(view,document,state);
+      assert(document.querySelector('#photo-dialog').dataset.sequence==='carousel','Refresh changed the home viewer sequence.');
       assert(document.querySelector('.detail-info h2').textContent==='Second photo','Refresh changed the open photograph.');
       document.querySelector('#photo-dialog').dispatchEvent(new view.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
       assert(!document.querySelector('#photo-dialog').open,'Escape did not close the home viewer.');
@@ -1308,9 +1433,7 @@
       await waitFor(()=>view.innerWidth===1280,'restored weekly update viewport');
       dialog.querySelector('[data-weekly-update-close]').click();
       assert(!dialog.open,'The close button did not dismiss the weekly update.');
-      const reads=state.reads;
-      view.dispatchEvent(new view.Event('online'));
-      await waitFor(()=>state.reads>reads && document.querySelector('#cloud-status').textContent==='','weekly update repeat visit');
+      await refreshOnline(view,document,state);
       assert(!dialog.open,'The update appeared again after being dismissed this week.');
       document.querySelector('[data-weekly-update]').click();
       assert(dialog.open,'The weekly update entry did not reopen the update.');
@@ -1878,9 +2001,7 @@
       document.querySelector('[data-map-zoom="in"]').click();
       const svg=document.querySelector('#world-map');
       const bounds=svg.getAttribute('viewBox');
-      const previous=state.reads;
-      view.dispatchEvent(new view.Event('online'));
-      await waitFor(()=>state.reads>previous && document.querySelector('#cloud-status').textContent==='','country-list refresh');
+      await refreshOnline(view,document,state);
       assert(document.querySelector('#map-place-list')===list,'Unchanged refresh rebuilt the country list.');
       assert(svg.getAttribute('viewBox')===bounds,'Unchanged country data reset zoom.');
     })],
@@ -1924,10 +2045,8 @@
       assert(!marker.classList.contains('is-linked'),'A touch hover left a sticky highlight.');
       assert(list.getAttribute('href')===href && marker.getAttribute('href')===href,'Highlighting changed exact location links.');
       assert(svg.getAttribute('viewBox')===bounds && view.location.hash==='#/map?globe=0','Highlighting changed map navigation or zoom.');
-      const previous=state.reads;
       enter(list);
-      view.dispatchEvent(new view.Event('online'));
-      await waitFor(()=>state.reads>previous && document.querySelector('#cloud-status').textContent==='');
+      await refreshOnline(view,document,state);
       assert(document.querySelector('.map-place-link')===list && marker.classList.contains('is-linked'),'Unchanged refresh discarded the linked highlight.');
       leave(list);
       const dragStart=new view.Event('dragstart',{bubbles:true,cancelable:true});
@@ -3033,6 +3152,38 @@
       assert(document.querySelector('#guestbook-form').elements.message.value==='Please retain this text' &&
         state.guestbookEntries.filter(entry=>!entry.published).length===3,
         'A failed submission erased the draft or created another message.');
+    })],
+    ['Guestbook refreshes on returning to About without losing the draft or loaded pages',()=>fixture({guestbook:true},async({view,document,state})=>{
+      view.location.hash='/about';
+      await waitFor(()=>document.querySelectorAll('[data-guestbook-list] .guestbook-entry').length===10,
+        'initial public guestbook page');
+      const form=document.querySelector('#guestbook-form');
+      form.elements.name.value='Returning visitor';
+      form.elements.message.value='Keep this draft';
+      form.elements.message.dispatchEvent(new view.Event('input',{bubbles:true}));
+
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('#photo-grid'),'leave About');
+      state.guestbookEntries.push({
+        id:'00000000-0000-4000-8000-000000000250',
+        display_name:'Newly approved',message:'Visible after returning',
+        created_at:new Date(Date.now()+60000).toISOString(),
+        published:true,approved_at:new Date().toISOString()
+      });
+      view.location.hash='/about';
+      await waitFor(()=>document.querySelector('[data-guestbook-list] .guestbook-entry strong')?.textContent==='Newly approved',
+        'refreshed public guestbook');
+      assert(document.querySelectorAll('[data-guestbook-list] .guestbook-entry').length===10,
+        'Returning refreshed more than the first page.');
+      assert(document.querySelector('#guestbook-form').elements.name.value==='Returning visitor' &&
+        document.querySelector('#guestbook-form').elements.message.value==='Keep this draft',
+        'Returning to About discarded the visitor draft.');
+      document.querySelector('[data-guestbook-more]').click();
+      await waitFor(()=>document.querySelectorAll('[data-guestbook-list] .guestbook-entry').length===13,
+        'remaining public guestbook page');
+      const entries=[...document.querySelectorAll('[data-guestbook-list] .guestbook-entry strong')].map(entry=>entry.textContent);
+      assert(entries.length===new Set(entries).size && entries.includes('Visitor 1'),
+        'Refreshing duplicated entries or skipped the remaining older messages.');
     })],
     ['Guestbook administrators approve and delete messages without discarding photo edits',()=>fixture({guestbook:true,admin:true,mutable:true},async({view,document,state})=>{
       view.location.hash='/admin';

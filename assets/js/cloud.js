@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 const cloud = (() => {
   const projectURL = 'https://ejvwbttrqakzgzjshlqq.supabase.co';
   const publicKey = 'sb_publishable_issq46V57uqVqUTAxMbiKw_D3keQ7so';
@@ -54,7 +55,7 @@ const cloud = (() => {
       button.type = 'button';
       button.className = 'button button-outline';
       button.textContent = siteI18n.t('Retry');
-      button.addEventListener('click',()=>recover());
+      button.addEventListener('click',()=>recover(true));
       target.append(' ',button);
     }
   }
@@ -238,7 +239,13 @@ const cloud = (() => {
   }
   async function refresh(includeAdmin = false) {
     const version = ++loadVersion;
-    const published = decoratePhotos(await rows(null));
+    let published;
+    try {
+      published = decoratePhotos(await rows(null));
+    } catch (error) {
+      if (version !== loadVersion) return;
+      throw error;
+    }
     if (version !== loadVersion) return;
     const metadata = records=>JSON.stringify(records.map(({url,thumbnail_url,display_url,...photo})=>photo));
     const changed = metadata(publicRows)!==metadata(published);
@@ -252,16 +259,22 @@ const cloud = (() => {
     }
     if (includeAdmin && isAdmin()) {
       const administrator = user.id;
-      const managed = decoratePhotos(await rows(client,true));
+      let managed;
+      try {
+        managed = decoratePhotos(await rows(client,true));
+      } catch (error) {
+        if (version !== loadVersion) return;
+        throw error;
+      }
       if (version === loadVersion && user?.id === administrator) {
         adminRows = managed;
         if (managed.some(photo=>photo.image_error)) status(siteI18n.t('Some images are unavailable. Other photographs are still accessible.'),true);
       }
     }
   }
-  async function recover() {
+  async function recover(showLoading = false) {
     if (busy) return;
-    status(siteI18n.t('Loading published photographs...'),false,true);
+    if (showLoading) status(siteI18n.t('Loading published photographs...'),false,true);
     try {
       await refresh(isAdmin());
       if (globalThis.retryCloudPhotoImages) globalThis.retryCloudPhotoImages();
@@ -1175,7 +1188,6 @@ const cloud = (() => {
   async function start() {
     if (started) return;
     started = true;
-    status(siteI18n.t('Loading published photographs...'),false,true);
     setInterval(()=>{
       if (!document.hidden) recover();
     },180000);
@@ -1183,7 +1195,7 @@ const cloud = (() => {
       if (!document.hidden) recover();
     });
     window.addEventListener('online',()=>recover());
-    const published = recover();
+    const published = recover(true);
     try {
       if (!globalThis.supabase) throw new Error('Supabase library could not load. Check your connection and reload.');
       client = supabase.createClient(projectURL,publicKey,{

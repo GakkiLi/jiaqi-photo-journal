@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 const handlers=new Map();
 const state={offline:false,stall:false,requests:[],cacheAccess:0,skip:0,claim:0,aborts:0,timeoutMs:0};
 const nativeListener=self.addEventListener.bind(self);

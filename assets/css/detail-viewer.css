@@ -1,3 +1,4 @@
+/* Author: Jiaqi LI */
 :root .photo-dialog{padding:0;overflow:hidden}
 :root .detail-layout{width:100%;height:min(75dvh,800px);min-height:0;max-height:92dvh;overflow:hidden;grid-template-columns:minmax(0,1fr) 290px}
 :root .detail-image{min-height:0;overflow:hidden}

@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 (() => {
   const storageKey = 'jiaqi-photo-language';
   const translations = {

@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 (() => {
   const root = document.documentElement;
   let theme = 'light';

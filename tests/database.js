@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 (() => {
   const button=document.querySelector('#run-database-tests');
   const status=document.querySelector('#database-status');

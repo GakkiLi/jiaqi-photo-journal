@@ -1,3 +1,4 @@
+-- Author: Jiaqi LI
 -- Existing projects: run once in the Supabase SQL Editor as postgres.
 -- No rows, files, RLS policies, or publishing flags are changed.
 begin;

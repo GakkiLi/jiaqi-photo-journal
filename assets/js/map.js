@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 (() => {
   const topologyURL = new URL('vendor/world-atlas-2.0.2-countries-110m.json',document.baseURI);
   const cachePrefix = 'jiaqi-map-location:';

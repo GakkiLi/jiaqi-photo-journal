@@ -1,3 +1,4 @@
+-- Author: Jiaqi LI
 begin;
 
 alter table public.portfolio_photos

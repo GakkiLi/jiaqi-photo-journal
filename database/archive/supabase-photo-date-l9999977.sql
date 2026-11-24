@@ -1,3 +1,4 @@
+-- Author: Jiaqi LI
 begin;
 
 update public.portfolio_photos

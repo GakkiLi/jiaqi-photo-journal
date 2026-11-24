@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 (() => {
   const excludedSavedPlaceNames=new Set(['Shanghai','Hangzhou','Arashiyama','Osaka','Kyoto','Nice','Compiegne']);
   const translate=text=>globalThis.siteI18n?siteI18n.t(text):text;

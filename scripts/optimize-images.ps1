@@ -1,3 +1,4 @@
+# Author: Jiaqi LI
 param([string]$ImageFolder = (Join-Path (Split-Path $PSScriptRoot -Parent) 'Leica_Photo'))
 
 $ErrorActionPreference = 'Stop'

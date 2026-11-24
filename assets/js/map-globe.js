@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 import * as THREE from '../../vendor/three.module.js';
 
 const width = 1100;

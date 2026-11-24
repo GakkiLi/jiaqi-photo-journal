@@ -1,3 +1,4 @@
+-- Author: Jiaqi LI
 begin;
 
 create or replace function public.portfolio_append_photo_with_tags(

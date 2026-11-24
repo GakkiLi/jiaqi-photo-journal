@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 const $ = (selector, scope = document) => scope.querySelector(selector);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
 const icon = name => `<i data-lucide="${name}" aria-hidden="true"></i>`;
@@ -629,7 +630,7 @@ async function renderSlide(direction = 0) {
     if (request === slideRequest && stage.isConnected) stage.setAttribute('aria-busy','false');
   }
 }
-function render() {
+function render(refreshGuestbook=false) {
   const current = route();
   document.querySelectorAll('[data-nav]').forEach(link => {
     const active = link.dataset.nav === (current.isHome ? 'home' : current.isAbout ? 'about' : current.isMap ? 'map' : 'works');
@@ -670,7 +671,7 @@ function render() {
   icons();
   siteI18n.apply(document);
   if ($('#guestbook')) {
-    if (globalThis.siteGuestbook) siteGuestbook.mountPublic($('#guestbook'));
+    if (globalThis.siteGuestbook) siteGuestbook.mountPublic($('#guestbook'),refreshGuestbook);
     else {
       console.error('Guestbook script could not load.');
       $('#guestbook').removeAttribute('aria-labelledby');
@@ -944,7 +945,7 @@ window.addEventListener('hashchange',() => {
   if ($('#photo-dialog').open) $('#photo-dialog').close();
   if ($('#moon-album').open) $('#moon-album').close();
   window.scrollTo({top:0,behavior:'instant'});
-  render();
+  render(true);
 });
 window.addEventListener('languagechange',()=>{
   if (route().isAdmin) return;

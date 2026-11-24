@@ -1,3 +1,4 @@
+-- Author: Jiaqi LI
 begin;
 
 lock table public.portfolio_photos in share row exclusive mode;

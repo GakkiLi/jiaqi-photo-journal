@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 (() => {
   const standalone=matchMedia('(display-mode: standalone)');
   const isInstalled=()=>standalone.matches || navigator.standalone===true;

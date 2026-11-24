@@ -1,3 +1,4 @@
+// Author: Jiaqi LI
 window.siteBackup = (() => {
   const maxBytes = 512 * 1024 * 1024;
   const maxVolumeBytes = 256 * 1024 * 1024;

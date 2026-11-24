@@ -1,3 +1,4 @@
+-- Author: Jiaqi LI
 -- Run in this project's Supabase SQL Editor using its default postgres role.
 -- This script creates only the portfolio table, bucket, and their policies.
 begin;

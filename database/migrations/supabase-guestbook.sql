@@ -1,3 +1,4 @@
+-- Author: Jiaqi LI
 -- Run in this project's Supabase SQL Editor using its default postgres role.
 -- Guestbook data and rate-limit records are separate from photographs and Storage.
 begin;
