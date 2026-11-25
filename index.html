@@ -43,13 +43,14 @@
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="assets/js/theme.js?v=light-on-load-1"></script>
     <link rel="stylesheet" href="assets/css/styles.css?v=brand-spacing-1">
-    <link rel="stylesheet" href="assets/css/theme.css?v=moon-easter-egg-1">
+    <link rel="stylesheet" href="assets/css/theme.css?v=weather-1">
     <link rel="stylesheet" href="assets/css/detail-viewer.css?v=moon-easter-egg-1">
     <script src="vendor/lucide-0.468.0.min.js" defer></script>
     <script src="vendor/supabase-2.57.4.js" defer></script>
     <script src="vendor/panzoom-4.6.0.min.js" defer></script>
     <script src="vendor/fflate-0.8.2.min.js" defer></script>
-    <script src="assets/js/i18n.js?v=guestbook-2" defer></script>
+    <script src="assets/js/i18n.js?v=weather-1" defer></script>
+    <script src="assets/js/weather.js?v=weather-1" defer></script>
     <script src="assets/js/pwa.js?v=online-1" defer></script>
     <script src="assets/js/map.js?v=moon-rim-1" defer></script>
     <script src="assets/js/locations.js?v=country-codes-2" defer></script>
@@ -70,6 +71,10 @@
           <button type="button" role="menuitemradio" tabindex="-1" aria-checked="false" data-language="fr">Français</button>
         </div>
       </div>
+      <button id="weather-toggle" type="button" aria-label="Weather effect" title="Hide weather effect" aria-pressed="true" hidden>
+        <svg class="weather-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+        <svg class="weather-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/></svg>
+      </button>
       <button id="theme-toggle" type="button" aria-label="Dark theme" title="Switch to dark theme" aria-pressed="false">
         <svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
         <svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></svg>
@@ -83,5 +88,6 @@
     <dialog id="photo-dialog" class="photo-dialog" aria-labelledby="photo-dialog-title"><div id="photo-detail"></div></dialog>
     <dialog id="weekly-update-dialog" class="weekly-update-dialog" aria-labelledby="weekly-update-title"></dialog>
     <div id="toast" class="toast" role="status"></div>
+    <canvas id="weather-layer" class="weather-layer" aria-hidden="true" hidden></canvas>
   </body>
 </html>

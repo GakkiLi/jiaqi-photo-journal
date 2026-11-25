@@ -348,6 +348,10 @@
         state.searchFeatures=properties;
         return Response.json({features:properties.map(properties=>({type:'Feature',properties,geometry:{type:'Point',coordinates:[135.77,35.01]}}))});
       }
+      if (url.origin === new URL(document.baseURI).origin && url.pathname === '/api/weather') {
+        if (options.weatherFailure) throw new Error('Simulated weather outage');
+        return Response.json({mode: options.weather || 'none'});
+      }
       if (url.origin !== new URL(document.baseURI).origin) throw new Error('Unexpected external test request.');
       return nativeFetch(input,init);
     };
@@ -3293,6 +3297,47 @@
             'The fallback map does not offer a 3D retry toggle.');
         });
       }
+    }],
+    ['Weather overlay renders active modes, toggles cleanly, localizes labels, and adapts dot colors across themes',()=>{
+      sessionStorage.removeItem('jiaqi-photo-weather-v1');
+      return fixture({weather:'snow'},async({view,document})=>{
+      const toggle=document.querySelector('#weather-toggle');
+      const canvas=document.querySelector('#weather-layer');
+      await waitFor(()=>!toggle.hidden && !canvas.hidden,'weather overlay activation');
+      assert(toggle.getAttribute('aria-pressed')==='true' && toggle.dataset.weatherMode==='snow','Weather toggle did not report active snow mode.');
+      assert(canvas.dataset.dotColor==='92,94,90','Light theme weather dots should use muted charcoal rather than pure black.');
+      document.querySelector('#theme-toggle').click();
+      assert(canvas.dataset.dotColor==='184,186,182','Dark theme weather dots should use muted silver rather than pure white.');
+      view.siteI18n.set('zh');
+      assert(toggle.getAttribute('aria-label')==='天气效果' && toggle.title==='关闭天气效果','Weather toggle did not localize in Chinese.');
+      view.siteI18n.set('fr');
+      assert(toggle.getAttribute('aria-label')==='Effet météo' && toggle.title==='Masquer l’effet météo','Weather toggle did not localize in French.');
+      toggle.click();
+      assert(toggle.getAttribute('aria-pressed')==='false' && canvas.hidden,'Clicking the weather toggle did not hide the overlay.');
+      assert(toggle.title==='Afficher l’effet météo','Disabled weather toggle title was not updated.');
+      toggle.click();
+      assert(toggle.getAttribute('aria-pressed')==='true' && !canvas.hidden,'Clicking the weather toggle again did not restore the overlay.');
+      sessionStorage.removeItem('jiaqi-photo-weather-v1');
+    });}],
+    ['Weather overlay stays hidden when calm, unavailable, or reduced-motion is preferred',async()=>{
+      for (const options of [{weather:'none'},{weatherFailure:true}]) {
+        sessionStorage.removeItem('jiaqi-photo-weather-v1');
+        await fixture(options,async({document})=>{
+          await new Promise(resolve=>setTimeout(resolve,450));
+          assert(document.querySelector('#weather-toggle').hidden && document.querySelector('#weather-layer').hidden,
+            'Weather controls appeared when weather was calm or unavailable.');
+          assert(document.querySelector('[data-photo="test-first"]'),'Weather failure interfered with the primary gallery.');
+        });
+      }
+      sessionStorage.removeItem('jiaqi-photo-weather-v1');
+      await fixture({weather:'rain',reducedMotion:true},async({document})=>{
+        const toggle=document.querySelector('#weather-toggle');
+        const canvas=document.querySelector('#weather-layer');
+        await waitFor(()=>!toggle.hidden,'reduced-motion weather toggle');
+        assert(toggle.getAttribute('aria-pressed')==='false' && canvas.hidden,
+          'Reduced-motion preference did not keep the weather overlay paused by default.');
+      });
+      sessionStorage.removeItem('jiaqi-photo-weather-v1');
     }]
   ];
   const caseFilter=new URLSearchParams(location.search).get('case') || '';

@@ -1,8 +1,15 @@
 /* Author: Jiaqi LI */
-:root #theme-toggle{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:40px;height:40px;padding:9px;border:0;background:transparent;color:var(--ink);cursor:pointer;border-radius:50%}
-:root #theme-toggle:hover{background:var(--line)}
-:root #theme-toggle:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
-:root #theme-toggle svg{width:21px;height:21px}
+:root #theme-toggle,:root #weather-toggle{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:40px;height:40px;padding:9px;border:0;background:transparent;color:var(--ink);cursor:pointer;border-radius:50%}
+:root #weather-toggle[hidden]{display:none}
+:root #theme-toggle:hover,:root #weather-toggle:hover{background:var(--line)}
+:root #theme-toggle:focus-visible,:root #weather-toggle:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
+:root #theme-toggle svg,:root #weather-toggle svg{width:21px;height:21px}
+:root #weather-toggle .weather-off{display:none}
+:root #weather-toggle[aria-pressed="false"]{opacity:.55}
+:root #weather-toggle[aria-pressed="false"] .weather-on{display:none}
+:root #weather-toggle[aria-pressed="false"] .weather-off{display:block}
+:root .weather-layer{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9990}
+:root .weather-layer[hidden]{display:none}
 :root #theme-toggle .theme-moon{display:none}
 :root[data-theme="light"] #theme-toggle .theme-sun{display:none}
 :root[data-theme="light"] #theme-toggle .theme-moon{display:block}
@@ -40,7 +47,7 @@
 :root[data-theme="light"] .map-controls span{color:#555}
 :root[data-theme="light"] .search-box input::placeholder{color:#666}
 :root[data-theme="light"] .cloud-status,:root[data-theme="light"] #admin-message{color:#805000}
-@media(max-width:700px){:root #theme-toggle{margin-left:auto}}
+@media(max-width:700px){:root #theme-toggle{margin-left:0}:root #weather-toggle,:root #theme-toggle{width:36px;height:36px;padding:8px}}
 :root .gallery-filters{display:flex;align-items:center;gap:8px;flex-shrink:0}
 :root .filter-control{height:36px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--line);color:var(--muted);font-size:10px;white-space:nowrap}
 :root .filter-control select{max-width:128px;padding:0;border:0;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
