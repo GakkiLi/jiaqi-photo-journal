@@ -27,7 +27,7 @@
       const {PGlite}=await import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.3.14/dist/index.js');
       database=new PGlite();
       await database.waitReady;
-      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql','database/migrations/supabase-backup-restore.sql','database/migrations/supabase-guestbook.sql'].map(async filename=>{
+      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql','database/migrations/supabase-backup-restore.sql','database/migrations/supabase-guestbook.sql','database/migrations/supabase-analytics.sql'].map(async filename=>{
         const response=await fetch(new URL('../'+filename,location.href),{cache:'no-store'});
         if (!response.ok) throw new Error('Cannot read '+filename);
         return response.text();
@@ -424,6 +424,31 @@
         await database.exec(sources[7]);
         await administrator();
         assert(JSON.stringify(await guestbookPage(null))===before,'Repeating the migration changed guestbook records.');
+      });
+      await check('Site views analytics counts public visits, excludes admin, restricts reads, and is idempotent',async()=>{
+        await database.exec('reset role');
+        await database.exec(sources[8]);
+        await database.exec(`
+          insert into portfolio_analytics_private.hourly_views (hour_bucket, views) values
+            (date_trunc('hour', now()) - interval '45 days', 100),
+            (date_trunc('hour', now()) - interval '15 days', 40),
+            (date_trunc('hour', now()) - interval '3 days', 15),
+            (date_trunc('hour', now()) - interval '2 hours', 5)
+          on conflict (hour_bucket) do update set views = excluded.views;
+        `);
+        await anonymous();
+        await database.query('select public.portfolio_record_page_view()');
+        await reject(()=>database.query('select public.portfolio_get_page_views()'),'permission denied');
+        await administrator();
+        await database.query('select public.portfolio_record_page_view()');
+        const stats=(await database.query('select public.portfolio_get_page_views() as stats')).rows[0].stats;
+        assert(stats.total===161 && stats.last_30_days===61 && stats.last_7_days===21 && stats.last_24_hours===6,
+          `Unexpected analytics rollup: ${JSON.stringify(stats)}`);
+        await database.exec('reset role');
+        await database.exec(sources[8]);
+        await administrator();
+        const after=(await database.query('select public.portfolio_get_page_views() as stats')).rows[0].stats;
+        assert(after.total===161,'Repeating the analytics migration changed stored counts.');
       });
       status.textContent=`${passed}/${passed} database checks passed`;
       status.dataset.result='pass';

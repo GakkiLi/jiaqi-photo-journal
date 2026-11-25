@@ -586,6 +586,7 @@ const cloud = (() => {
       content = '<p>This account does not have administrator access.</p><button class="button button-outline" data-admin-action="logout">Sign out</button>';
     } else {
       content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button><button class="button button-outline" data-admin-action="optimize">${icon('image-down')}Optimize existing images</button><button class="button button-outline" data-admin-action="normalize-order">${icon('list-ordered')}Normalize photo order</button></div>
+        <section id="analytics-admin" class="admin-form" aria-labelledby="analytics-admin-title"></section>
         <section id="guestbook-admin" class="admin-form" aria-labelledby="guestbook-admin-title"></section>
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep backups private.</p>
         <section class="admin-form"><h2>Full backup and restore</h2>
@@ -606,6 +607,9 @@ const cloud = (() => {
         ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(adminPhoto).join('')}</div>`;
     }
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
+    if ($('#analytics-admin') && globalThis.siteAnalytics) {
+      siteAnalytics.mountAdmin($('#analytics-admin'), () => client);
+    }
     if ($('#guestbook-admin')) {
       if (globalThis.siteGuestbook) siteGuestbook.mountAdmin($('#guestbook-admin'));
       else {
@@ -635,6 +639,7 @@ const cloud = (() => {
     busy = value;
     $('#main').querySelectorAll('.admin-shell button,.admin-shell input,.admin-shell select').forEach(input=>{input.disabled=value || input.dataset.orderBoundary==='true';});
     globalThis.siteGuestbook?.setAdminBusy(value);
+    globalThis.siteAnalytics?.setAdminBusy(value);
   }
   async function action(operation, rerender = true) {
     if (busy) return;

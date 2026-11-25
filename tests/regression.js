@@ -260,6 +260,11 @@
       if (options.backup && url.pathname.includes('/Leica_Photo/')) return new Response(
         url.pathname.endsWith(`/${state.invalidBundledName}`)?'invalid image':backupImage,{headers:{'Content-Type':'image/jpeg'}});
       if (url.hostname.endsWith('.supabase.co')) {
+        if (method==='POST' && url.pathname==='/rest/v1/rpc/portfolio_record_page_view') {
+          state.pageViewPosts=(state.pageViewPosts || 0)+1;
+          if (options.analyticsMissing) return Response.json({code:'PGRST202',message:'Fixture analytics migration missing'},{status:404});
+          return new Response(null,{status:204});
+        }
         if (method==='POST' && url.pathname==='/rest/v1/rpc/portfolio_guestbook_page') {
           state.guestbookReads=(state.guestbookReads || 0)+1;
           if (options.guestbookMissing) return Response.json({code:'PGRST202',message:'Fixture guestbook migration missing'},{status:404});
@@ -403,6 +408,11 @@
         return {data:{id},error:null};
       }})})}),insert:forbid}),
       rpc:async(name,parameters)=>{
+        if (name==='portfolio_get_page_views') {
+          if (!options.admin) return forbid();
+          if (options.analyticsMissing) return {error:{code:'PGRST202',message:'Could not find the function public.portfolio_get_page_views'}};
+          return {data:options.analyticsData || {total:420,last_30_days:180,last_7_days:45,last_24_hours:9,since:'2026-11-01T00:00:00Z'},error:null};
+        }
         if (name==='portfolio_guestbook_page') {
           if (!options.admin) return forbid();
           if (state.holdGuestbookAdminRead) await new Promise(resolve=>{state.releaseGuestbookAdminRead=resolve;});
@@ -3338,6 +3348,40 @@
           'Reduced-motion preference did not keep the weather overlay paused by default.');
       });
       sessionStorage.removeItem('jiaqi-photo-weather-v1');
+    }],
+    ['Site views analytics records once per public session and excludes admin',async()=>{
+      sessionStorage.removeItem('jiaqi-photo-viewed-v1');
+      await fixture({},async({state})=>{
+        await waitFor(()=>(state.pageViewPosts || 0)===1,'initial public view ping');
+      });
+      await fixture({},async({state})=>{
+        await new Promise(resolve=>setTimeout(resolve,1050));
+        assert((state.pageViewPosts || 0)===0,'Repeated page loads in the same session double-counted views.');
+      });
+      sessionStorage.removeItem('jiaqi-photo-viewed-v1');
+      await fixture({admin:true},async({view,state})=>{
+        view.location.hash='/admin';
+        await new Promise(resolve=>setTimeout(resolve,1050));
+        assert((state.pageViewPosts || 0)===0,'Admin route load should not record a public page view.');
+      });
+      sessionStorage.removeItem('jiaqi-photo-viewed-v1');
+    }],
+    ['Site views analytics renders admin metrics in three languages and handles missing migration',async()=>{
+      await fixture({admin:true,analyticsData:{total:1234,last_30_days:320,last_7_days:88,last_24_hours:12,since:'2026-11-25T00:00:00Z'}},async({view,document})=>{
+        view.location.hash='/admin';
+        await waitFor(()=>document.querySelector('#analytics-admin .analytics-stat-value')?.textContent.includes('1,234'),'admin analytics values');
+        const values=[...document.querySelectorAll('#analytics-admin .analytics-stat-value')].map(el=>el.textContent);
+        assert(values.join('|')==='1,234|320|88|12',`Unexpected analytics metric values: ${values.join('|')}`);
+        view.siteI18n.set('zh');
+        assert(document.querySelector('#analytics-admin-title').textContent==='网站浏览量','Analytics heading did not localize to Chinese.');
+        view.siteI18n.set('fr');
+        assert(document.querySelector('#analytics-admin-title').textContent==='Visites du site','Analytics heading did not localize to French.');
+      });
+      await fixture({admin:true,analyticsMissing:true},async({view,document})=>{
+        view.location.hash='/admin';
+        await waitFor(()=>document.querySelector('.analytics-admin-error')?.textContent.includes('supabase-analytics.sql'),'missing analytics migration notice');
+        assert(document.querySelector('#cloud-upload'),'Missing analytics migration blocked photo administration.');
+      });
     }]
   ];
   const caseFilter=new URLSearchParams(location.search).get('case') || '';
