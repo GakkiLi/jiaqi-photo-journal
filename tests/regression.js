@@ -2030,6 +2030,9 @@
       const href=list.getAttribute('href');
       const svg=document.querySelector('#world-map');
       const bounds=svg.getAttribute('viewBox');
+      const zoomLevel=document.querySelector('#map-zoom-level');
+      assert(view.getComputedStyle(zoomLevel).userSelect==='none','Map zoom percentage can be selected while dragging.');
+      assert(view.getComputedStyle(list).userSelect!=='none','Map location text became unselectable.');
       enter(list);
       assert(marker.classList.contains('is-linked') && list.classList.contains('is-linked'),'List hover did not highlight its marker.');
       assert(!other.classList.contains('is-linked'),'Hover highlighted unrelated markers.');
