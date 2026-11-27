@@ -10,8 +10,6 @@ const animationTimeScale = 1800;
 const moonTimeScale = 10;
 const dragRadiansPerPixel = 0.006;
 const idleSpinRadiansPerMs = animationTimeScale/86400000*2*Math.PI*1.00273790935;
-const celestialFrameCorrection = new THREE.Quaternion()
-  .setFromAxisAngle(new THREE.Vector3(1,0,0),-initialRotation.x);
 const moonDistance = 1.6;
 const moonRadius = 0.12;
 
@@ -289,28 +287,23 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   const moonSunDirection=new THREE.Vector3();
   const updateCelestialPositions=(date,moonDate=date,updateLighting=true)=>{
     const directions=celestialDirections(date,moonDate);
-    const sunDirection=directions.sun.clone().applyQuaternion(celestialFrameCorrection);
-    const moonDirection=directions.moon.clone().applyQuaternion(celestialFrameCorrection);
-    const moonPole=directions.moonPole.clone().applyQuaternion(celestialFrameCorrection);
-    // Keep the Moon's orbital plane within the Earth viewport across the full lunar standstill cycle.
-    const orbitDirection=moonDirection.clone();
-    const clampedY=THREE.MathUtils.clamp(orbitDirection.y,0.26,0.68);
-    if (clampedY!==orbitDirection.y) {
-      const horizontal=Math.hypot(orbitDirection.x,orbitDirection.z);
-      const targetHorizontal=Math.sqrt(1-clampedY*clampedY);
-      if (horizontal>1e-6) {
-        orbitDirection.x*=targetHorizontal/horizontal;
-        orbitDirection.z*=targetHorizontal/horizontal;
-      } else {
-        orbitDirection.x=targetHorizontal;
-        orbitDirection.z=0;
-      }
-      orbitDirection.y=clampedY;
+    // Keep the orbital axis aligned with Earth's Y axis so globe spin and lunar orbit never cancel out or stall.
+    const orbitDirection=directions.moon.clone();
+    const mappedY=0.47+0.18*orbitDirection.y;
+    const horizontal=Math.hypot(orbitDirection.x,orbitDirection.z);
+    const targetHorizontal=Math.sqrt(1-mappedY*mappedY);
+    if (horizontal>1e-6) {
+      orbitDirection.x*=targetHorizontal/horizontal;
+      orbitDirection.z*=targetHorizontal/horizontal;
+    } else {
+      orbitDirection.x=targetHorizontal;
+      orbitDirection.z=0;
     }
+    orbitDirection.y=mappedY;
     orbitPosition.copy(orbitDirection).multiplyScalar(moonDistance);
-    orbitOrientation.copy(moonSurfaceOrientation(orbitDirection,moonPole));
+    orbitOrientation.copy(moonSurfaceOrientation(orbitDirection,directions.moonPole));
     if (updateLighting) {
-      moonSunDirection.copy(sunDirection).applyQuaternion(orbitOrientation.clone().invert());
+      moonSunDirection.copy(directions.sun).applyQuaternion(orbitOrientation.clone().invert());
       updateMoonDots(moonSunDirection);
     }
   };
@@ -648,8 +641,15 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     }
     positions.needsUpdate=true;
   };
+  const previewSpeed=()=>{
+    const raw=new URLSearchParams(window.location.search).get('speed') ??
+      (window.location.hash.includes('?') ? new URLSearchParams(window.location.hash.split('?')[1]).get('speed') : null);
+    const parsed=Number(raw);
+    return Number.isFinite(parsed) && parsed>1 ? Math.min(parsed,40) : 1;
+  };
+  const speedMultiplier=previewSpeed();
   const animate=now=>{
-    const runElapsed=now-animationStart;
+    const runElapsed=(now-animationStart)*speedMultiplier;
     simulationElapsed=animationElapsed+runElapsed;
     const date=new Date(simulationEpoch+simulationElapsed*animationTimeScale);
     globe.rotation.y=rotationStart+runElapsed*idleSpinRadiansPerMs;
@@ -683,7 +683,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       lastCelestialUpdate=0;
       if (!nextCometAt) nextCometAt=simulationElapsed+nextCometDelay();
       animationFrame=requestAnimationFrame(animate);
-    },3000);
+    },speedMultiplier>1?300:3000);
   };
   const handleActivity=()=>{
     stopSimulation();
