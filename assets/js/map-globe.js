@@ -1,5 +1,5 @@
 // Author: Jiaqi LI
-import * as THREE from '../../vendor/three.module.js';
+import * as THREE from '../../vendor/three.module.min.js';
 
 const width = 1100;
 const height = 540;
@@ -292,8 +292,23 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     const sunDirection=directions.sun.clone().applyQuaternion(celestialFrameCorrection);
     const moonDirection=directions.moon.clone().applyQuaternion(celestialFrameCorrection);
     const moonPole=directions.moonPole.clone().applyQuaternion(celestialFrameCorrection);
-    orbitPosition.copy(moonDirection).multiplyScalar(moonDistance);
-    orbitOrientation.copy(moonSurfaceOrientation(moonDirection,moonPole));
+    // Keep the Moon's orbital plane within the Earth viewport across the full lunar standstill cycle.
+    const orbitDirection=moonDirection.clone();
+    const clampedY=THREE.MathUtils.clamp(orbitDirection.y,0.26,0.68);
+    if (clampedY!==orbitDirection.y) {
+      const horizontal=Math.hypot(orbitDirection.x,orbitDirection.z);
+      const targetHorizontal=Math.sqrt(1-clampedY*clampedY);
+      if (horizontal>1e-6) {
+        orbitDirection.x*=targetHorizontal/horizontal;
+        orbitDirection.z*=targetHorizontal/horizontal;
+      } else {
+        orbitDirection.x=targetHorizontal;
+        orbitDirection.z=0;
+      }
+      orbitDirection.y=clampedY;
+    }
+    orbitPosition.copy(orbitDirection).multiplyScalar(moonDistance);
+    orbitOrientation.copy(moonSurfaceOrientation(orbitDirection,moonPole));
     if (updateLighting) {
       moonSunDirection.copy(sunDirection).applyQuaternion(orbitOrientation.clone().invert());
       updateMoonDots(moonSunDirection);

@@ -254,6 +254,20 @@ function photoMarkup(photo, variant = 'original', attributes = '') {
 }
 let cloudPhotoObserver;
 let detailZoomCleanup = ()=>{};
+let panzoomRequest = null;
+function ensurePanzoom() {
+  if (globalThis.Panzoom) return Promise.resolve(globalThis.Panzoom);
+  if (!panzoomRequest) {
+    panzoomRequest = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = new URL('vendor/panzoom-4.6.0.min.js', document.baseURI).href;
+      script.onload = () => globalThis.Panzoom ? resolve(globalThis.Panzoom) : reject(new Error('Panzoom unavailable'));
+      script.onerror = () => { panzoomRequest = null; reject(new Error('Could not load panzoom')); };
+      document.head.append(script);
+    });
+  }
+  return panzoomRequest;
+}
 function clearDetailZoom() {
   detailZoomCleanup();
   detailZoomCleanup=()=>{};
@@ -265,7 +279,12 @@ function mountDetailZoom(image) {
   const stage=viewport.closest('.detail-image');
   const frame=image.parentElement;
   const tools=stage.querySelector('.detail-zoom-controls');
-  if (!globalThis.Panzoom) {tools.hidden=true;return;}
+  if (!globalThis.Panzoom) {
+    ensurePanzoom().then(() => {
+      if (image.isConnected && $('#photo-dialog').open && stage.querySelector('img') === image) mountDetailZoom(image);
+    }).catch(() => { tools.hidden = true; });
+    return;
+  }
   const controller=new AbortController();
   const options={signal:controller.signal};
   let dimensions='';
@@ -645,7 +664,7 @@ function render(refreshGuestbook=false) {
   $('.footer-name').textContent = profile.name;
   document.title = siteI18n.t(`${current.isHome ? 'Jiaqi LI · Photo Journal' : current.isAbout ? 'About · Jiaqi LI' : current.isMap ? 'Map · Jiaqi LI' : current.tag ? '#' + current.tag + ' · Jiaqi LI' : current.location ? current.location + ' · Jiaqi LI' : current.category === 'all' ? 'Works · Jiaqi LI' : `${categoryName(current.category)} · Jiaqi LI`}`);
   if (current.isAdmin) {
-    document.title = 'Manage photographs · Jiaqi LI';
+    document.title = siteI18n.t('Manage photographs · Jiaqi LI');
     cloud.renderAdmin();
   } else if (!current.valid) {
     $('#main').innerHTML = `<div class="page-shell empty-state"><span class="eyebrow">404 / NOT FOUND</span><h3>No footprints here yet</h3><a class="button button-dark" href="#/">Back to home${icon('arrow-right')}</a></div>`;
@@ -659,12 +678,12 @@ function render(refreshGuestbook=false) {
     renderSlide();
     renderGrid();
   } else if (current.isAbout) {
-    $('#main').innerHTML = `<div class="page-shell"><div class="page-heading"><div><span class="eyebrow">BEHIND THE LENS</span><h1>Beyond the frame</h1></div><span class="page-index">About.</span></div><section class="about-layout"><div class="about-image"><img src="${imageURL('L1000209.jpg')}" alt="Black-and-white photograph of a bird on a wire against the sky"><span>STAY CURIOUS. KEEP WANDERING.</span></div><div class="about-copy"><span class="eyebrow">${escapeHTML(profile.english)} / PHOTO JOURNAL</span><h2>${escapeHTML(profile.name)}</h2><p>${escapeHTML(profile.bio)}</p><div class="about-info"><span>${icon('map-pin')}${escapeHTML(profile.location)}</span>${profile.email ? `<a href="mailto:${escapeHTML(profile.email)}">${icon('mail')}Get in touch</a>` : ''}</div><div class="about-stats"><div><strong>${String(allPhotos().length).padStart(2,'0')}</strong><span>Photographs</span></div><div><strong>04</strong><span>Perspectives</span></div><div><strong>${new Set(allPhotos().flatMap(photo => photo.tags)).size}</strong><span>Tags</span></div></div></div></section></div>`;
+    $('#main').innerHTML = `<div class="page-shell"><div class="page-heading"><div><span class="eyebrow">BEHIND THE LENS</span><h1>Beyond the frame</h1></div><span class="page-index">About.</span></div><section class="about-layout"><div class="about-image"><img src="Leica_Photo/optimized/L1000209.jpg-display.jpg" data-fallback-src="${imageURL('L1000209.jpg')}" alt="Black-and-white photograph of a bird on a wire against the sky"><span>STAY CURIOUS. KEEP WANDERING.</span></div><div class="about-copy"><span class="eyebrow">${escapeHTML(profile.english)} / PHOTO JOURNAL</span><h2>${escapeHTML(profile.name)}</h2><p>${escapeHTML(profile.bio)}</p><div class="about-info"><span>${icon('map-pin')}${escapeHTML(profile.location)}</span>${profile.email ? `<a href="mailto:${escapeHTML(profile.email)}">${icon('mail')}Get in touch</a>` : ''}</div><div class="about-stats"><div><strong>${String(allPhotos().length).padStart(2,'0')}</strong><span>Photographs</span></div><div><strong>04</strong><span>Perspectives</span></div><div><strong>${new Set(allPhotos().flatMap(photo => photo.tags)).size}</strong><span>Tags</span></div></div></div></section></div>`;
     $('#main .page-shell').insertAdjacentHTML('beforeend', `<section class="contact-section" id="contact" tabindex="-1" aria-labelledby="contact-heading"><span class="eyebrow">LET'S CONNECT</span><h2 id="contact-heading">Get in touch</h2><p>For collaborations, prints, or simply to say hello.</p><dl class="contact-list"><div><dt>${icon('mail')}Email</dt><dd><a href="mailto:lijiaqi19941130@gmail.com">lijiaqi19941130@gmail.com</a></dd></div><div><dt>${icon('instagram')}Instagram</dt><dd><a href="https://www.instagram.com/lijiaqi1130/" target="_blank" rel="noopener noreferrer">@lijiaqi1130 ${icon('arrow-up-right')}</a></dd></div><div><dt>${icon('message-circle')}WeChat</dt><dd><div class="contact-account"><span class="contact-id">lijiaqi_1130</span><button type="button" class="icon-button contact-copy" data-copy-account="lijiaqi_1130" aria-label="Copy WeChat ID" title="Copy WeChat ID">${icon('copy')}</button></div><span class="contact-hint">Add me by WeChat ID</span></dd></div><div><dt>${icon('book-open-text')}Rednote</dt><dd><div class="contact-account"><span class="contact-id">5344047068</span><button type="button" class="icon-button contact-copy" data-copy-account="5344047068" aria-label="Copy Rednote ID" title="Copy Rednote ID">${icon('copy')}</button></div><span class="contact-hint">Find me by Rednote ID</span></dd></div></dl></section>`);
     $('#main .page-shell').insertAdjacentHTML('beforeend','<section class="guestbook-section" id="guestbook" aria-labelledby="guestbook-title"></section>');
   } else {
-    const header = current.isHome ? `<div class="intro-line"><span><span class="dot"></span>PERSONAL ARCHIVE / VISUAL JOURNAL</span><span>The extraordinary in the everyday.</span></div><section class="hero"><img src="${imageURL('cover.png')}" alt="Black-and-white photograph of a hand silhouette and palm lines" fetchpriority="high"><div class="hero-content"><div><span class="hero-kicker">A LIFE THROUGH THE LENS</span><h1>${escapeHTML(profile.name)}<span class="hero-name-en">${escapeHTML(profile.english)}</span></h1><p class="hero-description">${escapeHTML(profile.bio.split(/\.\s/)[0] + (profile.bio.includes('. ') ? '.' : ''))}</p><span class="hero-location">${icon('map-pin')}${escapeHTML(profile.location)}<span> / </span>Street photography</span></div><div class="hero-aside"><p>Quiet moments.<br>Lasting impressions.</p><a href="#/about" class="round-link" aria-label="Read the full biography">${icon('arrow-up-right')}</a></div></div></section><div class="hero-bottom"><span>${icon('camera')} MOMENTS, NOT JUST PHOTOGRAPHS.</span><span>LEICA · PERSONAL COLLECTION</span></div><div class="section-heading"><div><span class="eyebrow">SELECTED MOMENTS</span><h2>Recent photographs<span>Moments worth pausing for</span></h2></div><a href="#/works" class="text-link">All works ${icon('arrow-up-right')}</a></div>` : `<div class="page-heading"><div><span class="eyebrow">${current.category === 'all' ? 'THE VISUAL ARCHIVE' : 'A DIFFERENT PERSPECTIVE'}</span><h1>${current.tag ? 'Moments tagged ' + escapeHTML(current.tag) : current.category === 'all' ? 'The collected moments' : categoryName(current.category)}</h1><p>${({nature:'Open skies, quiet waters, and the world beyond the city.',street:'Human moments within the rhythms of the city.',life:'Small observations from everyday life.',architecture:'Finding order between light, lines, and space.'})[current.category] || 'A conversation with the world, one frame at a time.'}</p></div><span class="page-index">${current.category === 'all' ? '01' : '0' + categories.findIndex(category => category.id === current.category)}</span></div>`;
-    $('#main').innerHTML = `<div class="page-shell">${header}<section aria-label="Photographs">${galleryTools()}${current.isCollection?collectionViewTools():''}<div class="photo-grid" id="photo-grid"></div>${!current.isHome ? '<p class="collection-summary" id="collection-summary"></p>' : ''}</section>${current.isHome ? `<section class="journal-band"><div><span class="band-icon">${icon('sprout')}</span><div><h3>Slow down. Look closer.</h3><p>Photography, everyday life, and the person behind the lens.</p></div></div><a class="text-link" href="#/about">About Jiaqi ${icon('arrow-up-right')}</a></section>` : ''}</div>`;
+    const header = `<div class="page-heading"><div><span class="eyebrow">${current.category === 'all' ? 'THE VISUAL ARCHIVE' : 'A DIFFERENT PERSPECTIVE'}</span><h1>${current.tag ? 'Moments tagged ' + escapeHTML(current.tag) : current.category === 'all' ? 'The collected moments' : categoryName(current.category)}</h1><p>${({nature:'Open skies, quiet waters, and the world beyond the city.',street:'Human moments within the rhythms of the city.',life:'Small observations from everyday life.',architecture:'Finding order between light, lines, and space.'})[current.category] || 'A conversation with the world, one frame at a time.'}</p></div><span class="page-index">${current.category === 'all' ? '01' : '0' + categories.findIndex(category => category.id === current.category)}</span></div>`;
+    $('#main').innerHTML = `<div class="page-shell">${header}<section aria-label="Photographs">${galleryTools()}${current.isCollection?collectionViewTools():''}<div class="photo-grid" id="photo-grid"></div><p class="collection-summary" id="collection-summary"></p></section></div>`;
     renderGrid();
   }
   globalThis.sitePWA?.mount(document);
@@ -735,6 +754,7 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,'original','draggable="false"')}</div></div><div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${detailList.length > 1 ? `<button class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button><button class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : ''}</div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')}${isMoonPhoto?'':` &nbsp; ${categoryName(photo.category)}`}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p>${notice}<div class="tags${isMoonPhoto?' moon-photo-tags':''}">${tags}</div><p class="source-label">${source}</p></div></div>`;
   const detailImage = $('#photo-detail .detail-image img');
   $('#photo-detail h2').id='photo-dialog-title';
+  ensurePanzoom().catch(()=>{});
   if (detailImage) trackDetailImageLoading(detailImage);
   icons();
   siteI18n.apply($('#photo-dialog'));
@@ -948,7 +968,10 @@ window.addEventListener('hashchange',() => {
   render(true);
 });
 window.addEventListener('languagechange',()=>{
-  if (route().isAdmin) return;
+  if (route().isAdmin) {
+    document.title = siteI18n.t('Manage photographs · Jiaqi LI');
+    return;
+  }
   if (route().isMap) {
     document.title=siteI18n.t('Map · Jiaqi LI');
     siteMap.localize();

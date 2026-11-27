@@ -51,6 +51,14 @@ globalThis.siteAnalytics = (() => {
   async function recordVisit() {
     if (recorded || isAdminHash() || window.location.protocol === 'file:' || hasSessionRecorded()) return;
     recorded = true;
+    const cloudRef = typeof cloud !== 'undefined' ? cloud : globalThis.cloud;
+    if (cloudRef?.authReady) {
+      await Promise.race([
+        cloudRef.authReady,
+        new Promise(resolve => setTimeout(resolve, 2000))
+      ]);
+    }
+    if (isAdminHash() || cloudRef?.isAdmin?.() || hasSessionRecorded()) return;
     markSessionRecorded();
     try {
       await fetch(`${projectURL}/rest/v1/rpc/portfolio_record_page_view`, {

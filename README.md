@@ -37,18 +37,19 @@ them into one place.
 | **01 / Photographs** | Responsive galleries, search and tags, an uncropped carousel, and a detailed image viewer. |
 | **02 / Places** | A world map for photographs with confirmed locations, with a flat-map fallback when 3D is unavailable. |
 | **03 / A note from you** | A guestbook with review before publication, timestamps, pagination, and a separate message backup. |
-| **04 / Behind the scenes** | An administrator workspace for drafts, publication, image adjustments, and photo backups. |
+| **04 / Behind the scenes** | An administrator workspace for drafts, publication, image adjustments, anonymous site view counts, and photo backups. |
 
-The interface supports English, Chinese, and French, with light and dark
-themes. It can also be installed as an **online-first** PWA; it is not an
-offline photo library.
+The interface supports English, Chinese, and French, light and dark themes,
+and an optional ambient weather overlay driven by a Netlify Edge Function. It
+can also be installed as an **online-first** PWA; it is not an offline photo
+library.
 
 ## How it is built
 
 | Layer | Role |
 | :--- | :--- |
-| **HTML, CSS & JavaScript** | Static frontend, with no build step required. |
-| **Netlify** | Serves the site and its security headers. |
+| **HTML, CSS & JavaScript** | Static frontend with no build step; icons are inlined as a minimal subset and heavy tools load on demand. |
+| **Netlify** | Serves the site, security and cache headers, and the `/api/weather` edge function. |
 | **Supabase** | PostgreSQL, authentication, and private image storage; database policies control access. |
 | **Three.js, D3 & TopoJSON** | Interactive globe and map visualization; libraries are included locally. |
 | **Browser checks & PGlite** | Isolated UI fixtures and in-memory PostgreSQL checks for the real migration scripts. |

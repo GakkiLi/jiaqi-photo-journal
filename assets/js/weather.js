@@ -119,35 +119,40 @@ const siteWeather = (() => {
     lightning = { pts, alpha: 0.68, flash: 0.085 };
   }
 
-  function drawDottedSnowflake(cx, cy, p, rgb) {
-    ctx.fillStyle = `rgba(${rgb},${p.alpha.toFixed(3)})`;
+  function drawDottedSnowflake(cx, cy, p) {
+    ctx.globalAlpha = p.alpha;
     ctx.beginPath();
-    ctx.arc(cx, cy, p.dotR * 1.15, 0, Math.PI * 2);
-    ctx.fill();
+    const centerR = p.dotR * 1.15;
+    ctx.moveTo(cx + centerR, cy);
+    ctx.arc(cx, cy, centerR, 0, Math.PI * 2);
+    const rings = p.tier === 1 ? 1 : p.tier === 2 ? 2 : 3;
+    const branchR = p.dotR * 0.72;
+    const branchLen = p.step * 0.85;
     for (let arm = 0; arm < 6; arm++) {
       const ang = p.angle + (arm * Math.PI) / 3;
       const cos = Math.cos(ang);
       const sin = Math.sin(ang);
-      const rings = p.tier === 1 ? 1 : p.tier === 2 ? 2 : 3;
       for (let k = 1; k <= rings; k++) {
         const dist = k * p.step;
         const r = Math.max(0.65, p.dotR * (1 - k * 0.14));
-        ctx.beginPath();
-        ctx.arc(cx + cos * dist, cy + sin * dist, r, 0, Math.PI * 2);
-        ctx.fill();
+        const dx = cx + cos * dist;
+        const dy = cy + sin * dist;
+        ctx.moveTo(dx + r, dy);
+        ctx.arc(dx, dy, r, 0, Math.PI * 2);
       }
       if (p.tier === 3) {
         const bx = cx + cos * (2 * p.step);
         const by = cy + sin * (2 * p.step);
-        const branchLen = p.step * 0.85;
         for (const side of [-1, 1]) {
           const bang = ang + side * (Math.PI / 3);
-          ctx.beginPath();
-          ctx.arc(bx + Math.cos(bang) * branchLen, by + Math.sin(bang) * branchLen, p.dotR * 0.72, 0, Math.PI * 2);
-          ctx.fill();
+          const dx = bx + Math.cos(bang) * branchLen;
+          const dy = by + Math.sin(bang) * branchLen;
+          ctx.moveTo(dx + branchR, dy);
+          ctx.arc(dx, dy, branchR, 0, Math.PI * 2);
         }
       }
     }
+    ctx.fill();
   }
 
   function stopLoop() {
@@ -168,8 +173,7 @@ const siteWeather = (() => {
     lastFrame = now;
     ctx.clearRect(0, 0, width, height);
 
-    const rgb = dotColor();
-    canvas.dataset.dotColor = rgb;
+    ctx.fillStyle = `rgb(${dotColor()})`;
 
     if (mode === 'rain' || mode === 'thunder') {
       for (const p of particles) {
@@ -180,7 +184,7 @@ const siteWeather = (() => {
         const uy = p.speed / len;
         for (let k = 0; k < p.dots; k++) {
           const fade = 1 - k / p.dots;
-          ctx.fillStyle = `rgba(${rgb},${(p.alpha * fade).toFixed(3)})`;
+          ctx.globalAlpha = p.alpha * fade;
           ctx.beginPath();
           ctx.arc(p.x - ux * k * p.spacing, p.y - uy * k * p.spacing, p.r * (0.65 + 0.35 * fade), 0, Math.PI * 2);
           ctx.fill();
@@ -199,13 +203,16 @@ const siteWeather = (() => {
           ripples.splice(i, 1);
           continue;
         }
-        ctx.fillStyle = `rgba(${rgb},${(rp.alpha * (1 - progress)).toFixed(3)})`;
+        ctx.globalAlpha = rp.alpha * (1 - progress);
+        ctx.beginPath();
         for (let d = 0; d < 12; d++) {
           const ang = (d / 12) * Math.PI * 2;
-          ctx.beginPath();
-          ctx.arc(rp.x + Math.cos(ang) * rp.r, rp.y + Math.sin(ang) * rp.r * 0.34, 1.05, 0, Math.PI * 2);
-          ctx.fill();
+          const dx = rp.x + Math.cos(ang) * rp.r;
+          const dy = rp.y + Math.sin(ang) * rp.r * 0.34;
+          ctx.moveTo(dx + 1.05, dy);
+          ctx.arc(dx, dy, 1.05, 0, Math.PI * 2);
         }
+        ctx.fill();
       }
       if (mode === 'thunder') {
         if (now >= nextFlashAt) {
@@ -214,21 +221,24 @@ const siteWeather = (() => {
         }
         if (lightning) {
           if (lightning.flash > 0.005) {
-            ctx.fillStyle = `rgba(${rgb},${lightning.flash.toFixed(3)})`;
+            ctx.globalAlpha = lightning.flash;
             ctx.fillRect(0, 0, width, height);
             lightning.flash *= 0.84;
           }
-          ctx.fillStyle = `rgba(${rgb},${lightning.alpha.toFixed(3)})`;
+          ctx.globalAlpha = lightning.alpha;
+          ctx.beginPath();
           for (let i = 0; i < lightning.pts.length - 1; i++) {
             const a = lightning.pts[i];
             const b = lightning.pts[i + 1];
             for (let j = 0; j < 8; j++) {
               const stepT = j / 8;
-              ctx.beginPath();
-              ctx.arc(a.x + (b.x - a.x) * stepT, a.y + (b.y - a.y) * stepT, 1.45, 0, Math.PI * 2);
-              ctx.fill();
+              const dx = a.x + (b.x - a.x) * stepT;
+              const dy = a.y + (b.y - a.y) * stepT;
+              ctx.moveTo(dx + 1.45, dy);
+              ctx.arc(dx, dy, 1.45, 0, Math.PI * 2);
             }
           }
+          ctx.fill();
           lightning.alpha -= 2.4 * dt;
           if (lightning.alpha <= 0) lightning = null;
         }
@@ -238,7 +248,7 @@ const siteWeather = (() => {
         p.phase += p.freq * dt;
         p.angle += p.spin * dt;
         p.y += p.vy * dt;
-        drawDottedSnowflake(p.x + Math.sin(p.phase) * p.sway, p.y, p, rgb);
+        drawDottedSnowflake(p.x + Math.sin(p.phase) * p.sway, p.y, p);
         if (p.y > height + 30) {
           p.y = -30;
           p.x = rand(0, width);
@@ -246,6 +256,7 @@ const siteWeather = (() => {
       }
     }
 
+    ctx.globalAlpha = 1;
     rafId = requestAnimationFrame(frame);
   }
 

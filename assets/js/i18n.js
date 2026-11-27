@@ -543,5 +543,6 @@
   document.addEventListener('focusin',event=>{
     if (!event.target.closest('.language-control')) closeMenu();
   });
-  window.siteI18n = {apply,set,t,countPhotos,locationLabel,get language(){return language;}};
+  const locale = () => (language === 'zh' ? 'zh-CN' : language);
+  window.siteI18n = {apply,set,t,locale,countPhotos,locationLabel,get language(){return language;}};
 })();

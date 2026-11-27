@@ -551,7 +551,7 @@
     const response = await fetch(new URL(`index.html?regression=${Date.now()}`,root),{cache:'no-store'});
     if (!response.ok) throw new Error('Serve the project root over HTTP before running checks.');
     const documentCopy = new DOMParser().parseFromString(await response.text(),'text/html');
-    documentCopy.querySelector('script[src*="supabase-"]').remove();
+    documentCopy.querySelector('script[src*="supabase-"]')?.remove();
     if (options.guestbookScriptMissing) documentCopy.querySelector('script[src*="guestbook.js"]').remove();
     documentCopy.querySelectorAll('link[href*="fonts."]').forEach(link=>link.remove());
     if (options.cachedMapBackground) {
@@ -576,6 +576,7 @@
       const view = frame.contentWindow;
       const document = frame.contentDocument;
       await waitFor(()=>view.regressionState?.reads>0 && !document.querySelector('#main').textContent.includes('Connecting to Supabase'));
+      if (options.backup) await view.siteAdminTools?.();
       await check({view,document,state:view.regressionState});
       assert(view.regressionState.writes===0,'A test attempted a cloud mutation.');
       assert(view.regressionState.violations.length===0,'Content Security Policy blocked a resource.');
@@ -2387,7 +2388,7 @@
     })],
     ['3D moon follows lunar phases and remains renderable',async()=>{
       const {celestialDirections,moonSurfaceOrientation,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js',root));
-      const THREE=await import(new URL('vendor/three.module.js',root));
+      const THREE=await import(new URL('vendor/three.module.min.js',root));
       const illumination=date=>{
         const {sun,moon}=celestialDirections(new Date(date));
         return (1-sun.dot(moon))/2;
@@ -3362,6 +3363,11 @@
         assert((state.pageViewPosts || 0)===0,'Repeated page loads in the same session double-counted views.');
       });
       sessionStorage.removeItem('jiaqi-photo-viewed-v1');
+      await fixture({admin:true},async({state})=>{
+        await new Promise(resolve=>setTimeout(resolve,1050));
+        assert((state.pageViewPosts || 0)===0,'Signed-in admin on public routes should not record a page view.');
+      });
+      sessionStorage.removeItem('jiaqi-photo-viewed-v1');
       await fixture({admin:true},async({view,state})=>{
         view.location.hash='/admin';
         await new Promise(resolve=>setTimeout(resolve,1050));
@@ -3375,10 +3381,14 @@
         await waitFor(()=>document.querySelector('#analytics-admin .analytics-stat-value')?.textContent.includes('1,234'),'admin analytics values');
         const values=[...document.querySelectorAll('#analytics-admin .analytics-stat-value')].map(el=>el.textContent);
         assert(values.join('|')==='1,234|320|88|12',`Unexpected analytics metric values: ${values.join('|')}`);
+        assert(document.title==='Manage photographs · Jiaqi LI','English admin document title did not match.');
         view.siteI18n.set('zh');
         assert(document.querySelector('#analytics-admin-title').textContent==='网站浏览量','Analytics heading did not localize to Chinese.');
+        assert(document.querySelector('.analytics-admin-note').textContent.includes('2026年'),'Analytics date did not localize to Chinese.');
+        assert(document.title==='管理照片 · Jiaqi LI','Chinese admin document title did not update.');
         view.siteI18n.set('fr');
         assert(document.querySelector('#analytics-admin-title').textContent==='Visites du site','Analytics heading did not localize to French.');
+        assert(document.title==='Gérer les photos · Jiaqi LI','French admin document title did not update.');
       });
       await fixture({admin:true,analyticsMissing:true},async({view,document})=>{
         view.location.hash='/admin';

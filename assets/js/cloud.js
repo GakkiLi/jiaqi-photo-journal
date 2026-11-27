@@ -20,7 +20,89 @@ const cloud = (() => {
   let adminSnapshot = '';
   let started = false;
   let restorePreview = null;
+  let resolveAuthReady;
+  const authReady = new Promise(resolve => { resolveAuthReady = resolve; });
+  let authInitRequest = null;
+  let adminToolsRequest = null;
+  const loadedScripts = new Map();
   const signedImages = new Map();
+
+  function loadScript(src) {
+    const url = new URL(src, document.baseURI).href;
+    if (!loadedScripts.has(url)) {
+      loadedScripts.set(url, new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = url;
+        script.onload = resolve;
+        script.onerror = () => {
+          loadedScripts.delete(url);
+          reject(new Error(`Could not load script: ${src}`));
+        };
+        document.head.append(script);
+      }));
+    }
+    return loadedScripts.get(url);
+  }
+  function hasStoredAuthSession() {
+    try {
+      const prefix = `sb-${new URL(projectURL).hostname.split('.')[0]}-auth-token`;
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith(prefix) && localStorage.getItem(key)) return true;
+      }
+    } catch {}
+    return false;
+  }
+  function ensureAdminTools() {
+    if (globalThis.fflate && globalThis.siteLocations && globalThis.siteBackup) return Promise.resolve();
+    if (!adminToolsRequest) {
+      adminToolsRequest = Promise.all([
+        globalThis.fflate ? Promise.resolve() : loadScript('vendor/fflate-0.8.2.min.js'),
+        globalThis.siteLocations ? Promise.resolve() : loadScript('assets/js/locations.js?v=country-codes-2'),
+        globalThis.siteBackup ? Promise.resolve() : loadScript('assets/js/backup.js?v=backup-8')
+      ]).catch(error => {
+        adminToolsRequest = null;
+        throw error;
+      });
+    }
+    return adminToolsRequest;
+  }
+  function initAuth() {
+    if (authInitRequest) return authInitRequest;
+    authInitRequest = (async () => {
+      try {
+        if (!globalThis.supabase) await loadScript('vendor/supabase-2.57.4.js');
+        if (!globalThis.supabase) throw new Error('Supabase library could not load. Check your connection and reload.');
+        client = supabase.createClient(projectURL,publicKey,{
+          auth:{detectSessionInUrl:false},
+          global:{fetch:(url,options)=>fetch(url,{...options,signal:options?.signal || AbortSignal.timeout(20000)})}
+        });
+        const {data,error} = await client.auth.getSession();
+        fail(error);
+        user = data.session?.user || null;
+        client.auth.onAuthStateChange((_event,session)=>{
+          const previous = user?.id;
+          user = session?.user || null;
+          if (previous !== user?.id) {
+            globalThis.siteGuestbook?.resetAdmin();
+            adminRows = [];
+            restorePreview = null;
+            selectedId = '';
+            newlyUploadedId = '';
+            if (!busy) setTimeout(()=>action(async()=>{await refresh(isAdmin());}),0);
+          }
+        });
+      } catch (error) {
+        authInitRequest = null;
+        message = error.message;
+        console.error('Cloud initialization failed:',error);
+      } finally {
+        ready = true;
+        resolveAuthReady();
+      }
+    })();
+    return authInitRequest;
+  }
   const pendingImages = new Map();
   const imageSignQueue = new Map();
   let imageSignScheduled = false;
@@ -578,8 +660,23 @@ const cloud = (() => {
   function renderAdmin() {
     const shell = `<div class="page-shell admin-shell"><div class="page-heading"><div><span class="eyebrow">PRIVATE WORKSPACE</span><h1>Manage photographs</h1></div></div>`;
     let content;
-    if (!ready) {
+    const needsAuth = !client && !message;
+    const needsTools = isAdmin() && (!globalThis.siteLocations || !globalThis.siteBackup || !globalThis.fflate);
+    if (!ready || needsAuth || needsTools) {
       content = '<p>Connecting to Supabase...</p>';
+      const tasks = [];
+      if (needsAuth) tasks.push(initAuth());
+      if (needsTools || needsAuth) tasks.push(ensureAdminTools());
+      Promise.all(tasks).then(async () => {
+        if (isAdmin() && !adminRows.length && !busy) {
+          try { await refresh(true); }
+          catch (error) { message = error.message; }
+        }
+        if (route().isAdmin && !hasUnsavedEdits() && !busy) renderAdmin();
+      }).catch(error => {
+        message = error.message;
+        if (route().isAdmin && !hasUnsavedEdits() && !busy) renderAdmin();
+      });
     } else if (!user) {
       content = `<form id="cloud-login" class="admin-form"><h2>Administrator sign in</h2><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="button button-dark" type="submit">Sign in</button><p>Registration is closed. Only the configured administrator can edit.</p></form>`;
     } else if (!isAdmin()) {
@@ -621,7 +718,7 @@ const cloud = (() => {
     }
     setBusy(busy);
     if (globalThis.siteI18n) siteI18n.apply($('#main'));
-    siteLocations.mount($('#main'));
+    globalThis.siteLocations?.mount($('#main'));
     mountTagPickers($('#main'));
     updateOrderStatus();
     icons();
@@ -1201,32 +1298,13 @@ const cloud = (() => {
     });
     window.addEventListener('online',()=>recover());
     const published = recover(true);
-    try {
-      if (!globalThis.supabase) throw new Error('Supabase library could not load. Check your connection and reload.');
-      client = supabase.createClient(projectURL,publicKey,{
-        auth:{detectSessionInUrl:false},
-        global:{fetch:(url,options)=>fetch(url,{...options,signal:options?.signal || AbortSignal.timeout(20000)})}
-      });
-      const {data,error} = await client.auth.getSession();
-      fail(error);
-      user = data.session?.user || null;
-      client.auth.onAuthStateChange((_event,session)=>{
-        const previous = user?.id;
-        user = session?.user || null;
-        if (previous !== user?.id) {
-          globalThis.siteGuestbook?.resetAdmin();
-          adminRows = [];
-          restorePreview = null;
-          selectedId = '';
-          newlyUploadedId = '';
-          if (!busy) setTimeout(()=>action(async()=>{await refresh(isAdmin());}),0);
-        }
-      });
-    } catch (error) {
-      message = error.message;
-      console.error('Cloud initialization failed:',error);
+    const shouldInitAuth = route().isAdmin || Boolean(globalThis.supabase) || hasStoredAuthSession();
+    if (shouldInitAuth) {
+      await initAuth();
+    } else {
+      ready = true;
+      resolveAuthReady();
     }
-    ready = true;
     await published;
     if (isAdmin()) {
       try { await refresh(true); }
@@ -1340,7 +1418,8 @@ const cloud = (() => {
     event.preventDefault();
     event.returnValue='';
   });
-  return {photos,renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,
+  globalThis.siteAdminTools = ensureAdminTools;
+  return {photos,renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,isAdmin,authReady,ensureAdminTools,
     guestbook:{projectURL,publicPage:guestbookPublicPage,submit:guestbookSubmit,adminPage:guestbookAdminPage,
       moderate:guestbookModerate,revision:guestbookRevision,restore:guestbookRestore,setBusy}};
 })();
