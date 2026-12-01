@@ -412,6 +412,29 @@
     'Zoom photograph out': {zh:'缩小照片',fr:'Réduire la photographie'},
     'Fit photograph': {zh:'显示完整照片',fr:'Afficher toute la photographie'},
     'Image pixel scale': {zh:'图像像素比例',fr:'Échelle des pixels de l’image'},
+    'Rate this photograph': {zh:'为这张照片评分',fr:'Noter cette photographie'},
+    '1 out of 5': {zh:'5 分中的 1 分',fr:'1 sur 5'},
+    '2 out of 5': {zh:'5 分中的 2 分',fr:'2 sur 5'},
+    '3 out of 5': {zh:'5 分中的 3 分',fr:'3 sur 5'},
+    '4 out of 5': {zh:'5 分中的 4 分',fr:'4 sur 5'},
+    '5 out of 5': {zh:'5 分中的 5 分',fr:'5 sur 5'},
+    'Sell the camera please.': {zh:'摄影的第一桶金是卖相机',fr:'Le premier revenu du photographe ? Revendre son appareil photo.'},
+    'Poor camera you have.': {zh:'相机问题',fr:'On va dire que c’est l’appareil.'},
+    'Fine, just fine.': {zh:'NPC',fr:'Ça va, sans plus.'},
+    'Not bad.': {zh:'行',fr:'Pas mal.'},
+    'Like it.': {zh:'不错',fr:'J’aime bien.'},
+    'Your rating is saved only in this browser.': {zh:'你的评分仅保存在此浏览器中。',fr:'Votre note est enregistrée uniquement dans ce navigateur.'},
+    'One rating per photograph. You can change your score later.': {zh:'每张照片可评一次，之后可以修改分数。',fr:'Une note par photo, modifiable à tout moment.'},
+    'Could not save your rating on this device.': {zh:'无法在此设备上保存评分。',fr:'Impossible d’enregistrer votre note sur cet appareil.'},
+    'Community rating': {zh:'社区评分',fr:'Note de la communauté'},
+    'Community summary appears after five ratings.': {zh:'累计达到 5 份评分后显示社区统计。',fr:'La moyenne apparaît à partir de cinq notes.'},
+    'Community ratings could not be loaded. Please try again later.': {zh:'暂时无法读取社区评分，请稍后重试。',fr:'Impossible de charger les notes. Réessayez plus tard.'},
+    'Community rating could not be submitted. Your score is saved on this browser.': {zh:'社区评分提交失败，你的分数已保存在此浏览器中。',fr:'Envoi impossible. Votre note reste enregistrée dans ce navigateur.'},
+    'Community ratings are not configured yet. Please try again later.': {zh:'社区评分尚未完成配置，请稍后重试。',fr:'Les notes communautaires ne sont pas encore configurées. Réessayez plus tard.'},
+    'Retry sending rating': {zh:'重试提交评分',fr:'Réessayer d’envoyer la note'},
+    'Submit my saved rating': {zh:'提交我之前保存的评分',fr:'Envoyer ma note enregistrée'},
+    '12 ratings': {zh:'12 份评分',fr:'12 notes'},
+    'Preview · sample data, not real ratings': {zh:'预览 · 示例数据，并非真实评分',fr:'Aperçu · données fictives, pas de vraies notes'},
     'Reset map': {zh:'重置地图视图',fr:'Réinitialiser la carte'},
     'Map controls': {zh:'地图缩放控制',fr:'Commandes de la carte'},
     'Map locations': {zh:'地图地点',fr:'Lieux sur la carte'},
@@ -464,6 +487,12 @@
     if (language === 'zh') return `${total} 张照片`;
     if (language === 'fr') return `${total} photo${total === 1 ? '' : 's'}`;
     return `${total} photograph${total === 1 ? '' : 's'}`;
+  }
+  function countRatings(count) {
+    const total=Number(count);
+    if (language==='zh') return `${total} 份评分`;
+    if (language==='fr') return `${total} note${total===1?'':'s'}`;
+    return `${total} rating${total===1?'':'s'}`;
   }
   function locationLabel(location,count) {
     if (language === 'zh') return `查看 ${location} 的 ${countPhotos(count)}`;
@@ -557,5 +586,5 @@
     if (!event.target.closest('.language-control')) closeMenu();
   });
   const locale = () => (language === 'zh' ? 'zh-CN' : language);
-  window.siteI18n = {apply,set,t,locale,countPhotos,locationLabel,get language(){return language;}};
+  window.siteI18n = {apply,set,t,locale,countPhotos,countRatings,locationLabel,get language(){return language;}};
 })();

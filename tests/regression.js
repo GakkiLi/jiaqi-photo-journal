@@ -4,6 +4,18 @@
   if (script?.dataset.fixture) {
     const options = JSON.parse(script.dataset.fixture);
     const state = {reads:0,signReads:0,signPaths:[],pendingSignResponses:[],writes:0,fixtureWrites:0,confirmations:0,accept:false,topologyReads:0,violations:[],objects:new Map(),operations:[]};
+    state.ratingVotes=new Map();
+    state.ratingAttempts=0;
+    state.ratingSubmissions=0;
+    (options.ratingSeed || []).forEach((rating,index)=>state.ratingVotes.set(`test-first:seed-${index}`,rating));
+    const NativeDate = globalThis.Date;
+    if (options.themeNow) {
+      globalThis.Date = class extends NativeDate {
+        constructor(...args) { if (args.length) super(...args); else super(options.themeNow); }
+        static now() { return new NativeDate(options.themeNow).getTime(); }
+      };
+    }
+    NativeDate.prototype.getHours = function() { return options.themeLocalHour ?? 12; };
     state.previewFailure=Boolean(options.previewFailure);
     state.signReadsReleased=false;
     state.releaseSignReads=()=>{
@@ -251,11 +263,12 @@
     globalThis.Image.prototype=NativeImage.prototype;
     const storage = new Map();
     if (options.savedTheme) storage.set('jiaqi-photo-theme',options.savedTheme);
+    if (options.savedRating) storage.set('jiaqi-photo-ratings',JSON.stringify({'test-first':options.savedRating}));
     Object.defineProperty(globalThis,'localStorage',{value:{getItem:key=>storage.get(key) ?? null,setItem:(key,value)=>storage.set(key,String(value))}});
     globalThis.confirm = ()=>{state.confirmations++;return state.accept;};
     const nativeFetch = globalThis.fetch.bind(globalThis);
     globalThis.fetch = async (input,init)=>{
-      const url = new URL(input instanceof Request ? input.url : input,location.href);
+      const url = new URL(input instanceof Request ? input.url : input,document.baseURI);
       const method = init?.method || (input instanceof Request ? input.method : 'GET');
       if (options.backup && url.pathname.includes('/Leica_Photo/')) return new Response(
         url.pathname.endsWith(`/${state.invalidBundledName}`)?'invalid image':backupImage,{headers:{'Content-Type':'image/jpeg'}});
@@ -357,6 +370,12 @@
         if (options.weatherFailure) throw new Error('Simulated weather outage');
         return Response.json({mode: options.weather || 'none'});
       }
+      if (url.origin === new URL(document.baseURI).origin && url.pathname === '/api/theme-timezone') {
+        state.themeRequested = true;
+        if (options.holdTheme) await new Promise(resolve=>{state.releaseTheme=resolve;});
+        if (options.themeFailure) throw new Error('Simulated timezone outage');
+        return Response.json({timezone:options.themeTimezone || null});
+      }
       if (url.origin !== new URL(document.baseURI).origin) throw new Error('Unexpected external test request.');
       return nativeFetch(input,init);
     };
@@ -408,6 +427,29 @@
         return {data:{id},error:null};
       }})})}),insert:forbid}),
       rpc:async(name,parameters)=>{
+        if (name==='portfolio_photo_rating' || name==='portfolio_submit_photo_rating') {
+          if (options.ratingMissing) return {error:{code:'PGRST202',message:'Fixture rating migration missing'}};
+          if (options.ratingFailure && (options.ratingFailure!=='first-submit' || state.ratingAttempts===0) &&
+            name==='portfolio_submit_photo_rating') {
+            state.ratingAttempts++;
+            return {error:{message:'Fixture rating submission failed'}};
+          }
+          const photoId=parameters.p_photo_id;
+          const voter=parameters.p_token;
+          if (name==='portfolio_submit_photo_rating') {
+            state.ratingAttempts++;
+            state.ratingSubmissions++;
+            state.ratingVotes.set(`${photoId}:${voter}`,parameters.p_rating);
+          }
+          const ownRating=state.ratingVotes.get(`${photoId}:${voter}`) ?? null;
+          if (ownRating===null) return {data:{rating:null,count:null,average:null},error:null};
+          const votes=[...state.ratingVotes.entries()].filter(([key])=>key.startsWith(`${photoId}:`)).map(([,rating])=>rating);
+          const count=votes.length;
+          return {data:{
+            rating:ownRating,count:count>=5?count:null,
+            average:count>=5?Math.round(votes.reduce((sum,value)=>sum+value,0)/count*10)/10:null
+          },error:null};
+        }
         if (name==='portfolio_get_page_views') {
           if (!options.admin) return forbid();
           if (options.analyticsMissing) return {error:{code:'PGRST202',message:'Could not find the function public.portfolio_get_page_views'}};
@@ -674,6 +716,88 @@
     return {svg,canvas,moon,farDensity,farFrame,earth:document.querySelector('#earth-target'),marker:document.querySelector('#moon-location-marker')};
   }
   const cases = [
+    ['Leaf navigation follows routes, flips in both directions and respects reduced motion',async()=>{
+      const aligned=(leaf,active)=>{
+        const a=active.getBoundingClientRect(),b=leaf.getBoundingClientRect();
+        return Math.abs(a.left-b.left)<1 && Math.abs(a.top-b.top)<1 &&
+          Math.abs(a.width-b.width)<1 && Math.abs(a.height-b.height)<1;
+      };
+      await fixture({},async({view,document})=>{
+        const nav=document.querySelector('.site-header nav');
+        const leaf=nav.querySelector('.nav-leaf');
+        const link=name=>nav.querySelector(`[data-nav="${name}"]`);
+        assert(!leaf.hidden && aligned(leaf,link('home')) && !leaf.getAnimations().length,'Initial leaf is not aligned or animated.');
+        assert(nav.querySelectorAll('a[href][data-nav]').length===4 && leaf.getAttribute('aria-hidden')==='true','Navigation semantics changed.');
+        view.location.hash='/about';
+        await waitFor(()=>link('about').getAttribute('aria-current')==='page','About navigation');
+        const first=leaf.getAnimations()[0];
+        assert(first && first.effect.getKeyframes().some(frame=>frame.transform?.includes('rotateY(-90deg)')),
+          'Forward navigation did not flip the leaf.');
+        first.pause();
+        first.currentTime=220;
+        view.location.hash='/';
+        await waitFor(()=>link('home').getAttribute('aria-current')==='page','Home navigation');
+        const second=leaf.getAnimations()[0];
+        assert(first.playState==='idle' && second,'Rapid navigation did not replace the first flip.');
+        assert(second.effect.getKeyframes().some(frame=>frame.transform?.includes('rotateY(90deg)')),
+          'Reverse navigation did not reverse the flip.');
+        second.finish();
+        assert(aligned(leaf,link('home')),'Leaf did not settle on the active link.');
+        view.location.hash='/category/street';
+        await waitFor(()=>link('works').getAttribute('aria-current')==='page','category navigation');
+        leaf.getAnimations().forEach(animation=>animation.finish());
+        assert(aligned(leaf,link('works')),'Category page does not highlight Works.');
+        view.siteI18n.set('fr');
+        await new Promise(resolve=>view.requestAnimationFrame(resolve));
+        assert(aligned(leaf,link('works')) && !leaf.getAnimations().length,'Language change moved or replayed the leaf.');
+        view.frameElement.style.width='360px';
+        await waitFor(()=>aligned(leaf,link('works')) && nav.offsetWidth<360,'responsive leaf');
+        document.querySelector('#theme-toggle').click();
+        assert(getComputedStyle(leaf).backgroundColor!==getComputedStyle(nav).backgroundColor,'Dark theme leaf lacks contrast.');
+      });
+      await fixture({reducedMotion:true},async({view,document})=>{
+        const leaf=document.querySelector('.nav-leaf');
+        view.location.hash='/about';
+        await waitFor(()=>document.querySelector('[data-nav="about"]').getAttribute('aria-current')==='page','reduced-motion navigation');
+        assert(!leaf.getAnimations().length && aligned(leaf,document.querySelector('[data-nav="about"]')),
+          'Reduced-motion navigation did not snap to the active link.');
+      });
+    }],
+    ['Theme automatic selection follows device and IP time without overriding manual choice',async()=>{
+      for (const [hour,expected] of [[7,'dark'],[8,'light'],[19,'light'],[20,'dark']]) {
+        await fixture({themeLocalHour:hour,themeFailure:true},async({document})=>{
+          assert(document.documentElement.dataset.theme===expected,`Device hour ${hour} should use ${expected}.`);
+        });
+      }
+      for (const [time,expected] of [['2026-03-01T11:59:00Z','light'],['2026-03-01T12:00:00Z','dark']]) {
+        await fixture({themeNow:time,themeTimezone:'Asia/Shanghai',themeLocalHour:expected==='light'?20:12},async({document})=>{
+          await waitFor(()=>document.documentElement.dataset.theme===expected,'IP timezone theme');
+          assert(document.querySelector('meta[name="theme-color"]').content===(expected==='light'?'#fafaf8':'#0b0b0b'),
+            'Browser theme color did not follow the automatic theme.');
+        });
+      }
+      await fixture({themeNow:'2026-03-01T12:00:00Z',themeTimezone:'Asia/Shanghai',holdTheme:true},async({document,state})=>{
+        assert(document.documentElement.dataset.theme==='light','Device time was not used while timezone was pending.');
+        document.querySelector('#theme-toggle').click();
+        document.querySelector('#theme-toggle').click();
+        state.releaseTheme();
+        await new Promise(resolve=>setTimeout(resolve,100));
+        assert(document.documentElement.dataset.theme==='light','Late timezone response overrode manual choice.');
+      });
+      await fixture({themeTimezone:'Invalid/Timezone',themeLocalHour:20},async({document})=>{
+        await new Promise(resolve=>setTimeout(resolve,100));
+        assert(document.documentElement.dataset.theme==='dark','Invalid timezone did not retain the device-time fallback.');
+      });
+    }],
+    ['Theme timezone edge response is private and contains only the timezone',async()=>{
+      const {default:handler}=await import(new URL('netlify/edge-functions/theme-timezone.js',root).href);
+      const response=handler(null,{geo:{timezone:'Asia/Shanghai',latitude:31,longitude:121}});
+      const payload=await response.json();
+      assert(JSON.stringify(payload)==='{"timezone":"Asia/Shanghai"}','Timezone response exposed unexpected location data.');
+      assert(response.headers.get('cache-control')==='private, no-store','Timezone response can be cached.');
+      const missing=await handler(null,{}).json();
+      assert(missing.timezone===null,'Missing geolocation was not reported.');
+    }],
     ['Theme toggle and photo dialog expose their active state and accessible name',async()=>{
       await fixture({},async({view,document})=>{
         const toggle=document.querySelector('#theme-toggle');
@@ -1293,7 +1417,71 @@
       await waitFor(()=>document.querySelectorAll('[data-photo]').length===2);
       assert(!document.querySelector('[data-photo="test-draft"]'),'A draft was exposed.');
     })],
-    ['Cloud image URLs are signed only for requested variants',()=>fixture({cloudVariants:true,holdSignReads:true},async({document,state})=>{
+    ['Paper Fold skips fast loads, stays briefly once shown, and does not delay slow loads',()=>fixture({cloudVariants:true,holdSignReads:true},async({view,document})=>{
+      const dialog=document.querySelector('#photo-dialog');
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
+      const card=document.querySelector('[data-photo="test-first"]');
+      const hasLoader=stage=>stage.hasAttribute('data-loader-visible');
+      const isBusy=stage=>stage.getAttribute('aria-busy')==='true';
+      function open() {
+        card.click();
+        const stage=dialog.querySelector('.detail-image');
+        assert(isBusy(stage) && !hasLoader(stage) && view.getComputedStyle(stage.querySelector('.detail-loader')).visibility==='hidden' &&
+          view.getComputedStyle(stage.querySelector('img')).opacity==='0',
+          'Paper Fold appeared before the delay, or the image was not marked as loading.');
+        return stage;
+      }
+      async function finish(stage) {
+        const image=stage.querySelector('img');
+        image.decode=()=>Promise.resolve();
+        image.dispatchEvent(new view.Event('load'));
+        await Promise.resolve();
+      }
+
+      const fast=open();
+      await finish(fast);
+      assert(!isBusy(fast) && !hasLoader(fast),'Fast image waited for Paper Fold.');
+
+      const started=view.performance.now();
+      const brief=open();
+      let shownAt, hiddenAt;
+      const observer=new view.MutationObserver(()=>{
+        if (hasLoader(brief)) shownAt=view.performance.now();
+        else hiddenAt=view.performance.now();
+      });
+      observer.observe(brief,{attributes:true,attributeFilter:['data-loader-visible']});
+      try {
+        await waitFor(()=>shownAt!==undefined,'delayed Paper Fold');
+        assert(shownAt-started>=150,'Paper Fold appeared too early.');
+        await finish(brief);
+        assert(isBusy(brief) && hasLoader(brief),'Paper Fold disappeared as soon as the image finished.');
+        await waitFor(()=>hiddenAt!==undefined,'minimum Paper Fold display');
+        assert(!isBusy(brief) && hiddenAt-shownAt>=349,'Paper Fold did not remain visible for 350 ms.');
+      } finally {
+        observer.disconnect();
+      }
+
+      const slow=open();
+      await waitFor(()=>hasLoader(slow),'slow Paper Fold');
+      await new Promise(resolve=>setTimeout(resolve,350));
+      assert(isBusy(slow) && hasLoader(slow),'Paper Fold disappeared before the slow image finished.');
+      await finish(slow);
+      assert(!isBusy(slow) && !hasLoader(slow),'A slow image waited for another Paper Fold cycle.');
+
+      const replaced=open();
+      await waitFor(()=>hasLoader(replaced),'Paper Fold before switching');
+      await finish(replaced);
+      const next=replaced.querySelector('[data-step="1"]');
+      assert(next,'The fixture has no next photograph.');
+      next.click();
+      assert(dialog.querySelector('.detail-image')!==replaced && !isBusy(replaced) && !hasLoader(replaced),
+        'Switching photographs did not cancel the old Paper Fold.');
+      const closed=open();
+      dialog.close();
+      await waitFor(()=>!isBusy(closed),'closed viewer cleanup');
+      assert(!hasLoader(closed),'Closing the viewer left Paper Fold visible.');
+    })],
+    ['Cloud image URLs are signed only for requested variants',()=>fixture({cloudVariants:true,holdSignReads:true},async({view,document,state})=>{
       const original='00000000-0000-0000-0000-000000000002.jpg';
       await waitFor(()=>state.signPaths.includes(original.replace(/\.jpg$/,'-display.jpg')) &&
         state.signPaths.includes(original.replace(/\.jpg$/,'-thumb.jpg')),'visible image signatures');
@@ -1301,10 +1489,268 @@
       document.querySelector('[data-photo="test-first"]').click();
       const stage=document.querySelector('#photo-detail .detail-image');
       assert(stage.getAttribute('aria-busy')==='true','Viewer did not indicate that the original image is loading.');
+      const loader=stage.querySelector('.detail-loader');
+      await waitFor(()=>view.getComputedStyle(loader).visibility==='visible','Paper Fold loading indicator');
+      assert(loader?.getAttribute('aria-hidden')==='true' && loader.querySelectorAll('.um-paper-fold .leaf').length===3 &&
+        view.getComputedStyle(stage.querySelector('img')).opacity==='0',
+        'Paper Fold was not shown while the original photograph was hidden.');
       await waitFor(()=>state.signPaths.includes(original),'opened photograph signature');
       state.releaseSignReads();
       await waitFor(()=>stage.querySelector('.photo-unavailable') && !stage.hasAttribute('aria-busy'),'image failure placeholder');
+      await waitFor(()=>view.getComputedStyle(loader).visibility==='hidden','Paper Fold hidden after image failure');
       await waitFor(()=>state.pendingSignResponses.length===0,'image signing fixtures');
+    })],
+    ['Photo ratings work per photograph, persist locally, and localize',()=>fixture({},async({view,document})=>{
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
+      document.querySelector('[data-photo="test-first"]').click();
+      const dialog=document.querySelector('#photo-dialog');
+      let rating=dialog.querySelector('.photo-rating');
+      assert(dialog.querySelector('.rating-community-preview[hidden]'),
+        'Community ratings were shown before the visitor had voted.');
+      assert(rating && rating.querySelectorAll('input[type="radio"]').length===5 &&
+        rating.querySelector('legend').textContent==='Rate this photograph' &&
+        rating.querySelector('.photo-rating-copy').textContent==='Rate this photograph' &&
+        rating.querySelector('.photo-rating-note').textContent==='One rating per photograph. You can change your score later.',
+        'The accessible five-pebble rating did not start in its unrated state.');
+      const secondLabel=rating.querySelector('label[data-rating="2"]');
+      secondLabel.dispatchEvent(new view.PointerEvent('pointerover',{bubbles:true}));
+      assert(rating.querySelector('.photo-rating-copy').textContent==='2/5 · Poor camera you have.',
+        'Hovering a pebble did not preview its score.');
+      secondLabel.dispatchEvent(new view.PointerEvent('pointerout',{bubbles:true}));
+      assert(rating.querySelector('.photo-rating-copy').textContent==='Rate this photograph',
+        'Leaving an unrated pebble did not restore the unrated prompt.');
+
+      const descriptions=[
+        'Sell the camera please.',
+        'Poor camera you have.',
+        'Fine, just fine.',
+        'Not bad.',
+        'Like it.'
+      ];
+      for (const [index,description] of descriptions.entries()) {
+        rating.querySelector(`input[value="${index+1}"]`).click();
+        assert(rating.querySelector('.photo-rating-copy').textContent===`${index+1}/5 · ${description}`,
+          `Rating ${index+1} did not show its requested English description.`);
+        await waitFor(()=>!rating.dataset.submitting,`submitted rating ${index+1}`);
+      }
+      const fourth=rating.querySelector('input[value="4"]');
+      fourth.click();
+      await waitFor(()=>!rating.dataset.submitting,'changed photo rating');
+      assert(rating.dataset.selected==='4' && rating.querySelector('.photo-rating-copy').textContent==='4/5 · Not bad.',
+        'Selecting a pebble did not show the requested score and description.');
+      const stored=JSON.parse(view.localStorage.getItem('jiaqi-photo-ratings'));
+      assert(stored['test-first']===4,'The photo rating was not saved locally by photo ID.');
+      secondLabel.dispatchEvent(new view.PointerEvent('pointerover',{bubbles:true}));
+      secondLabel.dispatchEvent(new view.PointerEvent('pointerout',{bubbles:true}));
+      assert(rating.dataset.selected==='4' && rating.querySelector('.photo-rating-copy').textContent==='4/5 · Not bad.',
+        'Hover preview replaced the visitor’s selected rating.');
+
+      view.siteI18n.set('zh');
+      rating=dialog.querySelector('.photo-rating');
+      assert(rating.querySelector('.photo-rating-copy').textContent==='4/5 · 行' &&
+        rating.querySelector('legend').textContent==='为这张照片评分' &&
+        rating.querySelector('.photo-rating-note').textContent==='每张照片可评一次，之后可以修改分数。',
+        'The saved score or rating control did not localize to Chinese.');
+      ['摄影的第一桶金是卖相机','相机问题','NPC','行','不错'].forEach((description,index)=>{
+        const label=rating.querySelector(`label[data-rating="${index+1}"]`);
+        label.dispatchEvent(new view.PointerEvent('pointerover',{bubbles:true}));
+        assert(rating.querySelector('.photo-rating-copy').textContent===`${index+1}/5 · ${description}`,
+          `Rating ${index+1} did not show its requested Chinese description.`);
+      });
+      view.siteI18n.set('fr');
+      rating=dialog.querySelector('.photo-rating');
+      assert(rating.querySelector('.photo-rating-copy').textContent==='4/5 · Pas mal.' &&
+        rating.querySelector('.photo-rating-note').textContent==='Une note par photo, modifiable à tout moment.',
+        'The saved score description did not localize to French.');
+      [
+        'Le premier revenu du photographe ? Revendre son appareil photo.',
+        'On va dire que c’est l’appareil.',
+        'Ça va, sans plus.',
+        'Pas mal.',
+        'J’aime bien.'
+      ].forEach((description,index)=>{
+        const label=rating.querySelector(`label[data-rating="${index+1}"]`);
+        label.dispatchEvent(new view.PointerEvent('pointerover',{bubbles:true}));
+        assert(rating.querySelector('.photo-rating-copy').textContent===`${index+1}/5 · ${description}`,
+          `Rating ${index+1} did not show its French description.`);
+      });
+
+      dialog.querySelector('[data-step="1"]').click();
+      rating=dialog.querySelector('.photo-rating');
+      assert(rating.dataset.photoRating==='test-second' && rating.dataset.selected==='0' &&
+        rating.querySelector('.photo-rating-copy').textContent==='Noter cette photographie',
+        'A different photograph inherited another photo’s rating.');
+      dialog.querySelector('[data-step="-1"]').click();
+      rating=dialog.querySelector('.photo-rating');
+      assert(rating.dataset.selected==='4' && rating.querySelector('input[value="4"]').checked,
+        'Returning to a photograph did not restore its saved rating.');
+    })],
+    ['Community rating preview shows sample data after a personal rating',()=>fixture({},async({view,document})=>{
+      assert(view.ratingPreviewEnabled(new URL('http://127.0.0.1/?rating-preview=1')) &&
+        !view.ratingPreviewEnabled(new URL('http://127.0.0.1/')) &&
+        !view.ratingPreviewEnabled(new URL('https://example.com/?rating-preview=1')),
+        'The sample preview was not restricted to opted-in local hosts.');
+      view.ratingPreviewEnabled=()=>true;
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
+      document.querySelector('[data-photo="test-first"]').click();
+      const dialog=document.querySelector('#photo-dialog');
+      let sample=dialog.querySelector('.rating-community-preview');
+      assert(sample?.hidden,'Community sample was shown before the visitor rated the photo.');
+      dialog.querySelector('.photo-rating input[value="4"]').click();
+      assert(!sample.hidden && sample.textContent.includes('4.4') &&
+        sample.textContent.includes('12 ratings') && sample.textContent.includes('Preview · sample data, not real ratings'),
+        'The community mockup did not show a clearly labelled example after rating.');
+      view.frameElement.style.width='390px';
+      await waitFor(()=>view.innerWidth===390,'mobile preview width');
+      assert(document.documentElement.scrollWidth<=view.innerWidth &&
+        sample.getBoundingClientRect().right<=view.innerWidth,
+        'The community mockup overflows the mobile viewport.');
+      view.siteI18n.set('zh');
+      sample=dialog.querySelector('.rating-community-preview');
+      assert(!sample.hidden && sample.textContent.includes('社区评分') && sample.textContent.includes('12 份评分') &&
+        sample.textContent.includes('预览 · 示例数据，并非真实评分'),'The community mockup did not localize.');
+      dialog.querySelector('[data-step="1"]').click();
+      assert(dialog.querySelector('.rating-community-preview').hidden,
+        'The community mockup was shown for an unrated photograph.');
+      dialog.querySelector('[data-step="-1"]').click();
+      assert(!dialog.querySelector('.rating-community-preview').hidden,
+        'The community mockup did not return for a previously rated photograph.');
+    })],
+    ['Anonymous community ratings appear after five votes and can be changed per photograph',()=>fixture({ratingSeed:[5,4,4,3]},async({view,document,state})=>{
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
+      document.querySelector('[data-photo="test-first"]').click();
+      const dialog=document.querySelector('#photo-dialog');
+      const group=dialog.querySelector('.photo-rating');
+      const community=dialog.querySelector('[data-community-rating]');
+      assert(community.hidden,'A visitor who has not voted saw the community result.');
+      group.querySelector('input[value="4"]').click();
+      await waitFor(()=>state.ratingSubmissions===1 && !community.hidden,'five-vote community result');
+      assert(community.querySelector('[data-community-average]').textContent==='4.0' &&
+        community.querySelector('[data-community-count]').textContent==='· 5 ratings',
+        'The five-vote average or count is incorrect.');
+      const voterToken=view.localStorage.getItem('jiaqi-photo-rating-voter');
+      assert(/^[0-9a-f]{64}$/.test(voterToken),'The anonymous voter credential is invalid.');
+      group.querySelector('input[value="2"]').click();
+      await waitFor(()=>state.ratingSubmissions===2 &&
+        community.querySelector('[data-community-average]').textContent==='3.6','changed community rating');
+      assert(state.ratingVotes.size===5,'Changing a rating added another vote instead of replacing it.');
+      dialog.querySelector('[data-step="1"]').click();
+      await waitFor(()=>dialog.querySelector('h2').textContent==='Second photo','next photograph');
+      assert(dialog.querySelector('[data-community-rating]').hidden,'A rating was shared between photographs.');
+      dialog.querySelector('[data-step="-1"]').click();
+      await waitFor(()=>dialog.querySelector('.photo-rating').dataset.selected==='2' &&
+        !dialog.querySelector('[data-community-rating]').hidden,'restored anonymous rating');
+      assert(view.localStorage.getItem('jiaqi-photo-rating-voter')===voterToken,
+        'The anonymous credential changed between photographs.');
+    })],
+    ['A previously saved browser rating can be explicitly submitted to the community',()=>fixture({savedRating:4,ratingSeed:[5,4,4,3]},async({document,state})=>{
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
+      document.querySelector('[data-photo="test-first"]').click();
+      const dialog=document.querySelector('#photo-dialog');
+      const submit=dialog.querySelector('[data-rating-submit]');
+      await waitFor(()=>!submit.hidden,'saved rating submission action');
+      submit.click();
+      await waitFor(()=>state.ratingSubmissions===1 &&
+        dialog.querySelector('[data-community-rating] [data-community-average]').textContent==='4.0',
+        'submitted previously saved rating');
+      assert(dialog.querySelector('.photo-rating').dataset.selected==='4',
+        'Submitting a saved rating changed the visitor’s selected score.');
+    })],
+    ['Community rating remains private before five votes and can retry a failed submission',()=>fixture({ratingFailure:'first-submit'},async({view,document,state})=>{
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
+      document.querySelector('[data-photo="test-first"]').click();
+      const dialog=document.querySelector('#photo-dialog');
+      const group=dialog.querySelector('.photo-rating');
+      group.querySelector('input[value="5"]').click();
+      const failure=group.querySelector('.photo-rating-cloud-error');
+      await waitFor(()=>failure.textContent.includes('could not be submitted'),'rating submission failure');
+      assert(view.localStorage.getItem('jiaqi-photo-ratings')?.includes('"test-first":5') &&
+        dialog.querySelector('[data-community-rating]').hidden &&
+        !group.querySelector('[data-rating-retry]').hidden,
+        'A failed vote was not kept locally with a retry option.');
+      group.querySelector('[data-rating-retry]').click();
+      await waitFor(()=>state.ratingSubmissions===1 && !dialog.querySelector('[data-community-rating]').hidden,
+        'rating retry');
+      assert(dialog.querySelector('[data-community-rating] [data-community-status]').textContent.includes('five ratings'),
+        'A summary was exposed before the five-vote minimum.');
+    })],
+    ['Missing community rating migration reports setup guidance without losing the local score',()=>fixture({ratingMissing:true},async({view,document})=>{
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
+      document.querySelector('[data-photo="test-first"]').click();
+      const group=document.querySelector('.photo-rating');
+      group.querySelector('input[value="3"]').click();
+      await waitFor(()=>group.querySelector('.photo-rating-cloud-error').textContent.includes('not configured'),
+        'missing ratings migration notice');
+      assert(view.localStorage.getItem('jiaqi-photo-ratings')?.includes('"test-first":3') &&
+        !group.querySelector('[data-rating-retry]').hidden,
+        'The visitor cannot recover a locally saved rating after database setup.');
+    })],
+    ['Community rating layout fits short desktop photo viewers without scrolling',()=>fixture({},async({view,document})=>{
+      view.ratingPreviewEnabled=()=>true;
+      await detailZoomFixture(view,document,3200,2000);
+      const dialog=document.querySelector('#photo-dialog');
+      view.frameElement.style.width='1021px';
+      view.frameElement.style.height='691px';
+      await waitFor(()=>view.innerWidth===1021 && view.innerHeight===691,'resized photo viewer');
+      const viewport=dialog.querySelector('.detail-viewport');
+      await waitFor(()=>viewport.dataset.zoomScale==='1','resized viewer fit');
+      await new Promise(resolve=>view.requestAnimationFrame(()=>view.requestAnimationFrame(resolve)));
+      const initialInfo=dialog.querySelector('.detail-info');
+      assert(dialog.querySelector('.rating-community-preview').hidden &&
+        initialInfo.scrollHeight<=initialInfo.clientHeight+1,'The unrated preview requires scrolling.');
+      const zoomIn=dialog.querySelector('[data-detail-zoom="in"]');
+      assert(!zoomIn.disabled,`Preview zoom unavailable (maximum ${viewport.dataset.zoomMax}).`);
+      zoomIn.click();
+      await waitFor(()=>Number(viewport.dataset.zoomScale)>1,'preview viewer zoom');
+      const initialViewport=viewport.getBoundingClientRect();
+      dialog.querySelector('.photo-rating input[value="1"]').click();
+      await new Promise(resolve=>view.requestAnimationFrame(()=>view.requestAnimationFrame(resolve)));
+      assert(Number(viewport.dataset.zoomScale)>1 && viewport.getBoundingClientRect().height===initialViewport.height,
+        'Showing the community sample changed the zoom or image area.');
+      dialog.querySelector('[data-detail-zoom="reset"]').click();
+      await waitFor(()=>viewport.dataset.zoomScale==='1','preview viewer zoom reset');
+      for (const language of ['en','zh','fr']) {
+        view.siteI18n.set(language);
+        const info=dialog.querySelector('.detail-info');
+        const tags=info.querySelector('.tags');
+        for (const name of ['Light and Shadow','Street','Architecture','Photography']) {
+          const tag=document.createElement('a');
+          tag.className='tag';
+          tag.href='#/works';
+          tag.textContent=`# ${name}`;
+          tags.append(tag);
+        }
+        for (const {width,height} of [{width:1021,height:691},{width:834,height:548},{width:1280,height:720}]) {
+          view.frameElement.style.width=`${width}px`;
+          view.frameElement.style.height=`${height}px`;
+          await waitFor(()=>view.innerWidth===width && view.innerHeight===height,'resized photo viewer');
+          await new Promise(resolve=>view.requestAnimationFrame(resolve));
+          assert(info.scrollHeight<=info.clientHeight+1,
+            `${language} community rating requires scrolling at ${width}×${height}.`);
+          const infoBounds=info.getBoundingClientRect();
+          for (const element of [info.querySelector('.close-dialog'),info.querySelector('.photo-rating'),
+            info.querySelector('.rating-community-preview'),info.querySelector('.source-label')]) {
+            const bounds=element.getBoundingClientRect();
+            assert(bounds.top>=infoBounds.top-1 && bounds.bottom<=infoBounds.bottom+1,
+              `${language} viewer content is clipped at ${width}×${height}.`);
+          }
+          assert(info.querySelector('.close-dialog').getBoundingClientRect().height>=32,
+            'The close button was compressed to fit.');
+          const viewport=dialog.querySelector('.detail-viewport').getBoundingClientRect();
+          const toolbar=dialog.querySelector('.detail-toolbar').getBoundingClientRect();
+          assert(viewport.width>0 && viewport.height>0 && toolbar.top>=viewport.bottom-1,
+            'The photograph and toolbar overlap.');
+        }
+      }
+      view.frameElement.style.width='834px';
+      view.frameElement.style.height='300px';
+      await waitFor(()=>view.innerWidth===834 && view.innerHeight===300,'very short photo viewer');
+      const info=dialog.querySelector('.detail-info');
+      assert(view.getComputedStyle(info).overflowY==='auto' && info.scrollHeight>info.clientHeight,
+        'Very short viewports should retain a scrollable fallback.');
+      info.scrollTop=info.scrollHeight;
+      assert(info.querySelector('.source-label').getBoundingClientRect().bottom<=info.getBoundingClientRect().bottom+1,
+        'The source cannot be reached in the scrollable fallback.');
     })],
     ['A missing original leaves healthy images visible and the broken record editable',()=>fixture({admin:true,brokenImage:true},async({view,document})=>{
       await waitFor(()=>document.querySelector('[data-photo="test-second"] .photo-unavailable'));
@@ -1474,16 +1920,27 @@
         document.querySelector('#photo-dialog-title').textContent==='Shanghai street',
         'Selecting an update photograph did not open its detail viewer.');
     })],
-    ['Home interaction keeps the visible photo clickable until the next image finishes loading',()=>fixture({delayDisplay:true},async({document,state})=>{
+    ['Home interaction keeps the visible photo clickable until the next image finishes loading',()=>fixture({delayDisplay:true},async({view,document,state})=>{
       await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first' && state.releaseDisplay,'delayed neighbor display');
       const button=document.querySelector('.slide-open');
+      const stage=document.querySelector('.slide-stage');
+      const loader=stage.querySelector('.slide-loader');
+      const sand=loader?.querySelector('.um-sand-turn');
+      assert(sand && loader.getAttribute('aria-hidden')==='true' && view.getComputedStyle(loader).visibility==='hidden',
+        'Carousel Sand Turn did not start hidden after loading.');
       document.querySelector('.slide-controls [data-slide-step="1"]').click();
+      assert(stage.getAttribute('aria-busy')==='true' && view.getComputedStyle(loader).visibility==='visible' &&
+        sand.getAnimations({subtree:true}).length===4,'Carousel Sand Turn did not animate while loading.');
       assert(button.dataset.homePhoto==='test-first','Loading changed the button before the picture.');
       button.click();
       assert(document.querySelector('.detail-info h2').textContent==='Shanghai street','Click during loading opened the wrong photo.');
       document.querySelector('.close-dialog').click();
       state.releaseDisplay();
       await waitFor(()=>button.dataset.homePhoto==='test-second','incoming photograph');
+      await waitFor(()=>stage.getAttribute('aria-busy')==='false','carousel loading completed');
+      assert(view.getComputedStyle(loader).visibility==='hidden' && sand.getAnimations({subtree:true}).length===4 &&
+        sand.getAnimations({subtree:true}).every(animation=>animation.playState==='paused'),
+        'Carousel loader remained visible or its reusable animations were cancelled.');
       button.click();
       assert(document.querySelector('.detail-info h2').textContent==='Second photo','Click after loading did not open the new photo.');
     })],

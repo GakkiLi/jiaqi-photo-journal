@@ -4,6 +4,7 @@ const cloud = (() => {
   const publicKey = 'sb_publishable_issq46V57uqVqUTAxMbiKw_D3keQ7so';
   const adminUID = 'cf2eda19-9dac-4e1e-bd05-89e093147526';
   const bucket = 'portfolio-images';
+  const photoRatingTokenKey = 'jiaqi-photo-rating-voter';
   const publicColumns = 'id,title,category,tags,location,taken_on,bundled_filename,storage_path,edited_storage_path,edited_image_variants,published,sort_order,created_at,image_variants,location_status,location_latitude,location_longitude';
   const adminColumns = `${publicColumns},edit_version,edit_adjustments`;
   let client;
@@ -185,6 +186,46 @@ const cloud = (() => {
   async function guestbookSubmit(name,message) {
     const data=await publicRequest('/rest/v1/rpc/portfolio_submit_guestbook',{p_name:name,p_message:message});
     if (data?.status!=='pending') throw new Error('The guestbook submission could not be confirmed.');
+  }
+  function photoRatingToken() {
+    let token=localStorage.getItem(photoRatingTokenKey);
+    if (token && /^[0-9a-f]{64}$/.test(token)) return token;
+    const bytes=crypto.getRandomValues(new Uint8Array(32));
+    token=Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
+    localStorage.setItem(photoRatingTokenKey,token);
+    return token;
+  }
+  function checkPhotoRating(data) {
+    if (!data || data.rating!==null && (!Number.isInteger(data.rating) || data.rating<1 || data.rating>5) ||
+      data.count!==null && (!Number.isInteger(data.count) || data.count<5) ||
+      data.average!==null && (!Number.isFinite(Number(data.average)) || Number(data.average)<1 || Number(data.average)>5) ||
+      (data.count===null)!==(data.average===null) ||
+      data.rating===null && (data.count!==null || data.average!==null)) {
+      throw new Error('Invalid photograph rating response.');
+    }
+    return {rating:data.rating,count:data.count,average:data.average===null?null:Number(data.average)};
+  }
+  async function photoRatingRequest(name,parameters) {
+    await authReady;
+    if (!client) throw new Error(message || 'Community ratings are unavailable. Please try again later.');
+    const {data,error}=await client.rpc(name,parameters);
+    if (error && ['PGRST202','42883'].includes(error.code)) {
+      throw new Error('Community ratings are not configured yet. Please try again later.');
+    }
+    fail(error);
+    return checkPhotoRating(data);
+  }
+  async function getPhotoRating(photoId) {
+    const token=localStorage.getItem(photoRatingTokenKey);
+    if (!token) return {rating:null,count:null,average:null};
+    if (!/^[0-9a-f]{64}$/.test(token)) throw new Error('Invalid saved rating credential.');
+    return photoRatingRequest('portfolio_photo_rating',{p_photo_id:photoId,p_token:token});
+  }
+  async function submitPhotoRating(photoId,rating) {
+    if (!Number.isInteger(rating) || rating<1 || rating>5) throw new Error('Invalid photograph rating.');
+    return photoRatingRequest('portfolio_submit_photo_rating',{
+      p_photo_id:photoId,p_token:photoRatingToken(),p_rating:rating
+    });
   }
   function failGuestbook(error) {
     if (error && ['PGRST202','42883'].includes(error.code)) {
@@ -1420,6 +1461,7 @@ const cloud = (() => {
   });
   globalThis.siteAdminTools = ensureAdminTools;
   return {photos,renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,isAdmin,authReady,ensureAdminTools,
+    getPhotoRating,submitPhotoRating,
     guestbook:{projectURL,publicPage:guestbookPublicPage,submit:guestbookSubmit,adminPage:guestbookAdminPage,
       moderate:guestbookModerate,revision:guestbookRevision,restore:guestbookRestore,setBusy}};
 })();

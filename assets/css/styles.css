@@ -26,10 +26,29 @@
 :root .slideshow{padding:24px 5% 0;outline-offset:-5px;container-type:inline-size}
 :root .slide-stage{position:relative;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;isolation:isolate;background:transparent;height:min(72cqw,70svh,880px)}
 :root .slide-stage[aria-busy="true"]:not([data-index]){min-height:180px}
-:root .slide-stage[aria-busy="true"]::after{content:'';position:absolute;top:12px;right:12px;width:18px;height:18px;border:2px solid var(--muted);border-top-color:var(--ink);border-radius:50%;animation:image-loading .8s linear infinite;z-index:5;pointer-events:none}
-:root .detail-image[aria-busy="true"]::after{content:'';position:absolute;top:50%;left:50%;width:28px;height:28px;margin:-14px;border:2px solid #666;border-top-color:#eee;border-radius:50%;animation:image-loading .8s linear infinite;z-index:1;pointer-events:none}
-@keyframes image-loading{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){:root .slide-stage[aria-busy="true"]::after,:root .detail-image[aria-busy="true"]::after{animation:none}}
+/* Sand Turn adapted from UI Moments; see vendor/ui-moments.LICENSE. */
+:root .slide-loader{position:absolute;top:5px;right:5px;z-index:5;visibility:hidden;pointer-events:none}
+:root .slide-stage[aria-busy="true"] .slide-loader{visibility:visible}
+:root .um-sand-turn{--size:32px;--color:var(--ink);--period:2.2s;display:block;position:relative;width:var(--size);aspect-ratio:1;color:var(--color);animation:um-sand-flip var(--period) cubic-bezier(.6,0,.3,1) infinite}
+:root .um-sand-turn .cap{position:absolute;left:24%;right:24%;height:7%;border-radius:100px;background:currentColor}
+:root .um-sand-turn .cap-top{top:14%}
+:root .um-sand-turn .cap-bottom{bottom:14%}
+:root .um-sand-turn .bulb{position:absolute;left:29%;right:29%;height:29%;background:currentColor;opacity:.2}
+:root .um-sand-turn .bulb-top{top:21%;clip-path:polygon(0 0,100% 0,58% 100%,42% 100%)}
+:root .um-sand-turn .bulb-bottom{bottom:21%;clip-path:polygon(42% 0,58% 0,100% 100%,0 100%)}
+:root .um-sand-turn .sand{position:absolute;left:33%;right:33%;background:currentColor}
+:root .um-sand-turn .sand-top{top:23%;height:25%;clip-path:polygon(0 0,100% 0,50% 100%);transform-origin:bottom;animation:um-sand-drain var(--period) linear infinite}
+:root .um-sand-turn .sand-bottom{bottom:21%;height:25%;clip-path:polygon(50% 0,100% 100%,0 100%);transform-origin:bottom;animation:um-sand-fill var(--period) linear infinite}
+:root .um-sand-turn .stream{position:absolute;left:49%;width:2%;top:49%;height:28%;background:currentColor;animation:um-sand-stream var(--period) linear infinite}
+:root .slide-stage:not([aria-busy="true"]) .um-sand-turn,
+:root .slide-stage:not([aria-busy="true"]) .um-sand-turn *{animation-play-state:paused}
+@keyframes um-sand-drain{0%{transform:scale(1)}70%,100%{transform:scale(0)}}
+@keyframes um-sand-fill{0%{transform:scale(0)}70%,100%{transform:scale(1)}}
+@keyframes um-sand-stream{0%,68%{opacity:.8}70%,100%{opacity:0}}
+@keyframes um-sand-flip{0%,72%{transform:rotate(0)}100%{transform:rotate(.5turn)}}
+@media(prefers-reduced-motion:reduce){
+  :root .um-sand-turn,:root .um-sand-turn *{animation:none!important}
+}
 :root :is(#slideshow-image,.slide-transition-main){display:block;position:relative;z-index:2;width:min(72%,105svh,1320px);height:100%;min-height:0;max-width:100%;max-height:100%;object-fit:contain;box-shadow:none}
 :root .slide-transition-snapshot{position:absolute;inset:0;z-index:3;margin:auto;pointer-events:none}
 :root .slide-preview{position:absolute;top:11%;width:48%;height:78%;padding:0;border:0;background:transparent;cursor:pointer;z-index:1;opacity:.55;filter:brightness(.72);transition:opacity .2s,filter .2s;transform-origin:center}

@@ -27,7 +27,7 @@
       const {PGlite}=await import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.3.14/dist/index.js');
       database=new PGlite();
       await database.waitReady;
-      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql','database/migrations/supabase-backup-restore.sql','database/migrations/supabase-guestbook.sql','database/migrations/supabase-analytics.sql'].map(async filename=>{
+      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql','database/migrations/supabase-backup-restore.sql','database/migrations/supabase-guestbook.sql','database/migrations/supabase-analytics.sql','database/migrations/supabase-photo-ratings.sql'].map(async filename=>{
         const response=await fetch(new URL('../'+filename,location.href),{cache:'no-store'});
         if (!response.ok) throw new Error('Cannot read '+filename);
         return response.text();
@@ -69,6 +69,32 @@
         await administrator();
         const check=(await rpc('check')).rows[0].result;
         assert(check.version===2 && check.country_codes===1,'Incorrect RPC version or country-code support.');
+      });
+      await check('Anonymous photo ratings are private, replaceable, and require five votes for a summary',async()=>{
+        await database.exec(`reset role;
+          insert into public.portfolio_photos(id,title,category,bundled_filename,published)
+            values ('rating-test','Rating test','street','rating-test.jpg',true);
+          set role anon;
+          select set_config('request.headers','{"x-forwarded-for":"192.0.2.1"}',false);`);
+        const token=index=>index.toString(16).padStart(64,'0');
+        const get=async index=>(await database.query('select public.portfolio_photo_rating($1,$2) as result',['rating-test',token(index)])).rows[0].result;
+        const submit=async(index,rating)=>(await database.query('select public.portfolio_submit_photo_rating($1,$2,$3) as result',['rating-test',token(index),rating])).rows[0].result;
+        assert((await get(1)).rating===null,'An unrated visitor was reported as having voted.');
+        for (let i=1;i<=4;i++) {
+          const result=await submit(i,i);
+          assert(result.rating===i && result.count===null && result.average===null,'A small sample was exposed.');
+        }
+        await submit(1,5);
+        const result=await submit(5,5);
+        assert(result.count===5 && Number(result.average)===3.8,'Votes were not replaced or averaged correctly.');
+        assert((await get(6)).count===null,'A visitor who did not vote could see the summary.');
+        await reject(()=>database.query('select * from portfolio_ratings_private.votes'),'permission denied');
+        await reject(()=>submit(1,6),'Invalid rating');
+        await database.exec("reset role; update public.portfolio_photos set published=false where id='rating-test'; set role anon;");
+        await reject(()=>get(1),'not available');
+        await reject(()=>submit(1,3),'not available');
+        await database.exec("reset role; delete from public.portfolio_photos where id='rating-test'; delete from portfolio_ratings_private.rate_limits;");
+        await administrator();
       });
       await check('Appends create private drafts with unique order and version 1',async()=>{
         await rpc('append',{title:'Original',category:'street',storage_path:'00000000-0000-0000-0000-000000000001.jpg'});
