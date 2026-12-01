@@ -351,14 +351,24 @@ function trackDetailImageLoading(image) {
   const stage = image.closest('.detail-image');
   if (!stage) return;
   stage.setAttribute('aria-busy','true');
-  const finish = () => {
-    if (stage.querySelector('img') === image) {
+  const reveal = () => {
+    if (image.isConnected && stage.querySelector('img') === image) {
       stage.removeAttribute('aria-busy');
       requestAnimationFrame(()=>{if (image.isConnected) mountDetailZoom(image);});
     }
   };
-  image.addEventListener('load',finish,{once:true});
-  if (image.complete && image.naturalWidth) finish();
+  const finish = () => {
+    if (typeof image.decode === 'function') {
+      image.decode().catch(()=>{}).then(reveal);
+    } else {
+      reveal();
+    }
+  };
+  if (image.complete && image.naturalWidth) {
+    reveal();
+  } else {
+    image.addEventListener('load',finish,{once:true});
+  }
 }
 function showImageUnavailable(image) {
   if (image.closest('.detail-viewport')) clearDetailZoom();
@@ -751,7 +761,10 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   const tags=isMoonPhoto?photo.tags.map(tag=>`<span class="tag">#${escapeHTML(tag)}</span>`).join(''):tagMarkup(photo.tags);
   const source=isMoonPhoto?'<a href="https://science.nasa.gov/resource/apollo-11-bootprint/" target="_blank" rel="noopener noreferrer">NASA · AS11-40-5878</a>':
     `Personal collection · ${photo.image ? 'Leica_Photo' : 'Cloud photographs'}`;
-  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,'original','draggable="false"')}</div></div><div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${detailList.length > 1 ? `<button class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button><button class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : ''}</div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')}${isMoonPhoto?'':` &nbsp; ${categoryName(photo.category)}`}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p>${notice}<div class="tags${isMoonPhoto?' moon-photo-tags':''}">${tags}</div><p class="source-label">${source}</p></div></div>`;
+  const loaderMarkup = '<div class="detail-loader" aria-hidden="true"><span class="um-sand-turn"><span class="cap cap-top"></span><span class="cap cap-bottom"></span><span class="bulb bulb-top"></span><span class="bulb bulb-bottom"></span><span class="sand sand-top"></span><span class="sand sand-bottom"></span><span class="stream"></span></span></div>';
+  const prevButton = detailList.length > 1 ? `<button type="button" class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button>` : '';
+  const nextButton = detailList.length > 1 ? `<button type="button" class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : '';
+  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,'original','draggable="false"')}</div>${loaderMarkup}</div><div class="detail-toolbar">${prevButton}<div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${nextButton}</div></div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')}${isMoonPhoto?'':` &nbsp; ${categoryName(photo.category)}`}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p>${notice}<div class="tags${isMoonPhoto?' moon-photo-tags':''}">${tags}</div><p class="source-label">${source}</p></div></div>`;
   const detailImage = $('#photo-detail .detail-image img');
   $('#photo-detail h2').id='photo-dialog-title';
   ensurePanzoom().catch(()=>{});

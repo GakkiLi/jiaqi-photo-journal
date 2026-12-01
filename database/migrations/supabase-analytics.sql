@@ -73,4 +73,93 @@ $$;
 revoke all on function public.portfolio_get_page_views() from public, anon, authenticated;
 grant execute on function public.portfolio_get_page_views() to authenticated;
 
+create or replace function public.portfolio_get_page_view_series(
+  p_granularity text default 'day',
+  p_tz text default 'UTC'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  tz_name text := 'UTC';
+  now_local timestamp;
+  end_bucket timestamp;
+  start_bucket timestamp;
+  step_interval interval;
+  earliest_local timestamp;
+  points jsonb;
+begin
+  if (select auth.uid()) is distinct from 'cf2eda19-9dac-4e1e-bd05-89e093147526'::uuid then
+    raise exception 'Administrator access required.';
+  end if;
+
+  if p_granularity not in ('hour', 'day', 'month', 'year') then
+    raise exception 'Invalid granularity.';
+  end if;
+
+  if p_tz is not null and exists (select 1 from pg_catalog.pg_timezone_names where name = p_tz) then
+    tz_name := p_tz;
+  end if;
+
+  now_local := now() at time zone tz_name;
+  end_bucket := date_trunc(p_granularity, now_local);
+
+  if p_granularity = 'hour' then
+    start_bucket := end_bucket - interval '23 hours';
+    step_interval := interval '1 hour';
+  elsif p_granularity = 'day' then
+    start_bucket := end_bucket - interval '29 days';
+    step_interval := interval '1 day';
+  elsif p_granularity = 'month' then
+    start_bucket := end_bucket - interval '11 months';
+    step_interval := interval '1 month';
+  else
+    select min(date_trunc('year', hour_bucket at time zone tz_name))
+    into earliest_local
+    from portfolio_analytics_private.hourly_views;
+    start_bucket := least(
+      end_bucket - interval '4 years',
+      coalesce(earliest_local, end_bucket)
+    );
+    step_interval := interval '1 year';
+  end if;
+
+  with series as (
+    select gs as local_bucket
+    from pg_catalog.generate_series(start_bucket, end_bucket, step_interval) as gs
+  ),
+  agg as (
+    select
+      date_trunc(p_granularity, hour_bucket at time zone tz_name) as local_bucket,
+      sum(views)::bigint as views
+    from portfolio_analytics_private.hourly_views
+    where hour_bucket >= (start_bucket at time zone tz_name)
+    group by 1
+  )
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'bucket', (series.local_bucket at time zone tz_name),
+        'views', coalesce(agg.views, 0)::bigint
+      )
+      order by series.local_bucket
+    ),
+    '[]'::jsonb
+  )
+  into points
+  from series
+  left join agg on agg.local_bucket = series.local_bucket;
+
+  return jsonb_build_object(
+    'granularity', p_granularity,
+    'timezone', tz_name,
+    'points', points
+  );
+end;
+$$;
+revoke all on function public.portfolio_get_page_view_series(text, text) from public, anon, authenticated;
+grant execute on function public.portfolio_get_page_view_series(text, text) to authenticated;
+
 commit;

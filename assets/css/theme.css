@@ -89,8 +89,51 @@
 :root .analytics-stat-value{font-size:24px;font-weight:500;line-height:1.15;font-variant-numeric:tabular-nums;color:var(--ink)}
 :root .analytics-admin-note{margin:0;font-size:12px;color:var(--muted)}
 :root .analytics-admin-error{margin:0;font-size:12px;color:var(--muted)}
+:root .analytics-chart-panel{margin:16px 0 12px;border:1px solid var(--line);background:var(--paper);padding:14px 16px 12px}
+:root .analytics-chart-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+:root .analytics-granularity{display:inline-flex;border:1px solid var(--line);max-width:100%}
+:root .analytics-granularity button{min-height:32px;padding:4px 12px;border:0;border-radius:0;background:transparent;color:var(--muted);font-size:11px;cursor:pointer}
+:root .analytics-granularity button+button{border-left:1px solid var(--line)}
+:root .analytics-granularity button:hover:not(:disabled){color:var(--ink)}
+:root .analytics-granularity button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+:root .analytics-granularity button:focus-visible{outline:2px solid var(--ink);outline-offset:2px;position:relative;z-index:1}
+:root .analytics-chart-readout{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;min-height:16px}
+:root .analytics-chart-readout strong{color:var(--ink);font-weight:500}
+:root .analytics-chart-wrap{width:100%;min-height:170px;position:relative}
+:root .analytics-chart-svg{display:block;width:100%;height:auto;overflow:visible}
+:root .analytics-chart-grid{stroke:var(--line);stroke-width:1;stroke-dasharray:2 3}
+:root .analytics-chart-axis{fill:var(--muted);font-size:10px;font-family:var(--sans);font-variant-numeric:tabular-nums}
+:root .analytics-chart-area{fill:var(--ink);fill-opacity:.07}
+:root .analytics-chart-line{fill:none;stroke:var(--ink);stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+:root .analytics-chart-guide{stroke:var(--line);stroke-width:1;opacity:0;transition:opacity .12s ease}
+:root .analytics-chart-guide.is-active{opacity:1}
+:root .analytics-chart-dot{fill:var(--paper);stroke:var(--ink);stroke-width:1.75;transition:r .12s ease,fill .12s ease}
+:root .analytics-chart-dot.is-active{fill:var(--ink)}
+:root .analytics-chart-hit{fill:transparent;cursor:pointer;outline:none}
+:root .analytics-chart-status{margin:0;padding:42px 0;text-align:center;font-size:12px;color:var(--muted)}
+/* Rounded guestbook inputs & Paper Plane Send adapted from UI Moments (https://github.com/guanmo-ai/ui-moments) · MIT License */
+:root #guestbook-form input,:root #guestbook-form textarea{border-radius:10px;transition:border-color .2s ease}
+:root #guestbook-form input:focus,:root #guestbook-form textarea:focus{border-color:var(--ink)}
+:root #guestbook-form label{position:relative}
+:root #guestbook-form [aria-invalid="true"]{border-color:var(--ink)}
+:root #guestbook-form .guestbook-field-error{position:absolute;left:14px;top:calc(100% + 8px);z-index:8;display:inline-flex;align-items:center;gap:8px;padding:7px 11px;border-radius:8px;border:1px solid var(--ink);background:var(--paper);color:var(--ink);font-size:12px;line-height:1.35;box-shadow:0 8px 24px rgb(0 0 0 / .24);white-space:nowrap}
+:root #guestbook-form .guestbook-field-error::before{content:'';position:absolute;top:-5px;left:14px;width:8px;height:8px;background:var(--paper);border-top:1px solid var(--ink);border-left:1px solid var(--ink);transform:rotate(45deg)}
+:root #guestbook-form .guestbook-field-error-icon{display:inline-grid;place-items:center;width:18px;height:18px;flex:none;border-radius:4px;background:var(--ink);color:var(--paper);font-size:12px;font-weight:700;line-height:1}
+:root #guestbook-form .guestbook-send{min-width:136px;height:42px;padding:0 20px;border:1px solid var(--ink);border-radius:999px;background:var(--ink);color:var(--paper);display:inline-flex;align-items:center;justify-content:center;gap:9px;font-size:12px;font-weight:500;overflow:visible;transition:transform .28s cubic-bezier(.3,1.45,.5,1),background .25s ease,color .25s ease,border-color .25s ease}
+:root #guestbook-form .guestbook-send:hover:not(:disabled){opacity:.9}
+:root #guestbook-form .guestbook-send:active:not(:disabled){transform:scale(.96);transition-duration:.1s}
+:root #guestbook-form .guestbook-send-plane{display:grid;width:16px;flex:none;transition:width .35s cubic-bezier(.3,1.45,.5,1),margin .35s cubic-bezier(.3,1.45,.5,1),opacity .25s ease}
+:root #guestbook-form .guestbook-send-plane svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+:root #guestbook-form .guestbook-send-swap{display:grid;overflow:hidden}
+:root #guestbook-form .guestbook-send-swap>span{grid-area:1/1;transition:transform .38s cubic-bezier(.3,1.45,.5,1),opacity .25s ease;white-space:nowrap}
+:root #guestbook-form .guestbook-send-swap>:last-child{transform:translateY(115%);opacity:0}
+:root #guestbook-form .guestbook-send[data-done]{background:var(--paper);color:var(--ink);border-color:var(--ink)}
+:root #guestbook-form .guestbook-send[data-done] .guestbook-send-plane{width:0;margin-right:-9px;opacity:0}
+:root #guestbook-form .guestbook-send[data-done] .guestbook-send-swap>:first-child{transform:translateY(-115%);opacity:0}
+:root #guestbook-form .guestbook-send[data-done] .guestbook-send-swap>:last-child{transform:translateY(0);opacity:1}
 @media(max-width:700px){
 	:root .analytics-stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+	:root .analytics-granularity button{min-height:38px;padding:6px 11px;font-size:12px}
 	:root .collection-view button{min-height:44px;font-size:12px;padding:8px 10px}
 	:root .photo-month-heading h2{font-size:16px}
 	:root .site-header{height:auto;min-height:124px;padding-top:16px;row-gap:12px}

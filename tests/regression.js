@@ -413,6 +413,23 @@
           if (options.analyticsMissing) return {error:{code:'PGRST202',message:'Could not find the function public.portfolio_get_page_views'}};
           return {data:options.analyticsData || {total:420,last_30_days:180,last_7_days:45,last_24_hours:9,since:'2026-11-01T00:00:00Z'},error:null};
         }
+        if (name==='portfolio_get_page_view_series') {
+          if (!options.admin) return forbid();
+          if (options.analyticsMissing || options.analyticsSeriesMissing) {
+            return {error:{code:'PGRST202',message:'Could not find the function public.portfolio_get_page_view_series'}};
+          }
+          const g = parameters?.p_granularity || 'day';
+          const tz = parameters?.p_tz || 'UTC';
+          const counts = { hour: 24, day: 30, month: 12, year: 5 };
+          const n = counts[g] || 30;
+          const base = Date.UTC(2026, 10, 30, 12, 0, 0);
+          const stepMs = { hour: 3600e3, day: 86400e3, month: 30 * 86400e3, year: 365 * 86400e3 }[g] || 86400e3;
+          const points = Array.from({ length: n }, (_, i) => ({
+            bucket: new Date(base - (n - 1 - i) * stepMs).toISOString(),
+            views: (i % 5) * 3 + 2
+          }));
+          return { data: { granularity: g, timezone: tz, points }, error: null };
+        }
         if (name==='portfolio_guestbook_page') {
           if (!options.admin) return forbid();
           if (state.holdGuestbookAdminRead) await new Promise(resolve=>{state.releaseGuestbookAdminRead=resolve;});
@@ -3389,6 +3406,23 @@
         view.siteI18n.set('fr');
         assert(document.querySelector('#analytics-admin-title').textContent==='Visites du site','Analytics heading did not localize to French.');
         assert(document.title==='Gérer les photos · Jiaqi LI','French admin document title did not update.');
+        await waitFor(()=>document.querySelectorAll('#analytics-admin .analytics-chart-dot').length===30,'default day line chart');
+        const frButtons=[...document.querySelectorAll('[data-analytics-granularity]')].map(b=>b.textContent);
+        assert(frButtons.join('|')==='Heure|Jour|Mois|Année',`Unexpected French granularity labels: ${frButtons.join('|')}`);
+        document.querySelector('[data-analytics-granularity="hour"]').click();
+        await waitFor(()=>document.querySelectorAll('#analytics-admin .analytics-chart-dot').length===24,'hour line chart');
+        document.querySelector('[data-analytics-granularity="month"]').click();
+        await waitFor(()=>document.querySelectorAll('#analytics-admin .analytics-chart-dot').length===12,'month line chart');
+        document.querySelector('[data-analytics-granularity="year"]').click();
+        await waitFor(()=>document.querySelectorAll('#analytics-admin .analytics-chart-dot').length===5,'year line chart');
+        view.siteI18n.set('zh');
+        const zhButtons=[...document.querySelectorAll('[data-analytics-granularity]')].map(b=>b.textContent);
+        assert(zhButtons.join('|')==='小时|日|月|年',`Unexpected Chinese granularity labels: ${zhButtons.join('|')}`);
+      });
+      await fixture({admin:true,analyticsSeriesMissing:true},async({view,document})=>{
+        view.location.hash='/admin';
+        await waitFor(()=>document.querySelector('#analytics-admin .analytics-stat-value')?.textContent==='420','summary metrics still load when series RPC is missing');
+        await waitFor(()=>document.querySelector('.analytics-chart-status')?.textContent.includes('supabase-analytics.sql'),'missing series RPC notice');
       });
       await fixture({admin:true,analyticsMissing:true},async({view,document})=>{
         view.location.hash='/admin';

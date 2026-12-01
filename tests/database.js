@@ -439,11 +439,26 @@
         await anonymous();
         await database.query('select public.portfolio_record_page_view()');
         await reject(()=>database.query('select public.portfolio_get_page_views()'),'permission denied');
+        await reject(()=>database.query("select public.portfolio_get_page_view_series('day', 'UTC')"),'permission denied');
         await administrator();
         await database.query('select public.portfolio_record_page_view()');
         const stats=(await database.query('select public.portfolio_get_page_views() as stats')).rows[0].stats;
         assert(stats.total===161 && stats.last_30_days===61 && stats.last_7_days===21 && stats.last_24_hours===6,
           `Unexpected analytics rollup: ${JSON.stringify(stats)}`);
+        const hourSeries=(await database.query("select public.portfolio_get_page_view_series('hour', 'Asia/Shanghai') as s")).rows[0].s;
+        const daySeries=(await database.query("select public.portfolio_get_page_view_series('day', 'Asia/Shanghai') as s")).rows[0].s;
+        const monthSeries=(await database.query("select public.portfolio_get_page_view_series('month', 'UTC') as s")).rows[0].s;
+        const yearSeries=(await database.query("select public.portfolio_get_page_view_series('year', 'Invalid/Zone') as s")).rows[0].s;
+        assert(hourSeries.points.length===24 && hourSeries.timezone==='Asia/Shanghai' &&
+          hourSeries.points.reduce((a,b)=>a+b.views,0)===6,
+          `Unexpected hour series: ${JSON.stringify(hourSeries)}`);
+        assert(daySeries.points.length===30 && daySeries.points.reduce((a,b)=>a+b.views,0)===61,
+          `Unexpected day series: ${JSON.stringify(daySeries)}`);
+        assert(monthSeries.points.length===12 && monthSeries.points.reduce((a,b)=>a+b.views,0)===161,
+          `Unexpected month series: ${JSON.stringify(monthSeries)}`);
+        assert(yearSeries.points.length>=5 && yearSeries.timezone==='UTC' &&
+          yearSeries.points.reduce((a,b)=>a+b.views,0)===161,
+          `Unexpected year series: ${JSON.stringify(yearSeries)}`);
         await database.exec('reset role');
         await database.exec(sources[8]);
         await administrator();

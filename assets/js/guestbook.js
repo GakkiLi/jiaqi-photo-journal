@@ -163,6 +163,59 @@ globalThis.siteGuestbook = (() => {
     }
   }
 
+  let sentTimer = 0;
+
+  function clearFieldError() {
+    const form = root()?.querySelector('#guestbook-form');
+    if (!form) return;
+    form.querySelectorAll('.guestbook-field-error').forEach(node => node.remove());
+    form.querySelectorAll('[aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
+  }
+
+  function showFieldError(field) {
+    clearFieldError();
+    if (!field) return;
+    field.setAttribute('aria-invalid', 'true');
+    const tip = document.createElement('div');
+    tip.className = 'guestbook-field-error';
+    tip.setAttribute('role', 'alert');
+    const badge = document.createElement('span');
+    badge.className = 'guestbook-field-error-icon';
+    badge.setAttribute('aria-hidden', 'true');
+    badge.textContent = '!';
+    const text = document.createElement('span');
+    text.textContent = translate('Please fill out this field.');
+    tip.append(badge, text);
+    field.closest('label')?.append(tip);
+    field.focus();
+  }
+
+  function triggerSendAnimation() {
+    const button = root()?.querySelector('.guestbook-send');
+    const plane = button?.querySelector('.guestbook-send-plane');
+    if (!button || !plane) return;
+    clearTimeout(sentTimer);
+    button.dataset.done = '';
+    const motion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches && typeof plane.animate === 'function';
+    if (motion) {
+      plane.animate([
+        { transform: 'none', opacity: 1 },
+        { transform: 'translate(-4px, 3px) rotate(8deg)', opacity: 1, offset: 0.2 },
+        { transform: 'translate(70px, -46px) rotate(-14deg) scale(.5)', opacity: 0 }
+      ], { duration: 560, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'forwards' });
+    }
+    sentTimer = setTimeout(() => {
+      if (!button.isConnected) return;
+      delete button.dataset.done;
+      if (motion) {
+        plane.animate([
+          { transform: 'translate(-60px, 18px) rotate(10deg) scale(.6)', opacity: 0 },
+          { transform: 'none', opacity: 1 }
+        ], { duration: 480, easing: 'cubic-bezier(.2,.8,.3,1.15)', fill: 'forwards' });
+      }
+    }, 1800);
+  }
+
   async function submitPublic() {
     if (publicState.submitting || !publicState.loaded) return;
     const name=publicState.name.trim();
@@ -170,8 +223,11 @@ globalThis.siteGuestbook = (() => {
     if (!name || !message) {
       publicState.submissionStatus='Enter a name and a message.';
       renderPublic();
+      const form=root()?.querySelector('#guestbook-form');
+      if (form) showFieldError(!name ? form.elements.name : form.elements.message);
       return;
     }
+    clearFieldError();
     publicState.submitting=true;
     publicState.submissionStatus='Sending message…';
     renderPublic();
@@ -182,6 +238,7 @@ globalThis.siteGuestbook = (() => {
       const form=root()?.querySelector('form');
       if (form) form.reset();
       publicState.submissionStatus='Thank you. Your message was received and is awaiting review.';
+      triggerSendAnimation();
     } catch (error) {
       console.error('Guestbook submission could not be confirmed:',error);
       publicState.submissionStatus=knownSubmissionErrors.has(error.message)?error.message:
@@ -198,11 +255,11 @@ globalThis.siteGuestbook = (() => {
       <h2 id="guestbook-title">Guestbook</h2>
       <p class="guestbook-intro">A quiet space to share a thought, a memory, or simply say hello.</p>
       <div class="guestbook-layout">
-        <form id="guestbook-form">
+        <form id="guestbook-form" novalidate>
           <label>Name<input name="name" maxlength="40" required autocomplete="nickname"></label>
           <label>Message<textarea name="message" maxlength="500" required></textarea></label>
           <p class="guestbook-hint">Messages are public after review. A salted network-address hash is used for spam limits.</p>
-          <button class="button button-dark" type="submit">Send message</button>
+          <button class="button button-dark guestbook-send" type="submit"><span class="guestbook-send-plane" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M17.5 2.5 9 11M17.5 2.5l-5 15-3.5-6.5L2.5 7.5l15-5Z"/></svg></span><span class="guestbook-send-swap"><span>Send message</span><span aria-hidden="true">Sent</span></span></button>
           <p class="guestbook-status" data-guestbook-submit-status role="status"></p>
         </form>
         <div>
@@ -219,6 +276,7 @@ globalThis.siteGuestbook = (() => {
     form.addEventListener('input',()=>{
       publicState.name=form.elements.name.value;
       publicState.message=form.elements.message.value;
+      clearFieldError();
     });
     form.addEventListener('submit',event=>{event.preventDefault();submitPublic();});
     section.querySelector('[data-guestbook-more]').addEventListener('click',()=>loadPublic());
