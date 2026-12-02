@@ -968,7 +968,7 @@ async function renderSlide(direction = 0) {
     if (mainSnapshot) {
       const animations = [];
       animations.push(nextImage.animate([
-        {transform:`translateX(${dir * 38}%) perspective(1000px) rotateY(${-dir * 14}deg) scale(.76)`,opacity:sideOpacity,filter:sideFilter},
+        {transform:`translateX(${dir * 38}%) perspective(1000px) rotateY(${-dir * 14}deg) scale(.76)`,opacity:1,filter:sideFilter},
         {transform:'translateX(0%) perspective(1000px) rotateY(0deg) scale(1)',opacity:1,filter:'brightness(1)'}
       ],options).finished);
       stage.append(mainSnapshot);
