@@ -56,6 +56,8 @@ let weeklyStorageWarningShown = false;
 function preloadSlide(url, priority = 'low') {
   if (slidePreloads.has(url)) {
     const cached = slidePreloads.get(url);
+    slidePreloads.delete(url);
+    slidePreloads.set(url,cached);
     if (priority === 'high') cached.image.fetchPriority = 'high';
     return cached.promise;
   }
@@ -84,8 +86,8 @@ function preloadSlide(url, priority = 'low') {
     throw error;
   });
   slidePreloads.set(url,{promise:pending,image,cancel});
-  // Keep room for the current display image plus thumb/display pairs for immediate neighbors.
-  if (slidePreloads.size > 8) {
+  // Keep room for the current display image, immediate neighbors, and lookahead previews.
+  if (slidePreloads.size > 12) {
     const oldest = slidePreloads.keys().next().value;
     slidePreloads.get(oldest).cancel();
     slidePreloads.delete(oldest);
