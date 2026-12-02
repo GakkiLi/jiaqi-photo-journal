@@ -1548,8 +1548,9 @@
       document.querySelector('[data-admin-action="watermark"]').click();
       await waitFor(()=>document.querySelector('#admin-message').textContent.includes('Watermarks applied'));
       assert(state.objects.get(photo.storage_path)===originalBlob,'Watermark regeneration modified the clean original.');
-      assert(state.operations.some(op=>op.type==='upload' && op.path===display && op.upsert),
-        'Watermark regeneration did not overwrite the existing display preview.');
+      assert(state.operations.some(op=>op.type==='remove' && op.paths.includes(display)) &&
+        state.operations.some(op=>op.type==='upload' && op.path===display && !op.upsert),
+        'Watermark regeneration did not replace the display preview via remove + insert.');
       assert(state.objects.get(thumb)!==firstThumb && state.objects.get(display)!==firstDisplay,
         'Watermark regeneration did not replace existing previews.');
     })],

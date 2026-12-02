@@ -867,8 +867,13 @@ const cloud = (() => {
     for (const [variant,maxDimension,quality] of [['thumb',640,.78],['display',1600,.84]]) {
       const blob=await compressPhoto(source,{maxDimension,quality,watermark:true});
       const target=variantPath(path,variant);
+      if (overwrite) {
+        // Storage RLS allows delete + insert without an update policy.
+        const {error:removeError}=await storage.remove([target]);
+        fail(removeError);
+      }
       const {error}=await storage.upload(target,blob,{
-        contentType:'image/jpeg',upsert:overwrite,cacheControl:'31536000'
+        contentType:'image/jpeg',upsert:false,cacheControl:'31536000'
       });
       if (error && resumeExisting && !overwrite && (error.status===409 || String(error.statusCode)==='409')) {
         const existing=await storage.download(target);
