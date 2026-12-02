@@ -13,6 +13,9 @@
 /assets/fonts/*
   Cache-Control: public, max-age=31536000, immutable
 
+/assets/js/changelog.js
+  Cache-Control: no-cache
+
 /Leica_Photo/optimized/*
   Cache-Control: public, max-age=2592000
 

@@ -1,0 +1,4 @@
+# Author: Jiaqi LI
+[build]
+  publish = "."
+  command = "node scripts/generate-changelog.mjs"
