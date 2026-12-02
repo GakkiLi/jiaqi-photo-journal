@@ -2029,6 +2029,47 @@
       assert(document.querySelector('#photo-detail .photo-unavailable'),'Unavailable home grid card could not open its metadata.');
       assert(document.querySelector('.detail-info .eyebrow').textContent.includes('02 / 02'),'Grid card did not restore collection order.');
     })],
+    ['Home interaction auto-advances the carousel every 6 seconds and pauses on hover or open dialog',()=>fixture({},async({view,document})=>{
+      await waitFor(()=>document.querySelector('.slide-stage')?.dataset.index==='0' &&
+        document.querySelector('.slide-stage').getAttribute('aria-busy')==='false','initial carousel slide');
+      const slideshow=document.querySelector('.slideshow');
+      const originalSetTimeout=view.setTimeout;
+      const originalClearTimeout=view.clearTimeout;
+      let autoplayCallback=null;
+      let autoplayId=0;
+      let nextId=90000;
+      view.setTimeout=(fn,delay,...args)=>{
+        if (delay===6000) {
+          autoplayCallback=fn;
+          autoplayId=++nextId;
+          return autoplayId;
+        }
+        return originalSetTimeout(fn,delay,...args);
+      };
+      view.clearTimeout=id=>{
+        if (id && id===autoplayId) { autoplayCallback=null; autoplayId=0; return; }
+        return originalClearTimeout(id);
+      };
+      try {
+        slideshow.dispatchEvent(new view.MouseEvent('mouseenter'));
+        assert(!autoplayCallback,'Hovering the carousel did not clear autoplay.');
+        slideshow.dispatchEvent(new view.MouseEvent('mouseleave'));
+        assert(typeof autoplayCallback==='function','Leaving the carousel did not schedule 6s autoplay.');
+        const advance=autoplayCallback;
+        autoplayCallback=null;
+        advance();
+        await waitFor(()=>document.querySelector('.slide-stage').dataset.index==='1' &&
+          document.querySelector('.slide-stage').getAttribute('aria-busy')==='false','auto-advanced slide');
+        assert(typeof autoplayCallback==='function','Autoplay did not reschedule after advancing.');
+        document.querySelector('.slide-open').click();
+        assert(document.querySelector('#photo-dialog').open && !autoplayCallback,'Opening the detail viewer did not pause autoplay.');
+        document.querySelector('#photo-dialog .close-dialog').click();
+        await waitFor(()=>!document.querySelector('#photo-dialog').open && typeof autoplayCallback==='function','resumed autoplay after closing dialog');
+      } finally {
+        view.setTimeout=originalSetTimeout;
+        view.clearTimeout=originalClearTimeout;
+      }
+    })],
     ['Contact interaction copies exact account IDs with localized accessible feedback',()=>fixture({},async({view,document,state})=>{
       view.location.hash='/about';
       await waitFor(()=>document.querySelectorAll('[data-copy-account]').length===2,'contact copy buttons');

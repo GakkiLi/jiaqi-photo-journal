@@ -173,6 +173,7 @@ function openWeeklyUpdate(week=weekStartKey()) {
   if (!photos.length) return;
   renderWeeklyUpdateContent(photos,week);
   const dialog=$('#weekly-update-dialog');
+  stopSlideAutoplay();
   dialog.showModal();
   hydratePhotoImages(dialog);
 }
@@ -777,11 +778,86 @@ function galleryTools() {
   const hasFilters = current.tag || current.location;
   return `<div class="gallery-tools"><nav class="categories" aria-label="Photography categories">${categories.map(category => { const count=categoryCounts.get(category.id) || 0; const active=current.category===category.id; return count ? `<a class="category-link ${active?'active':''}" href="${worksHash({category:category.id})}" ${active?'aria-current="page"':''}>${category.name}<span>${String(count).padStart(2,'0')}</span></a>` : `<span class="category-link unavailable" aria-disabled="true" title="No matching photographs">${category.name}<span>00</span></span>`; }).join('')}</nav><div class="gallery-filters" aria-label="Additional filters"><label class="filter-control"><span>Tag</span><select id="tag-filter" aria-label="Filter by tag"><option value="">All tags</option>${tags.map(([tag,count])=>`<option value="${escapeHTML(tag)}" ${current.tag===tag?'selected':''}>${escapeHTML(tag)} (${count})</option>`).join('')}</select></label><label class="filter-control"><span>Location</span><select id="location-filter" aria-label="Filter by location"><option value="">All locations</option>${places.map(([place,count])=>`<option value="${escapeHTML(place)}" ${current.location===place?'selected':''}>${escapeHTML(place)} (${count})</option>`).join('')}</select></label></div><label class="search-box">${icon('search')}<input id="search" type="search" placeholder="Find a moment" aria-label="Search photos, tags or locations" value="${escapeHTML(searchText)}"></label></div>${hasFilters ? `<div class="active-filter"><span>Filtered by</span>${current.tag ? `<button type="button" data-remove-filter="tag"># ${escapeHTML(current.tag)} ${icon('x')}</button>` : ''}${current.location ? `<button type="button" data-remove-filter="location">${icon('map-pin')}${escapeHTML(current.location)} ${icon('x')}</button>` : ''}<button type="button" class="clear-filter" data-clear-filters>Clear all</button></div>` : ''}`;
 }
+const SLIDE_AUTOPLAY_MS = 6000;
+let slideAutoplayTimer = 0;
+let slideVisibilityObserver = null;
+const slidePauseState = {hover:false,focus:false,touch:false,offscreen:false};
+function stopSlideAutoplay() {
+  clearTimeout(slideAutoplayTimer);
+  slideAutoplayTimer = 0;
+}
+function canAutoplaySlide() {
+  const slideshow = $('.slideshow');
+  if (!route().isHome || !slideshow || slideshow.hidden) return false;
+  if (slideshowPhotos().length <= 1 || document.hidden) return false;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+  if (document.querySelector('dialog[open]')) return false;
+  return !slidePauseState.hover && !slidePauseState.focus && !slidePauseState.touch && !slidePauseState.offscreen;
+}
+function scheduleSlideAutoplay() {
+  stopSlideAutoplay();
+  if (!canAutoplaySlide()) return;
+  slideAutoplayTimer = setTimeout(()=>{
+    slideAutoplayTimer = 0;
+    const stage = $('.slide-stage');
+    if (!canAutoplaySlide() || !stage || stage.getAttribute('aria-busy') === 'true') return;
+    slideIndex += 1;
+    renderSlide(1);
+  },SLIDE_AUTOPLAY_MS);
+}
+function mountSlideAutoplay(slideshow) {
+  stopSlideAutoplay();
+  slideVisibilityObserver?.disconnect();
+  slideVisibilityObserver = null;
+  slidePauseState.hover = false;
+  slidePauseState.focus = false;
+  slidePauseState.touch = false;
+  slidePauseState.offscreen = false;
+  if (!slideshow) return;
+  slideshow.addEventListener('mouseenter',()=>{ slidePauseState.hover = true; stopSlideAutoplay(); });
+  slideshow.addEventListener('mouseleave',()=>{ slidePauseState.hover = false; scheduleSlideAutoplay(); });
+  slideshow.addEventListener('focusin',()=>{ slidePauseState.focus = true; stopSlideAutoplay(); });
+  slideshow.addEventListener('focusout',event=>{
+    if (slideshow.contains(event.relatedTarget)) return;
+    slidePauseState.focus = false;
+    scheduleSlideAutoplay();
+  });
+  slideshow.addEventListener('pointerdown',event=>{
+    if (event.pointerType !== 'touch') return;
+    slidePauseState.touch = true;
+    stopSlideAutoplay();
+  });
+  const endTouch = ()=>{
+    if (!slidePauseState.touch) return;
+    slidePauseState.touch = false;
+    scheduleSlideAutoplay();
+  };
+  slideshow.addEventListener('pointerup',endTouch);
+  slideshow.addEventListener('pointercancel',endTouch);
+  if (typeof IntersectionObserver === 'function') {
+    slideVisibilityObserver = new IntersectionObserver(entries=>{
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      slidePauseState.offscreen = !entry.isIntersecting;
+      if (slidePauseState.offscreen) stopSlideAutoplay();
+      else scheduleSlideAutoplay();
+    },{threshold:.1});
+    slideVisibilityObserver.observe(slideshow);
+  }
+}
+document.addEventListener('visibilitychange',()=>{
+  if (document.hidden) stopSlideAutoplay();
+  else scheduleSlideAutoplay();
+});
+for (const dialog of document.querySelectorAll('#photo-dialog,#weekly-update-dialog,#moon-album')) {
+  dialog.addEventListener('close',()=>scheduleSlideAutoplay());
+}
 function slideshowPhotos() {
   return allPhotos().filter(photo=>!photo.image_error)
     .sort((first,second)=>captureDate(second).localeCompare(captureDate(first)));
 }
 async function renderSlide(direction = 0) {
+  stopSlideAutoplay();
   const photos = slideshowPhotos();
   const request = ++slideRequest;
   const image = $('#slideshow-image');
@@ -885,7 +961,10 @@ async function renderSlide(direction = 0) {
     }
     notify('Unable to load the next photographs. Please check your connection and try again.');
   } finally {
-    if (request === slideRequest && stage.isConnected) stage.setAttribute('aria-busy','false');
+    if (request === slideRequest && stage.isConnected) {
+      stage.setAttribute('aria-busy','false');
+      scheduleSlideAutoplay();
+    }
   }
 }
 const mainNav = $('.site-header nav');
@@ -934,6 +1013,7 @@ function render(refreshGuestbook=false) {
     const globeMode=new URLSearchParams(location.hash.split('?')[1] || '').get('globe');
     $('[data-nav="map"]').setAttribute('href',globeMode==='0'?'#/map?globe=0':globeMode==='1'?'#/map?globe=1':'#/map');
   } else siteMap.dispose();
+  if (!current.isHome) mountSlideAutoplay(null);
   $('.brand-name').innerHTML = `<span class="brand-title">${escapeHTML(profile.name)}</span><span class="brand-sub" aria-label="PHOTOGRAPHY">${[...'PHOTOGRAPHY'].map(char=>`<span aria-hidden="true">${char}</span>`).join('')}</span>`;
   $('.footer-name').textContent = profile.name;
   document.title = siteI18n.t(`${current.isHome ? 'Jiaqi LI · Photo Journal' : current.isAbout ? 'About · Jiaqi LI' : current.isMap ? 'Map · Jiaqi LI' : current.tag ? '#' + current.tag + ' · Jiaqi LI' : current.location ? current.location + ' · Jiaqi LI' : current.category === 'all' ? 'Works · Jiaqi LI' : `${categoryName(current.category)} · Jiaqi LI`}`);
@@ -949,6 +1029,7 @@ function render(refreshGuestbook=false) {
   } else if (current.isHome) {
     const weeklyPhotos=weeklyUpdatePhotos();
     $('#main').innerHTML = `<div class="portfolio-home"><section class="slideshow" aria-label="Selected photographs" aria-roledescription="carousel" tabindex="0"><div class="slide-stage"><button type="button" class="slide-open" aria-label="View photograph" title="View photograph" disabled><img id="slideshow-image" alt="" fetchpriority="high"><span class="slide-zoom-hint" aria-hidden="true">${icon('zoom-in')}</span></button></div><div class="slide-bar"><span id="slide-title"></span><div class="slide-controls"><button class="icon-button" data-slide-step="-1" aria-label="Previous slide" title="Previous slide">${icon('arrow-left')}</button><span id="slide-counter" aria-live="polite"></span><button class="icon-button" data-slide-step="1" aria-label="Next slide" title="Next slide">${icon('arrow-right')}</button></div><a href="#/works" class="text-link">Explore the collection ${icon('arrow-up-right')}</a></div></section><section class="home-statement"><span class="eyebrow">${escapeHTML(profile.location)} / ${escapeHTML(profile.english)}</span><h1>${escapeHTML(profile.name)}</h1><p>${escapeHTML(profile.bio.split(/\.\s/)[0] + (profile.bio.includes('. ') ? '.' : ''))}</p><a href="#/about" class="text-link">About the photographer ${icon('arrow-up-right')}</a></section><section class="home-selected" aria-label="Recent photographs"><div class="section-heading"><div class="home-section-title"><h2>Selected photographs</h2>${weeklyPhotos.length?`<button type="button" class="weekly-update-link" data-weekly-update aria-haspopup="dialog">${icon('calendar-days')}<span>This week</span></button>`:''}</div><a href="#/works" class="text-link">All works ${icon('arrow-up-right')}</a></div><div class="photo-grid" id="photo-grid"></div></section></div>`;
+    mountSlideAutoplay($('.slideshow'));
     renderSlide();
     renderGrid();
   } else if (current.isAbout) {
@@ -1036,7 +1117,10 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   ensurePanzoom().catch(()=>{});
   icons();
   siteI18n.apply($('#photo-dialog'));
-  if (!$('#photo-dialog').open) $('#photo-dialog').showModal();
+  if (!$('#photo-dialog').open) {
+    stopSlideAutoplay();
+    $('#photo-dialog').showModal();
+  }
   if (!ratingPreviewEnabled()) loadCommunityRating($('#photo-dialog .photo-rating'));
   if (detailImage) trackDetailImageLoading(detailImage);
   hydratePhotoImages($('#photo-detail'));
