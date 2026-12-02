@@ -175,6 +175,8 @@
     'Regenerate public previews with watermarks without changing originals?': {zh:'重新生成带水印的公开展示图？原图不会改变。',fr:'Régénérer les aperçus publics avec filigrane sans modifier les originaux ?'},
     'Applying watermarks': {zh:'正在添加水印',fr:'Application du filigrane'},
     'Watermarks applied': {zh:'已添加水印',fr:'Filigrane appliqué'},
+    'Version history': {zh:'版本更新记录',fr:'Historique des versions'},
+    'Semantic versioning (MAJOR.MINOR.PATCH): Minor (+0.1.0) for new features, Patch (+0.0.1) for fixes and refinements.': {zh:'语义化版本号（主版本.次版本.修订号）：新功能升级次版本（+0.1.0），修复与优化升级修订号（+0.0.1）。',fr:'Versionnage sémantique (MAJEUR.MINEUR.CORRECTIF) : mineur (+0.1.0) pour une nouveauté, correctif (+0.0.1) pour un ajustement ou une correction.'},
     'Generate lightweight image copies without changing originals?': {zh:'生成轻量图片副本？原图不会改变。',fr:'Générer des copies allégées sans modifier les originaux ?'},
     'All cloud images are already optimized.': {zh:'所有云端图片均已优化。',fr:'Toutes les images cloud sont déjà optimisées.'},
     'Optimizing images': {zh:'正在优化图片',fr:'Optimisation des images'},

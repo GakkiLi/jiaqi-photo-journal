@@ -1554,6 +1554,24 @@
       assert(state.objects.get(thumb)!==firstThumb && state.objects.get(display)!==firstDisplay,
         'Watermark regeneration did not replace existing previews.');
     })],
+    ['Admin version history expands to display semantic versions and release descriptions',()=>fixture({admin:true},async({view,document})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#changelog-admin details.admin-changelog'),'admin changelog panel');
+      const details=document.querySelector('#changelog-admin details.admin-changelog');
+      assert(!details.open,'Version history should start collapsed.');
+      const meta=details.querySelector('.admin-changelog-meta').textContent;
+      assert(/^v\d+\.\d+\.\d+ · \d+$/.test(meta),'Version history summary did not show a semantic version badge.');
+      details.querySelector('summary').click();
+      assert(details.open,'Clicking version history summary did not expand the panel.');
+      const entries=[...details.querySelectorAll('.changelog-entry')];
+      assert(entries.length>=70 && entries[entries.length-1].querySelector('.changelog-version').textContent==='v1.0.0',
+        'Version history did not list releases down to v1.0.0.');
+      assert(entries.some(item=>item.querySelector('.changelog-details li')),
+        'Version history did not render commit descriptions.');
+      view.siteI18n.set('zh');
+      assert(details.querySelector('.admin-changelog-title').textContent==='版本更新记录',
+        'Version history heading was not localized.');
+    })],
     ['Photo ratings work per photograph, persist locally, and localize',()=>fixture({},async({view,document})=>{
       await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
       document.querySelector('[data-photo="test-first"]').click();

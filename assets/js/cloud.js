@@ -60,7 +60,8 @@ const cloud = (() => {
       adminToolsRequest = Promise.all([
         globalThis.fflate ? Promise.resolve() : loadScript('vendor/fflate-0.8.2.min.js'),
         globalThis.siteLocations ? Promise.resolve() : loadScript('assets/js/locations.js?v=country-codes-2'),
-        globalThis.siteBackup ? Promise.resolve() : loadScript('assets/js/backup.js?v=backup-8')
+        globalThis.siteBackup ? Promise.resolve() : loadScript('assets/js/backup.js?v=backup-8'),
+        globalThis.siteChangelog ? Promise.resolve() : loadScript('assets/js/changelog.js?v=changelog-1')
       ]).catch(error => {
         adminToolsRequest = null;
         throw error;
@@ -726,6 +727,7 @@ const cloud = (() => {
       content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button><button class="button button-outline" data-admin-action="optimize">${icon('image-down')}Optimize existing images</button><button class="button button-outline" data-admin-action="watermark">${icon('lock-keyhole')}Apply watermarks to cloud previews</button><button class="button button-outline" data-admin-action="normalize-order">${icon('list-ordered')}Normalize photo order</button></div>
         <section id="analytics-admin" class="admin-form" aria-labelledby="analytics-admin-title"></section>
         <section id="guestbook-admin" class="admin-form" aria-labelledby="guestbook-admin-title"></section>
+        <section id="changelog-admin" class="admin-form" aria-labelledby="changelog-admin-title"></section>
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep backups private.</p>
         <section class="admin-form"><h2>Full backup and restore</h2>
         <p>Backups contain private drafts and images. Uploaded images were compressed; keep camera originals separately. Large backups are split into ZIP volumes of at most 256 MiB each. Allow multiple downloads if your browser asks, and select all volumes together to restore.</p>
@@ -747,6 +749,9 @@ const cloud = (() => {
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
     if ($('#analytics-admin') && globalThis.siteAnalytics) {
       siteAnalytics.mountAdmin($('#analytics-admin'), () => client);
+    }
+    if ($('#changelog-admin') && globalThis.siteChangelog) {
+      siteChangelog.mountAdmin($('#changelog-admin'));
     }
     if ($('#guestbook-admin')) {
       if (globalThis.siteGuestbook) siteGuestbook.mountAdmin($('#guestbook-admin'));
