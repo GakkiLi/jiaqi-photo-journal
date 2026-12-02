@@ -723,7 +723,7 @@ const cloud = (() => {
     } else if (!isAdmin()) {
       content = '<p>This account does not have administrator access.</p><button class="button button-outline" data-admin-action="logout">Sign out</button>';
     } else {
-      content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button><button class="button button-outline" data-admin-action="optimize">${icon('image-down')}Optimize existing images</button><button class="button button-outline" data-admin-action="normalize-order">${icon('list-ordered')}Normalize photo order</button></div>
+      content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button><button class="button button-outline" data-admin-action="optimize">${icon('image-down')}Optimize existing images</button><button class="button button-outline" data-admin-action="watermark">${icon('lock-keyhole')}Apply watermarks to cloud previews</button><button class="button button-outline" data-admin-action="normalize-order">${icon('list-ordered')}Normalize photo order</button></div>
         <section id="analytics-admin" class="admin-form" aria-labelledby="analytics-admin-title"></section>
         <section id="guestbook-admin" class="admin-form" aria-labelledby="guestbook-admin-title"></section>
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep backups private.</p>
@@ -862,15 +862,15 @@ const cloud = (() => {
     if (error && ['42703','PGRST204'].includes(error.code)) throw new Error(siteI18n.t(hint));
     fail(error);
   }
-  async function uploadVariantsForPath(path,source,resumeExisting = false) {
+  async function uploadVariantsForPath(path,source,resumeExisting = false,overwrite = false) {
     const storage=client.storage.from(bucket);
     for (const [variant,maxDimension,quality] of [['thumb',640,.78],['display',1600,.84]]) {
-      const blob=await compressPhoto(source,{maxDimension,quality});
+      const blob=await compressPhoto(source,{maxDimension,quality,watermark:true});
       const target=variantPath(path,variant);
       const {error}=await storage.upload(target,blob,{
-        contentType:'image/jpeg',upsert:false,cacheControl:'31536000'
+        contentType:'image/jpeg',upsert:overwrite,cacheControl:'31536000'
       });
-      if (error && resumeExisting && (error.status===409 || String(error.statusCode)==='409')) {
+      if (error && resumeExisting && !overwrite && (error.status===409 || String(error.statusCode)==='409')) {
         const existing=await storage.download(target);
         fail(existing.error);
         if (!existing.data?.size) throw new Error(`Existing image preview is empty: ${target}`);
@@ -1019,6 +1019,37 @@ const cloud = (() => {
     }
     await refresh(true);
     message=`${siteI18n.t('Images optimized')}: ${completed} / ${pending.length}.${failures.length ? ` ${siteI18n.t('Retry failed images')}: ${failures.join('; ')}` : ''}`;
+  }
+  async function applyWatermarksToCloudImages() {
+    requireAdmin();
+    await requireImageSchema();
+    const targets=(await rows(client,true)).filter(photo=>photo.edited_storage_path || photo.storage_path);
+    if (!targets.length) { message=siteI18n.t('No cloud photographs to watermark.'); return; }
+    if (!confirm(`${siteI18n.t('Regenerate public previews with watermarks without changing originals?')} (${targets.length})`)) return;
+    let completed=0;
+    const failures=[];
+    for (const photo of targets) {
+      const target=$('#admin-message');
+      if (target) target.textContent=`${siteI18n.t('Applying watermarks')} ${completed+failures.length+1} / ${targets.length}`;
+      try {
+        requireAdmin();
+        const activePath=photo.edited_storage_path || photo.storage_path;
+        const {data,error}=await client.storage.from(bucket).download(activePath);
+        fail(error);
+        await uploadVariantsForPath(activePath,data,false,true);
+        const variantColumn=photo.edited_storage_path ? 'edited_image_variants' : 'image_variants';
+        if (!photo[variantColumn]) {
+          const {error:updateError}=await client.from('portfolio_photos')
+            .update({[variantColumn]:true}).eq('id',photo.id).select('id').single();
+          fail(updateError);
+        }
+        signedImages.delete(variantPath(activePath,'thumb'));
+        signedImages.delete(variantPath(activePath,'display'));
+        completed++;
+      } catch (error) { failures.push(`${photo.title}: ${error.message}`); }
+    }
+    await refresh(true);
+    message=`${siteI18n.t('Watermarks applied')}: ${completed} / ${targets.length}.${failures.length ? ` ${siteI18n.t('Retry failed images')}: ${failures.join('; ')}` : ''}`;
   }
   async function exportMetadata() {
     requireAdmin();
@@ -1338,7 +1369,7 @@ const cloud = (() => {
       if (!document.hidden) recover();
     });
     window.addEventListener('online',()=>recover());
-    const published = recover(true);
+    const published = recover();
     const shouldInitAuth = route().isAdmin || Boolean(globalThis.supabase) || hasStoredAuthSession();
     if (shouldInitAuth) {
       await initAuth();
@@ -1428,6 +1459,7 @@ const cloud = (() => {
         }
         case 'restore-image': await restoreOriginalImage(); break;
         case 'optimize': await optimizeExistingImages(); break;
+        case 'watermark': await applyWatermarksToCloudImages(); break;
         case 'normalize-order':
           await orderRequest('normalize'); await changed(); message=siteI18n.t('Photo order normalized.'); break;
         case 'move-up':

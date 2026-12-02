@@ -259,7 +259,7 @@ const DETAIL_LOADER_DELAY_MS = 150;
 const DETAIL_LOADER_MIN_VISIBLE_MS = 350;
 const photoRatingStorageKey = 'jiaqi-photo-ratings';
 const photoRatingComments = [
-  'Sell the camera please.',
+  'Try another hobby.',
   'Poor camera you have.',
   'Fine, just fine.',
   'Not bad.',
@@ -620,7 +620,7 @@ function route() {
   const params = new URLSearchParams(query);
   const category = path.startsWith('/category/') ? path.split('/')[2] : 'all';
   const isCollection = path === '/works' || categories.some(item=>item.id!=='all' && path===`/category/${item.id}`);
-  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',view:params.get('view')==='months'?'months':'default',dateOrder:params.get('order')==='oldest'?'oldest':'newest',isCollection,isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',isMap:path === '/map',valid:['/','/works','/about','/admin','/map'].includes(path) || isCollection};
+  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',view:params.get('view')==='location'?'location':'months',dateOrder:params.get('order')==='oldest'?'oldest':'newest',isCollection,isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',isMap:path === '/map',valid:['/','/works','/about','/admin','/map'].includes(path) || isCollection};
 }
 function categoryName(id) { return categories.find(category => category.id === id)?.name || 'All Works'; }
 function worksHash({category=route().category,tag=route().tag,place=route().location,query=searchText,view=route().view,dateOrder=route().dateOrder}={}) {
@@ -629,9 +629,10 @@ function worksHash({category=route().category,tag=route().tag,place=route().loca
   if (tag) params.set('tag',tag);
   if (place) params.set('location',place);
   if (query) params.set('q',query);
-  if (view === 'months') {
-    params.set('view','months');
-    if (dateOrder === 'oldest') params.set('order','oldest');
+  if (view === 'location') {
+    params.set('view','location');
+  } else if (dateOrder === 'oldest') {
+    params.set('order','oldest');
   }
   return `#${path}${params.size ? `?${params}` : ''}`;
 }
@@ -660,17 +661,28 @@ function matchingPhotos({category=route().category,tag=route().tag,place=route()
   const normalizedQuery = query.trim().toLocaleLowerCase();
   return allPhotos().filter(photo => (category === 'all' || photo.category === category) && (!tag || photo.tags.includes(tag)) && (!place || photo.location === place) && (!normalizedQuery || [photo.title,photo.location,...photo.tags].join(' ').toLocaleLowerCase().includes(normalizedQuery)));
 }
+function compareCaptureDates(first, second, order = 'newest') {
+  const firstDate = captureDate(first);
+  const secondDate = captureDate(second);
+  if (!firstDate) return secondDate ? 1 : 0;
+  if (!secondDate) return -1;
+  return order === 'oldest' ? firstDate.localeCompare(secondDate) : secondDate.localeCompare(firstDate);
+}
 function filteredPhotos() {
   const photos = matchingPhotos();
   const current = route();
-  if (!current.isCollection || current.view !== 'months') return photos;
-  return photos.sort((first,second)=>{
-    const firstDate = captureDate(first);
-    const secondDate = captureDate(second);
-    if (!firstDate) return secondDate?1:0;
-    if (!secondDate) return -1;
-    return current.dateOrder==='oldest'?firstDate.localeCompare(secondDate):secondDate.localeCompare(firstDate);
-  });
+  if (!current.isCollection) return photos;
+  if (current.view === 'location') {
+    return photos.sort((first,second)=>{
+      const firstLocation = String(first.location || '').trim();
+      const secondLocation = String(second.location || '').trim();
+      if (!firstLocation) return secondLocation ? 1 : compareCaptureDates(first,second,'newest');
+      if (!secondLocation) return -1;
+      return firstLocation.localeCompare(secondLocation,undefined,{sensitivity:'base'}) ||
+        compareCaptureDates(first,second,'newest');
+    });
+  }
+  return photos.sort((first,second)=>compareCaptureDates(first,second,current.dateOrder));
 }
 function captureDate(photo) {
   const value = String(photo.date || '');
@@ -697,18 +709,55 @@ function monthlyPhotos(photos) {
     return `<section class="photo-month" aria-labelledby="${heading}" data-month="${month || 'unspecified'}"><header class="photo-month-heading"><h2 id="${heading}">${month?`<time datetime="${month}">${label}</time>`:label}</h2><span>${siteI18n.countPhotos(items.length)}</span></header><div class="photo-grid">${items.map(photoCard).join('')}</div></section>`;
   }).join('');
 }
+function locationPhotos(photos) {
+  const groups = new Map();
+  for (const photo of photos) {
+    const place = String(photo.location || '').trim();
+    if (!groups.has(place)) groups.set(place,[]);
+    groups.get(place).push(photo);
+  }
+  return [...groups].map(([place,items],index)=>{
+    const heading = `photo-location-${index}`;
+    const label = escapeHTML(place || siteI18n.t('Location not specified'));
+    return `<section class="photo-month" aria-labelledby="${heading}" data-location="${escapeHTML(place || 'unspecified')}"><header class="photo-month-heading"><h2 id="${heading}">${label}</h2><span>${siteI18n.countPhotos(items.length)}</span></header><div class="photo-grid">${items.map(photoCard).join('')}</div></section>`;
+  }).join('');
+}
 function collectionViewTools() {
   const current = route();
-  const monthly = current.view==='months';
-  return `<div class="collection-view-controls"><div class="collection-view" role="group" aria-label="Collection view"><button type="button" data-collection-view="default" aria-pressed="${!monthly}">${icon('layout-grid')}<span>Default order</span></button><button type="button" data-collection-view="months" aria-pressed="${monthly}">${icon('calendar-days')}<span>By month</span></button></div>${monthly?`<label class="filter-control"><span>Date order</span><select id="date-order" aria-label="Date order"><option value="newest" ${current.dateOrder==='newest'?'selected':''}>Newest first</option><option value="oldest" ${current.dateOrder==='oldest'?'selected':''}>Oldest first</option></select></label>`:''}</div>`;
+  const monthly = current.view!=='location';
+  return `<div class="collection-view-controls"><div class="collection-view" role="group" aria-label="Collection view"><button type="button" data-collection-view="months" aria-pressed="${monthly}">${icon('calendar-days')}<span>By month</span></button><button type="button" data-collection-view="location" aria-pressed="${!monthly}">${icon('map-pin')}<span>By location</span></button></div>${monthly?`<label class="filter-control"><span>Date order</span><select id="date-order" aria-label="Date order"><option value="newest" ${current.dateOrder==='newest'?'selected':''}>Newest first</option><option value="oldest" ${current.dateOrder==='oldest'?'selected':''}>Oldest first</option></select></label>`:''}</div>`;
+}
+let homeSelectedIds = null;
+function shufflePhotos(list) {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+function homeSelectedPhotos(photos) {
+  if (!photos.length) return [];
+  const byId = new Map(photos.map(photo => [photo.id, photo]));
+  const kept = (homeSelectedIds || []).filter(id => byId.has(id));
+  if (kept.length < Math.min(6, photos.length)) {
+    const remaining = shufflePhotos(photos.filter(photo => !kept.includes(photo.id)));
+    for (const photo of remaining) {
+      if (kept.length >= 6) break;
+      kept.push(photo.id);
+    }
+  }
+  homeSelectedIds = kept;
+  return kept.map(id => byId.get(id));
 }
 function renderGrid() {
   const photos = filteredPhotos();
   const home = route().isHome;
-  const shown = home && !searchText ? photos.slice(0,6) : photos;
-  const monthly = route().isCollection && route().view==='months' && shown.length>0;
-  $('#photo-grid').classList.toggle('photo-months',monthly);
-  $('#photo-grid').innerHTML = shown.length ? monthly?monthlyPhotos(shown):shown.map(photoCard).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
+  const shown = home && !searchText ? homeSelectedPhotos(photos) : photos;
+  const grouped = route().isCollection && shown.length>0;
+  const byLocation = route().view==='location';
+  $('#photo-grid').classList.toggle('photo-months',grouped);
+  $('#photo-grid').innerHTML = shown.length ? grouped?(byLocation?locationPhotos(shown):monthlyPhotos(shown)):shown.map(photoCard).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
   const summary = $('#collection-summary');
   if (summary) {
     const current = route();
@@ -980,7 +1029,8 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   const loaderMarkup = '<div class="detail-loader" aria-hidden="true"><span class="um-paper-fold"><span class="leaf leaf-back"></span><span class="leaf leaf-middle"></span><span class="leaf leaf-front"></span></span></div>';
   const prevButton = detailList.length > 1 ? `<button type="button" class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button>` : '';
   const nextButton = detailList.length > 1 ? `<button type="button" class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : '';
-  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,'original','draggable="false"')}</div>${loaderMarkup}</div><div class="detail-toolbar">${prevButton}<div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${nextButton}</div></div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')}${isMoonPhoto?'':` &nbsp; ${categoryName(photo.category)}`}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p>${notice}<div class="tags${isMoonPhoto?' moon-photo-tags':''}">${tags}</div>${photoRatingMarkup(photo.id)}<p class="source-label">${source}</p></div></div>`;
+  const detailVariant = isMoonPhoto ? 'original' : 'display';
+  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,detailVariant,'draggable="false"')}</div>${loaderMarkup}</div><div class="detail-toolbar">${prevButton}<div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${nextButton}</div></div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')}${isMoonPhoto?'':` &nbsp; ${categoryName(photo.category)}`}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p>${notice}<div class="tags${isMoonPhoto?' moon-photo-tags':''}">${tags}</div>${photoRatingMarkup(photo.id)}<p class="source-label">${source}</p></div></div>`;
   const detailImage = $('#photo-detail .detail-image img');
   $('#photo-detail h2').id='photo-dialog-title';
   ensurePanzoom().catch(()=>{});
@@ -992,7 +1042,24 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   hydratePhotoImages($('#photo-detail'));
 }
 function stepPhoto(step) { const index = detailList.indexOf(activePhotoId); showPhoto(detailList[(index + step + detailList.length) % detailList.length],true); }
-function compressPhoto(file, {maxDimension = 2400, quality = .9} = {}) {
+const PHOTO_WATERMARK_TEXT = '© Jiaqi LI · lijiaqi.art';
+function drawPhotoWatermark(context, width, height) {
+  const fontSize = Math.max(11, Math.round(Math.min(width, height) * 0.022));
+  const padX = Math.max(10, Math.round(fontSize * 0.9));
+  const padY = Math.max(8, Math.round(fontSize * 0.75));
+  context.save();
+  context.font = `500 ${fontSize}px "Helvetica Neue", Arial, sans-serif`;
+  context.textAlign = 'right';
+  context.textBaseline = 'bottom';
+  context.shadowColor = 'rgba(0, 0, 0, 0.55)';
+  context.shadowBlur = Math.max(2, Math.round(fontSize * 0.2));
+  context.shadowOffsetX = 0;
+  context.shadowOffsetY = 1;
+  context.fillStyle = 'rgba(255, 255, 255, 0.62)';
+  context.fillText(PHOTO_WATERMARK_TEXT, width - padX, height - padY);
+  context.restore();
+}
+function compressPhoto(file, {maxDimension = 2400, quality = .9, watermark = false} = {}) {
   return new Promise((resolve,reject) => {
     const image = new Image();
     const url = URL.createObjectURL(file);
@@ -1004,6 +1071,7 @@ function compressPhoto(file, {maxDimension = 2400, quality = .9} = {}) {
       const context = canvas.getContext('2d');
       if (!context) { reject(new Error('This browser does not support image processing.')); return; }
       context.fillStyle = '#ffffff'; context.fillRect(0,0,canvas.width,canvas.height); context.drawImage(image,0,0,canvas.width,canvas.height);
+      if (watermark) drawPhotoWatermark(context,canvas.width,canvas.height);
       canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Image processing failed. Please choose the photo again.')),'image/jpeg',quality);
     };
     image.src = url;

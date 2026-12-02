@@ -557,10 +557,10 @@
           {path,signedUrl:`https://ejvwbttrqakzgzjshlqq.supabase.co/storage/v1/object/sign/portfolio-images/${path}`}:
           {path,error:'Fixture missing object',signedUrl:null}),error:null}),
         createSignedUrl:async()=>({data:null,error:{message:'Fixture missing object'}}),
-        upload:async(path,blob)=>{
-          write({type:'upload',path});
+        upload:async(path,blob,uploadOptions)=>{
+          write({type:'upload',path,upsert:Boolean(uploadOptions?.upsert)});
           if (options.uploadFailure || state.previewFailure && path.endsWith('-display.jpg')) return {error:{message:'Fixture upload failed'}};
-          if (state.objects.has(path)) return {error:{status:400,statusCode:'409',message:'Fixture object already exists'}};
+          if (!uploadOptions?.upsert && state.objects.has(path)) return {error:{status:400,statusCode:'409',message:'Fixture object already exists'}};
           state.objects.set(path,blob);
           return {error:null};
         },
@@ -937,14 +937,15 @@
       view.location.hash=brand.getAttribute('href');
       await waitFor(()=>document.title==='About · Jiaqi LI','confirmed About navigation');
     })],
-    ['Public refresh initial loading status does not shift the page',()=>fixture({holdPublicRead:true},async({view,document,state})=>{
+    ['Public refresh initial load stays silent while loading in the background',()=>fixture({holdPublicRead:true},async({view,document,state})=>{
       await waitFor(()=>state.releasePublicRead,'held public refresh');
       const status=document.querySelector('#cloud-status');
-      assert(status.hasAttribute('data-loading'),'Public refresh did not mark its loading status.');
-      assert(view.getComputedStyle(status).position==='fixed','Public loading status occupies page layout space.');
+      assert(status.textContent==='' && !status.hasAttribute('data-loading'),
+        'Initial public refresh displayed a loading status.');
       state.holdPublicRead=false;
       state.releasePublicRead();
-      await waitFor(()=>status.textContent==='' && !status.hasAttribute('data-loading'),'completed public refresh');
+      await waitFor(()=>document.querySelector('[data-photo="test-first"]') &&
+        status.textContent==='' && !status.hasAttribute('data-loading'),'completed public refresh');
     })],
     ['Public refresh automatic triggers stay silent and update photographs',()=>fixture({capturePublicRefreshTimer:true},async({view,document,state})=>{
       await waitFor(()=>document.querySelector('[data-photo="test-first"]') &&
@@ -1008,6 +1009,7 @@
       await waitFor(()=>state.releasePublicRead,'held manual retry');
       assert(status.hasAttribute('data-loading') && status.textContent.includes('Loading published photographs'),
         'Manual retry did not show loading feedback.');
+      assert(view.getComputedStyle(status).position==='fixed','Manual retry loading status occupies page layout space.');
       state.holdPublicRead=false;
       state.releasePublicRead();
       await waitFor(()=>status.textContent==='' && !status.hasAttribute('data-loading'),'manual retry completion');
@@ -1483,22 +1485,73 @@
     })],
     ['Cloud image URLs are signed only for requested variants',()=>fixture({cloudVariants:true,holdSignReads:true},async({view,document,state})=>{
       const original='00000000-0000-0000-0000-000000000002.jpg';
-      await waitFor(()=>state.signPaths.includes(original.replace(/\.jpg$/,'-display.jpg')) &&
-        state.signPaths.includes(original.replace(/\.jpg$/,'-thumb.jpg')),'visible image signatures');
+      const thumb=original.replace(/\.jpg$/,'-thumb.jpg');
+      const display=original.replace(/\.jpg$/,'-display.jpg');
+      await waitFor(()=>state.signPaths.includes(display) && state.signPaths.includes(thumb),'visible image signatures');
       assert(!state.signPaths.includes(original),'The original was signed before the photograph was opened.');
       document.querySelector('[data-photo="test-first"]').click();
       const stage=document.querySelector('#photo-detail .detail-image');
-      assert(stage.getAttribute('aria-busy')==='true','Viewer did not indicate that the original image is loading.');
+      assert(stage.getAttribute('aria-busy')==='true','Viewer did not indicate that the display image is loading.');
       const loader=stage.querySelector('.detail-loader');
       await waitFor(()=>view.getComputedStyle(loader).visibility==='visible','Paper Fold loading indicator');
       assert(loader?.getAttribute('aria-hidden')==='true' && loader.querySelectorAll('.um-paper-fold .leaf').length===3 &&
         view.getComputedStyle(stage.querySelector('img')).opacity==='0',
-        'Paper Fold was not shown while the original photograph was hidden.');
-      await waitFor(()=>state.signPaths.includes(original),'opened photograph signature');
+        'Paper Fold was not shown while the photograph was hidden.');
+      assert(!state.signPaths.includes(original),'Public viewer signed the unwatermarked original.');
       state.releaseSignReads();
       await waitFor(()=>stage.querySelector('.photo-unavailable') && !stage.hasAttribute('aria-busy'),'image failure placeholder');
       await waitFor(()=>view.getComputedStyle(loader).visibility==='hidden','Paper Fold hidden after image failure');
       await waitFor(()=>state.pendingSignResponses.length===0,'image signing fixtures');
+    })],
+    ['Watermarked previews bake the watermark into public copies while preserving originals',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
+      const sourceCanvas=document.createElement('canvas');
+      sourceCanvas.width=640; sourceCanvas.height=480;
+      const sourceContext=sourceCanvas.getContext('2d');
+      sourceContext.fillStyle='#181818';
+      sourceContext.fillRect(0,0,640,480);
+      const sourceBlob=await new Promise(resolve=>sourceCanvas.toBlob(resolve,'image/jpeg',.95));
+      const sample=new view.File([sourceBlob],'watermark-test.jpg',{type:'image/jpeg'});
+      const cleanBlob=await view.compressPhoto(sample,{maxDimension:640,quality:.9,watermark:false});
+      const watermarkedBlob=await view.compressPhoto(sample,{maxDimension:640,quality:.9,watermark:true});
+      const decodeCorner=async blob=>{
+        const image=new view.Image();
+        const url=view.URL.createObjectURL(blob);
+        try {
+          await new Promise((resolve,reject)=>{ image.onload=resolve; image.onerror=reject; image.src=url; });
+          const canvas=document.createElement('canvas');
+          canvas.width=image.naturalWidth; canvas.height=image.naturalHeight;
+          const context=canvas.getContext('2d');
+          context.drawImage(image,0,0);
+          return context.getImageData(Math.floor(canvas.width*0.5),Math.floor(canvas.height*0.8),
+            Math.ceil(canvas.width*0.5),Math.ceil(canvas.height*0.2)).data;
+        } finally { view.URL.revokeObjectURL(url); }
+      };
+      const cleanCorner=await decodeCorner(cleanBlob);
+      const markedCorner=await decodeCorner(watermarkedBlob);
+      let diff=0;
+      for (let i=0;i<cleanCorner.length;i+=4) {
+        if (Math.abs(cleanCorner[i]-markedCorner[i])+Math.abs(cleanCorner[i+1]-markedCorner[i+1])+Math.abs(cleanCorner[i+2]-markedCorner[i+2])>15) diff++;
+      }
+      assert(diff>20,'Watermarked copy did not draw visible watermark pixels in the bottom-right corner.');
+
+      await submitUpload(view,document,'Watermarked upload');
+      await waitFor(()=>state.records.some(record=>record.title==='Watermarked upload' && record.image_variants),'completed watermarked upload');
+      const photo=state.records.find(record=>record.title==='Watermarked upload');
+      const originalBlob=state.objects.get(photo.storage_path);
+      const thumb=photo.storage_path.replace('.jpg','-thumb.jpg');
+      const display=photo.storage_path.replace('.jpg','-display.jpg');
+      const firstThumb=state.objects.get(thumb);
+      const firstDisplay=state.objects.get(display);
+      assert(originalBlob && firstThumb && firstDisplay,'Upload did not store original and watermarked previews.');
+
+      state.accept=true;
+      document.querySelector('[data-admin-action="watermark"]').click();
+      await waitFor(()=>document.querySelector('#admin-message').textContent.includes('Watermarks applied'));
+      assert(state.objects.get(photo.storage_path)===originalBlob,'Watermark regeneration modified the clean original.');
+      assert(state.operations.some(op=>op.type==='upload' && op.path===display && op.upsert),
+        'Watermark regeneration did not overwrite the existing display preview.');
+      assert(state.objects.get(thumb)!==firstThumb && state.objects.get(display)!==firstDisplay,
+        'Watermark regeneration did not replace existing previews.');
     })],
     ['Photo ratings work per photograph, persist locally, and localize',()=>fixture({},async({view,document})=>{
       await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
@@ -1521,7 +1574,7 @@
         'Leaving an unrated pebble did not restore the unrated prompt.');
 
       const descriptions=[
-        'Sell the camera please.',
+        'Try another hobby.',
         'Poor camera you have.',
         'Fine, just fine.',
         'Not bad.',
@@ -1563,8 +1616,8 @@
         rating.querySelector('.photo-rating-note').textContent==='Une note par photo, modifiable à tout moment.',
         'The saved score description did not localize to French.');
       [
-        'Le premier revenu du photographe ? Revendre son appareil photo.',
-        'On va dire que c’est l’appareil.',
+        'Essaie un autre passe-temps.',
+        'C’est la faute de l’appareil.',
         'Ça va, sans plus.',
         'Pas mal.',
         'J’aime bien.'
@@ -1859,8 +1912,9 @@
     ['Home interaction sorts carousel capture dates newest first without changing collection order',()=>fixture({timeline:true},async({document,state})=>{
       const expected=['month-feb','month-jan-late','month-jan-same','month-jan-early','month-dec','month-undated','month-invalid'];
       await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto===expected[0],'newest carousel photograph');
-      const original=['month-jan-late','month-dec','month-undated','month-jan-early','month-feb','month-invalid'];
-      assert(JSON.stringify([...document.querySelectorAll('[data-photo]')].map(item=>item.dataset.photo))===JSON.stringify(original),'Carousel sorting changed the selected-work grid.');
+      const selected=[...document.querySelectorAll('[data-photo]')].map(item=>item.dataset.photo);
+      assert(selected.length===6 && new Set(selected).size===6 && selected.every(id=>expected.includes(id)),
+        'Home selected-work grid did not pick 6 unique published photographs.');
       document.querySelector('.slide-open').click();
       for (const [index,id] of expected.entries()) {
         assert(document.querySelector('.detail-info h2').textContent===state.records.find(photo=>photo.id===id).title,'Carousel viewer capture-date order is incorrect.');
@@ -1871,6 +1925,8 @@
         document.querySelector('.slide-controls [data-slide-step="1"]').click();
         await waitFor(()=>document.querySelector('.slide-open').dataset.homePhoto===id,'capture-date carousel step');
       }
+      assert(JSON.stringify([...document.querySelectorAll('[data-photo]')].map(item=>item.dataset.photo))===JSON.stringify(selected),
+        'Carousel stepping changed the selected-work grid.');
       assert(document.querySelector('#slide-counter').textContent==='07 / 07','Private draft entered carousel order.');
     })],
     ['Home interaction opens the displayed photo and preserves viewer order and localization',()=>fixture({},async({view,document,state})=>{
@@ -2002,28 +2058,35 @@
       await waitFor(()=>!button.disabled && state.copies.length===1,'completed clipboard operation');
       assert(document.querySelector('#toast').textContent==='Account copied','Pending copy did not finish successfully.');
     })],
-    ['Monthly view groups capture dates without changing curated order or the four tabs',()=>fixture({timeline:true},async({view,document})=>{
+    ['Monthly view is the default Works view and switches cleanly with By location',()=>fixture({timeline:true},async({view,document})=>{
       const original=['month-jan-late','month-dec','month-undated','month-jan-early','month-feb','month-invalid','month-jan-same'];
       const ids=()=>[...document.querySelectorAll('[data-photo]')].map(button=>button.dataset.photo);
       view.location.hash='/works';
-      await waitFor(()=>document.querySelector('[data-collection-view="months"]'));
-      assert(JSON.stringify(ids())===JSON.stringify(original),'Default order changed.');
+      await waitFor(()=>document.querySelector('[data-collection-view="months"]') && document.querySelectorAll('.photo-month').length===4);
+      assert(!document.querySelector('[data-collection-view="default"]'),'Default order button should be removed.');
+      assert(document.querySelector('[data-collection-view="months"]').getAttribute('aria-pressed')==='true','By month is not active by default.');
+      assert(document.querySelector('[data-collection-view="location"]').getAttribute('aria-pressed')==='false','By location should start inactive.');
       assert(document.querySelectorAll('[data-nav]').length===4,'A fifth navigation tab was added.');
-      document.querySelector('[data-collection-view="months"]').click();
-      await waitFor(()=>document.querySelectorAll('.photo-month').length===4);
       assert(JSON.stringify([...document.querySelectorAll('.photo-month')].map(group=>group.dataset.month))===JSON.stringify(['2026-02','2026-01','2025-12','unspecified']),'Months are not newest-first with undated last.');
       assert(JSON.stringify(ids())===JSON.stringify(['month-feb','month-jan-late','month-jan-same','month-jan-early','month-dec','month-undated','month-invalid']),'Date or same-day order is incorrect.');
       document.querySelector('[data-photo="month-feb"]').click();
       document.querySelector('[data-step="1"]').click();
       assert(document.querySelector('.detail-info h2').textContent==='January late','Viewer order differs from monthly order.');
       document.querySelector('.close-dialog').click();
-      document.querySelector('[data-collection-view="default"]').click();
-      await waitFor(()=>!document.querySelector('.photo-month'));
-      assert(JSON.stringify(ids())===JSON.stringify(original),'Timeline sorting mutated curated order.');
+      document.querySelector('[data-collection-view="location"]').click();
+      await waitFor(()=>document.querySelector('[data-location]') && !document.querySelector('#date-order'));
+      assert(document.querySelector('[data-collection-view="location"]').getAttribute('aria-pressed')==='true','By location did not activate.');
+      const locationGroups=[...document.querySelectorAll('[data-location]')].map(group=>group.dataset.location);
+      assert(locationGroups.length>0 && locationGroups.every((place,index)=>index===0 || place==='unspecified' || locationGroups[index-1].localeCompare(place,undefined,{sensitivity:'base'})<=0),
+        'Location groups are not sorted alphabetically with unspecified last.');
+      document.querySelector('[data-collection-view="months"]').click();
+      await waitFor(()=>document.querySelectorAll('.photo-month[data-month]').length===4 && document.querySelector('#date-order'));
       view.location.hash='/?view=months';
       await waitFor(()=>document.querySelector('.slideshow'));
       assert(!document.querySelector('.collection-view'),'Home gained a collection view control.');
-      assert(JSON.stringify(ids())===JSON.stringify(original.slice(0,6)),'Home order was changed by timeline state.');
+      const homeIds=ids();
+      assert(homeIds.length===6 && new Set(homeIds).size===6 && homeIds.every(id=>original.includes(id)),
+        'Home selected-work grid did not show 6 unique published photographs.');
     })],
     ['Oldest-first monthly links and localized month labels preserve exact calendar months',()=>fixture({timeline:true},async({view,document})=>{
       view.location.hash='/works?view=months&order=oldest';
@@ -2123,6 +2186,7 @@
     ['PWA installed mode exposes administration without adding a public tab or bypassing sign-in',()=>fixture({standalone:true},async({view,document})=>{
       view.location.hash='/about';
       await waitFor(()=>document.querySelector('.pwa-admin-link'),'installed application administration');
+      assert(document.querySelector('.pwa-admin-link svg.lucide-lock-keyhole'),'PWA administration link icon did not render.');
       assert(document.querySelectorAll('[data-nav]').length===4,'PWA added a public navigation tab.');
       view.siteI18n.set('zh');
       assert(document.querySelector('.pwa-admin-link').textContent==='照片管理','Installed management link was not localized.');
@@ -2136,6 +2200,9 @@
       assert(!document.querySelector('.pwa-admin-link'),'Browser mode exposed an installed-only link.');
       view.location.hash='/admin';
       await waitFor(()=>document.querySelector('#cloud-upload'));
+      assert(document.querySelector('[data-admin-action="move-up"] svg.lucide-arrow-up') &&
+        document.querySelector('[data-admin-action="move-down"] svg.lucide-arrow-down'),
+        'Admin reorder buttons did not render arrow icons.');
       const input=document.querySelector('#cloud-upload [name="title"]');
       input.value='Unsaved offline input';
       state.offline=true;
