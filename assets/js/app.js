@@ -897,15 +897,16 @@ async function renderSlide(direction = 0) {
       !matchMedia('(prefers-reduced-motion: reduce)').matches;
     const leavingSideSelector = dir > 0 ? '.slide-preview-prev' : '.slide-preview-next';
     const enteringSideSelector = dir > 0 ? '.slide-preview-next' : '.slide-preview-prev';
-    let mainSnapshot;
+    const open = stage.querySelector('.slide-open');
+    const leavingButton = stage.querySelector(leavingSideSelector);
+    const enteringButton = stage.querySelector(enteringSideSelector);
+    const prevButton = stage.querySelector('.slide-preview-prev');
+    const nextButton = stage.querySelector('.slide-preview-next');
     let sideSnapshot;
+    const mainRect = animate ? open.getBoundingClientRect() : null;
+    const leavingRect = animate && leavingButton ? leavingButton.getBoundingClientRect() : null;
+    const enteringRect = animate && enteringButton ? enteringButton.getBoundingClientRect() : null;
     if (animate) {
-      mainSnapshot = image.cloneNode(true);
-      mainSnapshot.removeAttribute('id');
-      mainSnapshot.className = 'slide-transition-snapshot slide-transition-main';
-      mainSnapshot.alt = '';
-      mainSnapshot.setAttribute('aria-hidden','true');
-      const leavingButton = stage.querySelector(leavingSideSelector);
       const leavingImg = leavingButton?.querySelector('img');
       if (leavingButton && !leavingButton.hidden && leavingImg?.complete && leavingImg.naturalWidth > 0) {
         sideSnapshot = leavingImg.cloneNode(true);
@@ -914,81 +915,97 @@ async function renderSlide(direction = 0) {
         sideSnapshot.setAttribute('aria-hidden','true');
       }
     }
+    const outgoingPreview = animate ? image.cloneNode(true) : null;
+    if (outgoingPreview) {
+      outgoingPreview.removeAttribute('id');
+      outgoingPreview.alt = '';
+    }
     nextImage.id = 'slideshow-image';
     image.replaceWith(nextImage);
     const options = {duration:680,easing:'cubic-bezier(.22,1,.36,1)'};
     const darkTheme = document.documentElement.dataset.theme !== 'light';
     const sideOpacity = darkTheme ? .52 : .5;
     const sideFilter = darkTheme ? 'brightness(.72)' : 'brightness(.9)';
-    const enteringButton = animate ? stage.querySelector(enteringSideSelector) : null;
-    const leavingButton = animate ? stage.querySelector(leavingSideSelector) : null;
-    if (leavingButton) leavingButton.style.opacity = '0';
+    // Place the already-decoded outgoing main image directly into the leaving side slot so it can FLIP with zero swap flicker.
+    if (animate && photos.length > 1 && leavingButton && outgoingPreview) {
+      leavingButton.querySelector('img').replaceWith(outgoingPreview);
+      leavingButton.hidden = false;
+    }
     for (const [offset,selector] of [[-1,'.slide-preview-prev'],[1,'.slide-preview-next']]) {
       const button = stage.querySelector(selector);
       const neighbor = photos[(index + offset + photos.length) % photos.length];
-      if (!animate) button.hidden = true;
       button.title = `${offset === -1 ? 'Previous' : 'Next'}: ${neighbor.title}`;
-      if (photos.length > 1) {
-        preloadPhoto(neighbor,'thumb').then(loaded=>{
-          if (request !== slideRequest || !stage.isConnected) return;
-          const preview = loaded.cloneNode();
-          preview.alt = '';
-          button.querySelector('img').replaceWith(preview);
-          button.hidden = false;
-          if (animate && button === enteringButton) {
-            button.animate([
-              {transform:`translateX(${dir * 24}%) perspective(1000px) rotateY(${-dir * 22}deg) scale(.68)`,opacity:0,filter:'brightness(.65)'},
-              {transform:`translateX(0%) perspective(1000px) rotateY(${-dir * 14}deg) scale(.94)`,opacity:sideOpacity,filter:sideFilter}
-            ],options);
-          }
-        }).catch(error=>{
-          console.warn('Adjacent photograph preview failed:',error);
-          if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
-        });
-        // Warm the neighbor display copy so the next click rarely waits on network/decode.
+      if (photos.length <= 1) {
+        button.hidden = true;
+        continue;
+      }
+      if (animate && button === leavingButton) {
+        // Warm neighbor display copy; leaving slot already displays the exact outgoing image with zero flicker.
         preloadPhoto(neighbor,'display').catch(()=>{
           if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
         });
-      } else {
-        button.hidden = true;
+        continue;
       }
+      if (!animate) button.hidden = true;
+      preloadPhoto(neighbor,'thumb').then(loaded=>{
+        if (request !== slideRequest || !stage.isConnected) return;
+        const preview = loaded.cloneNode();
+        preview.alt = '';
+        button.querySelector('img').replaceWith(preview);
+        button.hidden = false;
+        if (animate && button === enteringButton) {
+          button.animate([
+            {transform:`translateX(${dir * 24}%) perspective(1000px) rotateY(${-dir * 22}deg) scale(.68)`,opacity:0,filter:'brightness(.65)'},
+            {transform:`translateX(0%) perspective(1000px) rotateY(${-dir * 14}deg) scale(.94)`,opacity:sideOpacity,filter:sideFilter}
+          ],options);
+        }
+      }).catch(error=>{
+        console.warn('Adjacent photograph preview failed:',error);
+        if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
+      });
+      // Warm the neighbor display copy so the next click rarely waits on network/decode.
+      preloadPhoto(neighbor,'display').catch(()=>{
+        if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
+      });
     }
     if (photos.length > 2) {
       const lookahead = photos[(index + (dir || 1) * 2 + photos.length) % photos.length];
       preloadPhoto(lookahead,'thumb').catch(()=>{});
     }
     stage.dataset.index = String(index);
-    const open=stage.querySelector('.slide-open');
     open.dataset.homePhoto=photo.id;
     open.dataset.i18nAriaLabel=`View photograph: ${photo.title}`;
     open.setAttribute('aria-label',siteI18n.t(open.dataset.i18nAriaLabel));
     open.disabled=false;
     $('#slide-title').textContent = photo.title;
     $('#slide-counter').textContent = `${String(index+1).padStart(2,'0')} / ${String(photos.length).padStart(2,'0')}`;
-    if (mainSnapshot) {
-      const animations = [];
-      animations.push(nextImage.animate([
-        {transform:`translateX(${dir * 38}%) perspective(1000px) rotateY(${-dir * 14}deg) scale(.76)`,opacity:1,filter:sideFilter},
-        {transform:'translateX(0%) perspective(1000px) rotateY(0deg) scale(1)',opacity:1,filter:'brightness(1)'}
-      ],options).finished);
-      stage.append(mainSnapshot);
-      animations.push(mainSnapshot.animate([
-        {transform:'translateX(0%) perspective(1000px) rotateY(0deg) scale(1)',opacity:1,filter:'brightness(1)'},
-        {transform:`translateX(${-dir * 38}%) perspective(1000px) rotateY(${dir * 14}deg) scale(.76)`,opacity:sideOpacity,filter:sideFilter}
-      ],options).finished);
+    if (animate && mainRect) {
+      const enterDx = enteringRect && enteringRect.width ? (enteringRect.left + enteringRect.width / 2) - (mainRect.left + mainRect.width / 2) : dir * mainRect.width * .38;
+      const enterScale = enteringRect && mainRect.height ? Math.min(1, Math.max(.68, enteringRect.height / mainRect.height)) : .76;
+      nextImage.animate([
+        {transform:`translateX(${enterDx.toFixed(1)}px) perspective(1000px) rotateY(${-dir * 14}deg) scale(${enterScale.toFixed(3)})`,opacity:1,filter:sideFilter},
+        {transform:'translateX(0px) perspective(1000px) rotateY(0deg) scale(1)',opacity:1,filter:'brightness(1)'}
+      ],options);
+      if (photos.length > 1 && leavingButton) {
+        const targetRect = leavingButton.getBoundingClientRect();
+        const leaveDx = targetRect.width ? (mainRect.left + mainRect.width / 2) - (targetRect.left + targetRect.width / 2) : dir * mainRect.width * .38;
+        const leaveScale = targetRect.height ? Math.min(1.45, Math.max(1, mainRect.height / targetRect.height)) : 1.28;
+        leavingButton.style.zIndex = '2';
+        const leaveAnim = leavingButton.animate([
+          {transform:`translateX(${leaveDx.toFixed(1)}px) perspective(1000px) rotateY(0deg) scale(${leaveScale.toFixed(3)})`,opacity:1,filter:'brightness(1)'},
+          {transform:`translateX(0px) perspective(1000px) rotateY(${dir * 14}deg) scale(.94)`,opacity:sideOpacity,filter:sideFilter}
+        ],options);
+        const clearZ = ()=>{ leavingButton.style.zIndex = ''; };
+        leaveAnim.finished.then(clearZ,clearZ);
+      }
       if (sideSnapshot) {
         stage.append(sideSnapshot);
-        animations.push(sideSnapshot.animate([
+        const sideAnim = sideSnapshot.animate([
           {transform:`translateX(0%) perspective(1000px) rotateY(${dir * 14}deg) scale(.94)`,opacity:sideOpacity,filter:sideFilter},
           {transform:`translateX(${-dir * 26}%) perspective(1000px) rotateY(${dir * 22}deg) scale(.68)`,opacity:0,filter:'brightness(.65)'}
-        ],options).finished);
+        ],options);
+        sideAnim.finished.then(()=>sideSnapshot.remove(),()=>sideSnapshot.remove());
       }
-      const cleanup = ()=>{
-        mainSnapshot.remove();
-        sideSnapshot?.remove();
-        if (leavingButton) leavingButton.style.opacity = '';
-      };
-      Promise.all(animations).then(cleanup,cleanup);
     }
   } catch (error) {
     if (request !== slideRequest || !stage.isConnected) return;
