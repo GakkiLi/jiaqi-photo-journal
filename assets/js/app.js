@@ -780,11 +780,14 @@ function galleryTools() {
 }
 const SLIDE_AUTOPLAY_MS = 6000;
 let slideAutoplayTimer = 0;
-let slideVisibilityObserver = null;
-const slidePauseState = {hover:false,focus:false,touch:false,offscreen:false};
+const slidePauseState = {hover:false,focus:false,touch:false};
 function stopSlideAutoplay() {
   clearTimeout(slideAutoplayTimer);
   slideAutoplayTimer = 0;
+}
+function isSlideshowInView(slideshow) {
+  const rect = slideshow.getBoundingClientRect();
+  return rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight;
 }
 function canAutoplaySlide() {
   const slideshow = $('.slideshow');
@@ -792,7 +795,8 @@ function canAutoplaySlide() {
   if (slideshowPhotos().length <= 1 || document.hidden) return false;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
   if (document.querySelector('dialog[open]')) return false;
-  return !slidePauseState.hover && !slidePauseState.focus && !slidePauseState.touch && !slidePauseState.offscreen;
+  if (!isSlideshowInView(slideshow)) return false;
+  return !slidePauseState.hover && !slidePauseState.focus && !slidePauseState.touch;
 }
 function scheduleSlideAutoplay() {
   stopSlideAutoplay();
@@ -807,12 +811,9 @@ function scheduleSlideAutoplay() {
 }
 function mountSlideAutoplay(slideshow) {
   stopSlideAutoplay();
-  slideVisibilityObserver?.disconnect();
-  slideVisibilityObserver = null;
   slidePauseState.hover = false;
   slidePauseState.focus = false;
   slidePauseState.touch = false;
-  slidePauseState.offscreen = false;
   if (!slideshow) return;
   slideshow.addEventListener('mouseenter',()=>{ slidePauseState.hover = true; stopSlideAutoplay(); });
   slideshow.addEventListener('mouseleave',()=>{ slidePauseState.hover = false; scheduleSlideAutoplay(); });
@@ -834,17 +835,15 @@ function mountSlideAutoplay(slideshow) {
   };
   slideshow.addEventListener('pointerup',endTouch);
   slideshow.addEventListener('pointercancel',endTouch);
-  if (typeof IntersectionObserver === 'function') {
-    slideVisibilityObserver = new IntersectionObserver(entries=>{
-      const entry = entries[entries.length - 1];
-      if (!entry) return;
-      slidePauseState.offscreen = !entry.isIntersecting;
-      if (slidePauseState.offscreen) stopSlideAutoplay();
-      else scheduleSlideAutoplay();
-    },{threshold:.1});
-    slideVisibilityObserver.observe(slideshow);
-  }
 }
+window.addEventListener('scroll',()=>{
+  if (!route().isHome) return;
+  if (canAutoplaySlide()) {
+    if (!slideAutoplayTimer) scheduleSlideAutoplay();
+  } else {
+    stopSlideAutoplay();
+  }
+},{passive:true});
 document.addEventListener('visibilitychange',()=>{
   if (document.hidden) stopSlideAutoplay();
   else scheduleSlideAutoplay();
@@ -887,27 +886,45 @@ async function renderSlide(direction = 0) {
     nextImage.alt = photo.title;
     // A later click or a page re-render supersedes this entire three-image set.
     if (request !== slideRequest || !stage.isConnected) return;
-    stage.querySelector('.slide-transition-snapshot')?.remove();
+    stage.querySelectorAll('.slide-transition-snapshot').forEach(node=>node.remove());
     stage.getAnimations({subtree:true}).forEach(animation=>{
       if (!(animation.effect?.target instanceof Element && animation.effect.target.closest('.slide-loader'))) animation.cancel();
     });
-    const animate = direction !== 0 && image.complete && image.naturalWidth > 0 &&
+    const dir = Math.sign(direction);
+    const animate = dir !== 0 && image.complete && image.naturalWidth > 0 &&
       !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    // Snapshot only the outgoing main image so side previews stay out of the paint-heavy transition.
-    let snapshot;
+    const leavingSideSelector = dir > 0 ? '.slide-preview-prev' : '.slide-preview-next';
+    const enteringSideSelector = dir > 0 ? '.slide-preview-next' : '.slide-preview-prev';
+    let mainSnapshot;
+    let sideSnapshot;
     if (animate) {
-      snapshot = image.cloneNode(true);
-      snapshot.removeAttribute('id');
-      snapshot.className = 'slide-transition-snapshot slide-transition-main';
-      snapshot.alt = '';
-      snapshot.setAttribute('aria-hidden','true');
+      mainSnapshot = image.cloneNode(true);
+      mainSnapshot.removeAttribute('id');
+      mainSnapshot.className = 'slide-transition-snapshot slide-transition-main';
+      mainSnapshot.alt = '';
+      mainSnapshot.setAttribute('aria-hidden','true');
+      const leavingButton = stage.querySelector(leavingSideSelector);
+      const leavingImg = leavingButton?.querySelector('img');
+      if (leavingButton && !leavingButton.hidden && leavingImg?.complete && leavingImg.naturalWidth > 0) {
+        sideSnapshot = leavingImg.cloneNode(true);
+        sideSnapshot.className = `slide-transition-snapshot slide-transition-side ${dir > 0 ? 'slide-preview-prev' : 'slide-preview-next'}`;
+        sideSnapshot.alt = '';
+        sideSnapshot.setAttribute('aria-hidden','true');
+      }
     }
     nextImage.id = 'slideshow-image';
     image.replaceWith(nextImage);
+    const options = {duration:680,easing:'cubic-bezier(.22,1,.36,1)'};
+    const darkTheme = document.documentElement.dataset.theme !== 'light';
+    const sideOpacity = darkTheme ? .52 : .5;
+    const sideFilter = darkTheme ? 'brightness(.72)' : 'brightness(.9)';
+    const enteringButton = animate ? stage.querySelector(enteringSideSelector) : null;
+    const leavingButton = animate ? stage.querySelector(leavingSideSelector) : null;
+    if (leavingButton) leavingButton.style.opacity = '0';
     for (const [offset,selector] of [[-1,'.slide-preview-prev'],[1,'.slide-preview-next']]) {
       const button = stage.querySelector(selector);
       const neighbor = photos[(index + offset + photos.length) % photos.length];
-      button.hidden = true;
+      if (!animate) button.hidden = true;
       button.title = `${offset === -1 ? 'Previous' : 'Next'}: ${neighbor.title}`;
       if (photos.length > 1) {
         preloadPhoto(neighbor,'thumb').then(loaded=>{
@@ -916,6 +933,12 @@ async function renderSlide(direction = 0) {
           preview.alt = '';
           button.querySelector('img').replaceWith(preview);
           button.hidden = false;
+          if (animate && button === enteringButton) {
+            button.animate([
+              {transform:`translateX(${dir * 24}%) perspective(1000px) rotateY(${-dir * 22}deg) scale(.68)`,opacity:0,filter:'brightness(.65)'},
+              {transform:`translateX(0%) perspective(1000px) rotateY(${-dir * 14}deg) scale(.94)`,opacity:sideOpacity,filter:sideFilter}
+            ],options);
+          }
         }).catch(error=>{
           console.warn('Adjacent photograph preview failed:',error);
           if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
@@ -924,7 +947,13 @@ async function renderSlide(direction = 0) {
         preloadPhoto(neighbor,'display').catch(()=>{
           if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
         });
+      } else {
+        button.hidden = true;
       }
+    }
+    if (photos.length > 2) {
+      const lookahead = photos[(index + (dir || 1) * 2 + photos.length) % photos.length];
+      preloadPhoto(lookahead,'thumb').catch(()=>{});
     }
     stage.dataset.index = String(index);
     const open=stage.querySelector('.slide-open');
@@ -934,22 +963,30 @@ async function renderSlide(direction = 0) {
     open.disabled=false;
     $('#slide-title').textContent = photo.title;
     $('#slide-counter').textContent = `${String(index+1).padStart(2,'0')} / ${String(photos.length).padStart(2,'0')}`;
-    if (snapshot) {
-      const options = {duration:480,easing:'cubic-bezier(.22,1,.36,1)'};
-      const distance = Math.min(stage.clientWidth*.07,80) * Math.sign(direction);
-      const incoming = nextImage.animate([
-        {opacity:0,translate:`${distance}px 0`},
-        {opacity:1,translate:'0px 0'}
-      ],options);
-      stage.append(snapshot);
-      const outgoing = snapshot.animate([
-        {opacity:1,translate:'0px 0'},
-        {opacity:0,translate:`${-distance}px 0`}
-      ],options);
-      Promise.all([incoming.finished,outgoing.finished]).then(
-        ()=>snapshot.remove(),
-        ()=>snapshot.remove()
-      );
+    if (mainSnapshot) {
+      const animations = [];
+      animations.push(nextImage.animate([
+        {transform:`translateX(${dir * 38}%) perspective(1000px) rotateY(${-dir * 14}deg) scale(.76)`,opacity:sideOpacity,filter:sideFilter},
+        {transform:'translateX(0%) perspective(1000px) rotateY(0deg) scale(1)',opacity:1,filter:'brightness(1)'}
+      ],options).finished);
+      stage.append(mainSnapshot);
+      animations.push(mainSnapshot.animate([
+        {transform:'translateX(0%) perspective(1000px) rotateY(0deg) scale(1)',opacity:1,filter:'brightness(1)'},
+        {transform:`translateX(${-dir * 38}%) perspective(1000px) rotateY(${dir * 14}deg) scale(.76)`,opacity:sideOpacity,filter:sideFilter}
+      ],options).finished);
+      if (sideSnapshot) {
+        stage.append(sideSnapshot);
+        animations.push(sideSnapshot.animate([
+          {transform:`translateX(0%) perspective(1000px) rotateY(${dir * 14}deg) scale(.94)`,opacity:sideOpacity,filter:sideFilter},
+          {transform:`translateX(${-dir * 26}%) perspective(1000px) rotateY(${dir * 22}deg) scale(.68)`,opacity:0,filter:'brightness(.65)'}
+        ],options).finished);
+      }
+      const cleanup = ()=>{
+        mainSnapshot.remove();
+        sideSnapshot?.remove();
+        if (leavingButton) leavingButton.style.opacity = '';
+      };
+      Promise.all(animations).then(cleanup,cleanup);
     }
   } catch (error) {
     if (request !== slideRequest || !stage.isConnected) return;

@@ -2030,6 +2030,7 @@
       assert(document.querySelector('.detail-info .eyebrow').textContent.includes('02 / 02'),'Grid card did not restore collection order.');
     })],
     ['Home interaction auto-advances the carousel every 6 seconds and pauses on hover or open dialog',()=>fixture({},async({view,document})=>{
+      Object.defineProperty(document,'hidden',{value:false,configurable:true});
       await waitFor(()=>document.querySelector('.slide-stage')?.dataset.index==='0' &&
         document.querySelector('.slide-stage').getAttribute('aria-busy')==='false','initial carousel slide');
       const slideshow=document.querySelector('.slideshow');
