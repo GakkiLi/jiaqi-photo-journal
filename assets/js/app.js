@@ -934,7 +934,7 @@ function render(refreshGuestbook=false) {
     const globeMode=new URLSearchParams(location.hash.split('?')[1] || '').get('globe');
     $('[data-nav="map"]').setAttribute('href',globeMode==='0'?'#/map?globe=0':globeMode==='1'?'#/map?globe=1':'#/map');
   } else siteMap.dispose();
-  $('.brand-name').innerHTML = `${escapeHTML(profile.name)}<span>PHOTOGRAPHY</span>`;
+  $('.brand-name').innerHTML = `<span class="brand-title">${escapeHTML(profile.name)}</span><span class="brand-sub" aria-label="PHOTOGRAPHY">${[...'PHOTOGRAPHY'].map(char=>`<span aria-hidden="true">${char}</span>`).join('')}</span>`;
   $('.footer-name').textContent = profile.name;
   document.title = siteI18n.t(`${current.isHome ? 'Jiaqi LI · Photo Journal' : current.isAbout ? 'About · Jiaqi LI' : current.isMap ? 'Map · Jiaqi LI' : current.tag ? '#' + current.tag + ' · Jiaqi LI' : current.location ? current.location + ' · Jiaqi LI' : current.category === 'all' ? 'Works · Jiaqi LI' : `${categoryName(current.category)} · Jiaqi LI`}`);
   if (current.isAdmin) {

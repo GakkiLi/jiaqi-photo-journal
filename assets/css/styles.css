@@ -1,11 +1,13 @@
 /* Author: Jiaqi LI */
+@font-face{font-family:'Block Shadow';src:url('../fonts/BlockShadow-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap}
 :root:root:root{--paper:#0b0b0b;--ink:#f2f2f2;--muted:#919191;--line:#303030;--green:#d7d7d7;--deep:#d7d7d7;--white:#151515;--serif:'Manrope',sans-serif;--sans:'Manrope',sans-serif;color-scheme:dark}
 :root body{background:var(--paper);color:var(--ink)}
 :root .site-header{height:118px;max-width:1800px;padding:0 5%;gap:28px;border-bottom:1px solid #232323}
 :root .brand-logo{display:block;width:48px;height:48px;object-fit:contain;flex-shrink:0;filter:invert(1)}
 :root[data-theme="light"] .brand-logo{filter:none}
-:root .brand-name{font:400 29px var(--sans);line-height:1.2}
-:root .brand-name>span{font-size:9px;letter-spacing:2.5px;text-align:justify;text-align-last:justify;color:var(--muted);margin-top:8px}
+:root .brand-name{display:inline-flex;flex-direction:column;width:max-content;font:700 29px 'Block Shadow',var(--sans);line-height:1.15;text-transform:uppercase}
+:root .brand-name>.brand-title{display:block;font:inherit;line-height:inherit;letter-spacing:0;margin:0;color:var(--ink)}
+:root .brand-name>.brand-sub{display:flex;justify-content:space-between;width:100%;font:700 10.5px/1.1 'Block Shadow',var(--sans);letter-spacing:0;color:var(--ink);opacity:.78;margin-top:7px}
 :root .site-header nav{margin-left:auto;gap:42px}
 :root .site-header nav a{padding-top:49px;font-size:12px;font-weight:500;transition:color .2s}
 :root .site-header nav a:not(.active){color:#a3a3a3}
@@ -363,7 +365,7 @@
 	:root .site-header{height:110px;padding:19px 5% 0;gap:0 15px;align-content:space-between;flex-wrap:wrap}
 	:root .brand-logo{width:40px;height:40px}
 	:root .brand-name{font-size:25px}
-	:root .brand-name>span{font-size:8px;letter-spacing:2px;margin-top:5px}
+	:root .brand-name>.brand-sub{font-size:9px;margin-top:5px}
 	:root #open-upload{margin-left:auto}
 	:root .site-header nav{width:100%;height:38px;order:3;margin:0;gap:30px;justify-content:flex-start;border:0}
 	:root .language-control{margin-left:auto}
