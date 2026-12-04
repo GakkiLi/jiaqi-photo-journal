@@ -380,6 +380,7 @@
     'Add me by WeChat ID': {zh:'可通过微信号添加我',fr:'Ajoutez-moi avec mon identifiant WeChat',ja:'WeChat ID で追加'},
     'Rednote': {zh:'小红书',fr:'Rednote',ja:'Rednote（小紅書）'},
     'Find me by Rednote ID': {zh:'可通过小红书号搜索我',fr:'Retrouvez-moi avec mon identifiant Rednote',ja:'Rednote ID で検索'},
+    'Website repository': {zh:'本站开源仓库',fr:'Dépôt du site',ja:'サイトのリポジトリ'},
     'Perspectives': {zh:'视角',fr:'Perspectives',ja:'視点'},
     'Tags': {zh:'标签',fr:'Tags',ja:'タグ'},
     'Recent photographs': {zh:'近期作品',fr:'Photos récentes',ja:'最近の作品'},

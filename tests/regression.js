@@ -2098,7 +2098,7 @@
       view.location.hash='/about';
       await waitFor(()=>document.querySelectorAll('[data-copy-account]').length===2,'contact copy buttons');
       view.frameElement.style.width='320px';
-      for (const [language,message,label] of [['en','Account copied','Copy WeChat ID'],['zh','账号已复制','复制微信号'],['fr','Identifiant copié','Copier l’identifiant WeChat']]) {
+      for (const [language,message,label] of [['en','Account copied','Copy WeChat ID'],['zh','账号已复制','复制微信号'],['fr','Identifiant copié','Copier l’identifiant WeChat'],['ja','IDをコピーしました','WeChat ID をコピー']]) {
         view.siteI18n.set(language);
         assert(document.querySelector('[data-copy-account="lijiaqi_1130"]').getAttribute('aria-label')===label,'Copy button label was not localized.');
         for (const account of ['lijiaqi_1130','5344047068']) {
@@ -2111,7 +2111,7 @@
           assert(button.querySelector('svg[data-lucide="copy"]'),'Copy icon did not render.');
         }
       }
-      assert(document.querySelectorAll('.contact-list>div').length===4,'Copy controls changed the contacts.');
+      assert(document.querySelectorAll('.contact-list>div').length===5,'Copy controls changed the contacts.');
       assert(document.documentElement.scrollWidth<=view.innerWidth,'Copy controls overflow the mobile layout.');
     })],
     ['Contact interaction falls back to copying only the selected account',()=>fixture({clipboard:'missing',legacyCopyResult:true},async({view,document,state})=>{
