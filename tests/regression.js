@@ -278,6 +278,31 @@
           if (options.analyticsMissing) return Response.json({code:'PGRST202',message:'Fixture analytics migration missing'},{status:404});
           return new Response(null,{status:204});
         }
+        if (method==='POST' && (url.pathname==='/rest/v1/rpc/portfolio_photo_rating' || url.pathname==='/rest/v1/rpc/portfolio_submit_photo_rating')) {
+          const name=url.pathname.slice('/rest/v1/rpc/'.length);
+          const parameters=JSON.parse(init.body);
+          if (options.ratingMissing) return Response.json({code:'PGRST202',message:'Fixture rating migration missing'},{status:404});
+          if (options.ratingFailure && (options.ratingFailure!=='first-submit' || state.ratingAttempts===0) &&
+            name==='portfolio_submit_photo_rating') {
+            state.ratingAttempts++;
+            return Response.json({message:'Fixture rating submission failed'},{status:503});
+          }
+          const photoId=parameters.p_photo_id;
+          const voter=parameters.p_token;
+          if (name==='portfolio_submit_photo_rating') {
+            state.ratingAttempts++;
+            state.ratingSubmissions++;
+            state.ratingVotes.set(`${photoId}:${voter}`,parameters.p_rating);
+          }
+          const ownRating=state.ratingVotes.get(`${photoId}:${voter}`) ?? null;
+          if (ownRating===null) return Response.json({rating:null,count:null,average:null});
+          const votes=[...state.ratingVotes.entries()].filter(([key])=>key.startsWith(`${photoId}:`)).map(([,rating])=>rating);
+          const count=votes.length;
+          return Response.json({
+            rating:ownRating,count:count>=5?count:null,
+            average:count>=5?Math.round(votes.reduce((sum,value)=>sum+value,0)/count*10)/10:null
+          });
+        }
         if (method==='POST' && url.pathname==='/rest/v1/rpc/portfolio_guestbook_page') {
           state.guestbookReads=(state.guestbookReads || 0)+1;
           if (options.guestbookMissing) return Response.json({code:'PGRST202',message:'Fixture guestbook migration missing'},{status:404});

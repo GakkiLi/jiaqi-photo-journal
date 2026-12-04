@@ -207,14 +207,15 @@ const cloud = (() => {
     return {rating:data.rating,count:data.count,average:data.average===null?null:Number(data.average)};
   }
   async function photoRatingRequest(name,parameters) {
-    await authReady;
-    if (!client) throw new Error(message || 'Community ratings are unavailable. Please try again later.');
-    const {data,error}=await client.rpc(name,parameters);
-    if (error && ['PGRST202','42883'].includes(error.code)) {
-      throw new Error('Community ratings are not configured yet. Please try again later.');
+    try {
+      const data=await publicRequest(`/rest/v1/rpc/${name}`,parameters);
+      return checkPhotoRating(data);
+    } catch (error) {
+      if (['PGRST202','42883'].includes(error?.code)) {
+        throw new Error('Community ratings are not configured yet. Please try again later.');
+      }
+      throw error;
     }
-    fail(error);
-    return checkPhotoRating(data);
   }
   async function getPhotoRating(photoId) {
     const token=localStorage.getItem(photoRatingTokenKey);
