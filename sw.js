@@ -6,11 +6,12 @@ const NAVIGATION_TIMEOUT_MS=12000;
 
 function offlineResponse() {
   const language=self.navigator.language || 'en';
-  const locale=language.startsWith('zh')?'zh':language.startsWith('fr')?'fr':'en';
+  const locale=language.startsWith('zh')?'zh':language.startsWith('fr')?'fr':language.startsWith('ja')?'ja':'en';
   const text={
     en:{title:'Connection problem',message:'The website could not be reached. Check your connection or try again later.',retry:'Retry'},
     zh:{title:'暂时无法访问',message:'网站暂时无法访问。请检查网络连接或稍后重试。',retry:'重试'},
-    fr:{title:'Connexion indisponible',message:'Le site est injoignable. Vérifiez votre connexion ou réessayez plus tard.',retry:'Réessayer'}
+    fr:{title:'Connexion indisponible',message:'Le site est injoignable. Vérifiez votre connexion ou réessayez plus tard.',retry:'Réessayer'},
+    ja:{title:'接続できません',message:'ウェブサイトに接続できませんでした。ネットワーク接続を確認して、しばらくしてからもう一度お試しください。',retry:'再試行'}
   }[locale];
   const home=new URL('./#/',self.location.href);
   home.searchParams.set('pwa-retry',Date.now()+'-'+Math.random().toString(36).slice(2));

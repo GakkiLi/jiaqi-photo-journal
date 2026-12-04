@@ -35,11 +35,11 @@
   const countryCodeSet=new Set(countryCodes);
   const presetCountries={shanghai:'CN',hangzhou:'CN',arashiyama:'JP',osaka:'JP',kyoto:'JP',nice:'FR',compiegne:'FR'};
   const portfolioCountryLabels={
-    CN:{en:'China',zh:'中国',fr:'Chine'},
-    FR:{en:'France',zh:'法国',fr:'France'},
-    JP:{en:'Japan',zh:'日本',fr:'Japon'},
-    KR:{en:'South Korea',zh:'韩国',fr:'Corée du Sud'},
-    MC:{en:'Monaco',zh:'摩纳哥',fr:'Monaco'}
+    CN:{en:'China',zh:'中国',fr:'Chine',ja:'中国'},
+    FR:{en:'France',zh:'法国',fr:'France',ja:'フランス'},
+    JP:{en:'Japan',zh:'日本',fr:'Japon',ja:'日本'},
+    KR:{en:'South Korea',zh:'韩国',fr:'Corée du Sud',ja:'韓国'},
+    MC:{en:'Monaco',zh:'摩纳哥',fr:'Monaco',ja:'モナコ'}
   };
 
   function normalize(value) {
@@ -66,7 +66,7 @@
   function countryDetails(location) {
     if (!countryNames) {
       countryNames=new Map();
-      for (const language of ['en','zh-CN','fr']) {
+      for (const language of ['en','zh-CN','fr','ja']) {
         const names=new Intl.DisplayNames([language],{type:'region'});
         for (const code of countryCodes) countryNames.set(countryNameKey(names.of(code)),code);
       }
