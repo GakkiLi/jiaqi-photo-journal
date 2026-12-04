@@ -26,6 +26,8 @@
 :root #open-upload{width:30px;height:30px;border:0;margin-left:10px;color:#999}
 :root .portfolio-home{max-width:1800px;margin:0 auto}
 :root .slideshow{padding:24px 5% 0;outline-offset:-5px;container-type:inline-size}
+:root .slideshow:focus{outline:none}
+:root .slideshow:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
 :root .slide-stage{position:relative;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;isolation:isolate;overflow:hidden;background:transparent;height:min(72cqw,70svh,880px)}
 :root .slide-stage[aria-busy="true"]:not([data-index]){min-height:180px}
 /* Sand Turn adapted from UI Moments; see vendor/ui-moments.LICENSE. */
