@@ -4,7 +4,7 @@
 :root .detail-layout{width:100%;height:min(75dvh,800px);min-height:0;max-height:92dvh;overflow:hidden;grid-template-columns:minmax(0,1fr) 290px}
 :root .detail-image{flex-direction:column;justify-content:flex-start;align-items:stretch;min-height:0;overflow:hidden}
 :root .detail-viewport{position:relative;flex:1 1 auto;height:auto;min-height:0;width:100%}
-:root .detail-toolbar{flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:8px;padding:6px 12px 10px}
+:root .detail-toolbar{flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:8px;padding:6px 12px 10px;user-select:none;-webkit-user-select:none}
 :root .photo-dialog .detail-toolbar .detail-arrow{position:static;top:auto;left:auto;right:auto;transform:none;width:32px;height:32px;flex-shrink:0;border-radius:4px;border:1px solid var(--line);background:var(--paper);color:var(--ink)}
 :root .photo-dialog .detail-toolbar .detail-arrow:hover{background:var(--line)}
 :root .photo-dialog .detail-toolbar .detail-arrow svg{width:15px;height:15px}
@@ -31,6 +31,7 @@
 }
 @media(prefers-reduced-motion:reduce){:root .um-paper-fold .leaf{animation:none!important}}
 :root .detail-info{height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+:root .detail-info .eyebrow,:root .photo-rating-options{user-select:none;-webkit-user-select:none}
 :root .photo-rating{min-width:0;margin:18px 0 8px;padding:0;border:0}
 :root .photo-rating-options{display:flex;align-items:center;gap:8px;width:max-content;max-width:100%}
 :root .photo-rating-options label{position:relative;display:grid;place-items:center;width:30px;height:30px;cursor:pointer;transition:translate .3s cubic-bezier(.3,1.45,.5,1)}
