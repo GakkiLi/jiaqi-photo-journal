@@ -465,19 +465,17 @@ function photoRatingMarkup(id) {
   const savedRating = getPhotoRatings()[id] || 0;
   const choices = photoRatingComments.map((_,index)=>{
     const rating=index+1;
-    return `<label data-rating="${rating}" style="--rating-index:${rating}"><input type="radio" name="photo-rating" value="${rating}"${savedRating===rating?' checked':''}><span class="rating-pebble" aria-hidden="true"></span><span class="sr-only">${rating} out of 5</span></label>`;
+    return `<label data-rating="${rating}"${rating<=savedRating?' data-filled="true"':''} style="--rating-index:${rating}"><input type="radio" name="photo-rating" value="${rating}"${savedRating===rating?' checked':''}><span class="rating-pebble" aria-hidden="true"></span><span class="sr-only">${rating} out of 5</span></label>`;
   }).join('');
   const selectedCopy = savedRating ? `${savedRating}/5 · ${siteI18n.t(photoRatingComments[savedRating-1])}` : siteI18n.t('Rate this photograph');
   const preview = ratingPreviewEnabled() ?
     `<section class="rating-community-preview"${savedRating?'':' hidden'} aria-label="${siteI18n.t('Community rating')}"><div class="rating-community-heading">${siteI18n.t('Community rating')}</div><div class="rating-community-score"><strong>4.4</strong><span>/ 5</span><span class="rating-community-count">· ${siteI18n.t('12 ratings')}</span></div><div class="rating-community-note">${siteI18n.t('Preview · sample data, not real ratings')}</div></section>` :
     `<section class="rating-community-preview" data-community-rating="${escapeHTML(id)}" hidden aria-label="${siteI18n.t('Community rating')}"><div class="rating-community-heading">${siteI18n.t('Community rating')}</div><div class="rating-community-score" hidden><strong data-community-average></strong><span>/ 5</span><span class="rating-community-count" data-community-count></span></div><div class="rating-community-note" data-community-status aria-live="polite"></div></section>`;
-  const savedSubmit= savedRating && !ratingPreviewEnabled();
-  return `<fieldset class="photo-rating" data-photo-rating="${escapeHTML(id)}" data-selected="${savedRating}"><legend class="sr-only">${siteI18n.t('Rate this photograph')}</legend><div class="photo-rating-options">${choices}</div><p class="photo-rating-copy" aria-live="polite" aria-atomic="true">${escapeHTML(selectedCopy)}</p><p class="photo-rating-note">${siteI18n.t('One rating per photograph. You can change your score later.')}</p><p class="photo-rating-error" aria-live="polite"></p><p class="photo-rating-cloud-error" aria-live="polite"></p><button type="button" class="photo-rating-submit" data-rating-submit${savedSubmit?'':' hidden'}>${siteI18n.t('Submit my saved rating')}</button><button type="button" class="photo-rating-retry" data-rating-retry hidden>${siteI18n.t('Retry sending rating')}</button></fieldset>${preview}`;
+  return `<fieldset class="photo-rating" data-photo-rating="${escapeHTML(id)}" data-selected="${savedRating}"><legend class="sr-only">${siteI18n.t('Rate this photograph')}</legend><div class="photo-rating-options">${choices}</div><p class="photo-rating-copy" aria-live="polite" aria-atomic="true">${escapeHTML(selectedCopy)}</p><p class="photo-rating-note">${siteI18n.t('One rating per photograph. You can change your score later.')}</p><p class="photo-rating-error" aria-live="polite"></p><p class="photo-rating-cloud-error" aria-live="polite"></p><button type="button" class="photo-rating-retry" data-rating-retry hidden>${siteI18n.t('Retry sending rating')}</button></fieldset>${preview}`;
 }
 function updateCommunityRating(group,result) {
   const community=group.parentElement.querySelector('[data-community-rating]');
   if (!community) return;
-  group.querySelector('[data-rating-submit]').hidden=result.rating!==null || !group.dataset.selected;
   community.hidden=result.rating===null;
   const score=community.querySelector('.rating-community-score');
   const status=community.querySelector('[data-community-status]');
@@ -507,15 +505,20 @@ async function loadCommunityRating(group) {
         group.parentElement.querySelector('.photo-rating-error').textContent=siteI18n.t('Could not save your rating on this device.');
       }
       updatePhotoRating(group,result.rating);
+      updateCommunityRating(group,result);
+      return;
+    }
+    const localScore=Number(group.dataset.selected);
+    if (Number.isInteger(localScore) && localScore>=1 && localScore<=5) {
+      submitCommunityRating(group,localScore);
+      return;
     }
     updateCommunityRating(group,result);
-    if (result.rating===null && group.dataset.selected) group.querySelector('[data-rating-submit]').hidden=false;
   } catch (error) {
     if (!group.isConnected || group.dataset.ratingRequest!==String(version)) return;
     console.error('Community rating could not be loaded:',error);
     group.parentElement.querySelector('.photo-rating-cloud-error').textContent=
       siteI18n.t('Community ratings could not be loaded. Please try again later.');
-    if (group.dataset.selected) group.querySelector('[data-rating-submit]').hidden=false;
   }
 }
 async function submitCommunityRating(group,rating) {
@@ -526,10 +529,8 @@ async function submitCommunityRating(group,rating) {
   group.querySelectorAll('input[type="radio"]').forEach(input=>{input.disabled=true;});
   const errorMessage=group.parentElement.querySelector('.photo-rating-cloud-error');
   const retry=group.querySelector('[data-rating-retry]');
-  const savedSubmit=group.querySelector('[data-rating-submit]');
   errorMessage.textContent='';
   retry.hidden=true;
-  savedSubmit.hidden=true;
   try {
     const result=await cloud.submitPhotoRating(id,rating);
     if (!group.isConnected || group.dataset.ratingRequest!==String(request)) return;
@@ -1381,16 +1382,22 @@ $('#photo-dialog').addEventListener('change',event=>{
     if (preview) preview.hidden=false;
     return;
   }
-  group.querySelector('[data-rating-submit]').hidden=true;
   submitCommunityRating(group,Number(input.value));
 });
 $('#photo-dialog').addEventListener('click',event=>{
   const retry=event.target.closest('[data-rating-retry]');
-  const submit=event.target.closest('[data-rating-submit]');
-  const action=retry || submit;
-  if (!action) return;
-  const group=action.closest('.photo-rating');
-  if (group && group.dataset.selected) submitCommunityRating(group,Number(group.dataset.selected));
+  if (retry) {
+    const group=retry.closest('.photo-rating');
+    if (group && Number(group.dataset.selected)) submitCommunityRating(group,Number(group.dataset.selected));
+    return;
+  }
+  const input=event.target.closest('.photo-rating input[type="radio"]');
+  if (input && !ratingPreviewEnabled()) {
+    const group=input.closest('.photo-rating');
+    if (group && !group.dataset.submitting && group.dataset.selected===input.value && !group.querySelector('[data-rating-retry]').hidden) {
+      submitCommunityRating(group,Number(input.value));
+    }
+  }
 });
 $('#photo-dialog').addEventListener('pointerover',event=>{
   const label=event.target.closest('.photo-rating label[data-rating]');

@@ -1740,18 +1740,16 @@
       assert(view.localStorage.getItem('jiaqi-photo-rating-voter')===voterToken,
         'The anonymous credential changed between photographs.');
     })],
-    ['A previously saved browser rating can be explicitly submitted to the community',()=>fixture({savedRating:4,ratingSeed:[5,4,4,3]},async({document,state})=>{
+    ['A previously saved browser rating is automatically submitted to the community',()=>fixture({savedRating:4,ratingSeed:[5,4,4,3]},async({document,state})=>{
       await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
       document.querySelector('[data-photo="test-first"]').click();
       const dialog=document.querySelector('#photo-dialog');
-      const submit=dialog.querySelector('[data-rating-submit]');
-      await waitFor(()=>!submit.hidden,'saved rating submission action');
-      submit.click();
+      assert(!dialog.querySelector('[data-rating-submit]'),'Manual saved-rating submit button should not exist.');
       await waitFor(()=>state.ratingSubmissions===1 &&
         dialog.querySelector('[data-community-rating] [data-community-average]').textContent==='4.0',
-        'submitted previously saved rating');
+        'auto-submitted previously saved rating');
       assert(dialog.querySelector('.photo-rating').dataset.selected==='4',
-        'Submitting a saved rating changed the visitor’s selected score.');
+        'Auto-submitting a saved rating changed the visitor’s selected score.');
     })],
     ['Community rating remains private before five votes and can retry a failed submission',()=>fixture({ratingFailure:'first-submit'},async({view,document,state})=>{
       await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
