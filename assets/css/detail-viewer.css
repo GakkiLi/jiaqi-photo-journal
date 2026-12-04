@@ -1,7 +1,7 @@
 /* Author: Jiaqi LI */
 /* Paper Fold adapted from UI Moments; see vendor/ui-moments.LICENSE. */
-:root .photo-dialog{padding:0;overflow:hidden}
-:root .detail-layout{width:100%;height:min(75dvh,800px);min-height:0;max-height:92dvh;overflow:hidden;grid-template-columns:minmax(0,1fr) 290px}
+:root .photo-dialog{width:min(1680px,95vw);max-width:95vw;padding:0;overflow:hidden}
+:root .detail-layout{width:100%;height:min(90dvh,1080px);min-height:0;max-height:92dvh;overflow:hidden;grid-template-columns:minmax(0,1fr) 290px}
 :root .detail-image{flex-direction:column;justify-content:flex-start;align-items:stretch;min-height:0;overflow:hidden}
 :root .detail-viewport{position:relative;flex:1 1 auto;height:auto;min-height:0;width:100%}
 :root .detail-toolbar{flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:8px;padding:6px 12px 10px;user-select:none;-webkit-user-select:none}
@@ -67,7 +67,7 @@
 :root[data-theme="light"] .detail-info .moon-credit-notice{background:#f0f0ed}
 :root .moon-photo-tags .tag:hover{color:inherit;text-decoration:none}
 @media(min-width:761px){
-  :root .detail-layout:has(.rating-community-preview){height:min(800px,92dvh,max(75dvh,500px))}
+  :root .detail-layout:has(.rating-community-preview){height:min(1080px,92dvh,max(90dvh,500px))}
   :root .detail-info:has(.rating-community-preview){padding:18px 25px}
   :root .detail-info:has(.rating-community-preview)>*{flex-shrink:0}
   :root .detail-info:has(.rating-community-preview) .close-dialog{margin-bottom:8px}
