@@ -141,8 +141,15 @@
 	:root .site-header nav a{height:44px;padding-top:12px;font-size:12px}
 	:root #language-toggle,:root #theme-toggle,:root .slide-controls .icon-button,:root .detail-arrow,:root .close-dialog{width:44px;height:44px}
 	:root .language-menu button{min-height:44px}
-	:root .map-controls button{min-width:44px;min-height:44px}
-	:root .map-mode-toggle{min-width:44px;min-height:44px}
+	:root .world-map-wrap{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto 1fr;align-items:center;column-gap:8px;row-gap:10px;min-height:0;padding-top:10px}
+	:root .map-mode-toggle{position:static;grid-column:1;grid-row:1;justify-self:start;min-width:44px;min-height:44px;width:44px;height:44px;padding:0}
+	:root .map-controls{position:static;grid-column:2;grid-row:1;justify-self:end;grid-auto-flow:column;align-items:center;gap:4px;padding:4px}
+	:root .map-controls button{min-width:44px;min-height:44px;width:44px;height:44px;padding:0}
+	:root .map-controls span{min-width:38px;padding:0 4px;font-size:10px}
+	:root #world-map,:root #world-map-dots,:root #world-map-globe{position:relative;inset:auto;grid-column:1/-1;grid-row:2;width:100%;height:auto;aspect-ratio:1100/540}
+	:root #world-map-dots,:root #world-map-globe{z-index:0}
+	:root #world-map{z-index:1}
+	:root .map-empty{position:relative;inset:auto;transform:none;grid-column:1/-1;grid-row:2;justify-self:center;align-self:center;z-index:2}
 	:root .admin-form input,:root .admin-form select,:root .search-box input{font-size:16px}
 	:root .filter-control{height:44px}
 }

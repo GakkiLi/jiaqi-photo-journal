@@ -87,11 +87,12 @@ access this computer via its own localhost.
 - Browser menus, installation eligibility, and appearance vary by OS/version.
 	Real phone installation still needs owner-performed verification; local tests
 	cannot install an icon on the owner's device or certify an app-store package.
-- The installed app exposes a small Administration link under About's contacts,
-	and supported shortcut menus include Admin. `#/admin` still requires the
-	configured administrator login; installation never grants permissions. Normal
-	browser mode does not add an Admin navigation tab. Sessions may persist where
-	the browser allows it; sign in again if needed and sign out on shared devices.
+- About's contacts show a small Administration link in both normal browser and
+	installed app modes, and supported app shortcut menus include Admin. `#/admin`
+	still requires the configured administrator login; the link and installation
+	never grant permissions. Neither mode adds an Admin navigation tab. Sessions
+	may persist where the browser allows it; sign in again if needed and sign out
+	on shared devices.
 - The worker forwards only same-origin GET navigations to the network with
 	`cache: no-store`, aborting and showing a fallback if the site does not respond
 	within 12 seconds. It never reads/writes Cache Storage and does not intercept

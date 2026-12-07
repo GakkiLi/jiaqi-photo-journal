@@ -2267,21 +2267,27 @@
         image.close();
       }
     })],
-    ['PWA installed mode exposes administration without adding a public tab or bypassing sign-in',()=>fixture({standalone:true},async({view,document})=>{
-      view.location.hash='/about';
-      await waitFor(()=>document.querySelector('.pwa-admin-link'),'installed application administration');
-      assert(document.querySelector('.pwa-admin-link svg.lucide-lock-keyhole'),'PWA administration link icon did not render.');
-      assert(document.querySelectorAll('[data-nav]').length===4,'PWA added a public navigation tab.');
-      view.siteI18n.set('zh');
-      assert(document.querySelector('.pwa-admin-link').textContent==='照片管理','Installed management link was not localized.');
-      view.location.hash=document.querySelector('.pwa-admin-link').getAttribute('href');
-      await waitFor(()=>document.querySelector('#cloud-login'),'administrator sign-in');
-      assert(!document.querySelector('#cloud-upload'),'Installing the app bypassed authentication.');
-    })],
+    ['PWA browser and installed modes expose administration without adding a public tab or bypassing sign-in',async()=>{
+      for (const standalone of [false,true]) await fixture({standalone},async({view,document})=>{
+        view.location.hash='/about';
+        await waitFor(()=>document.querySelector('#contact'),'About contact');
+        const link=document.querySelector('#contact .pwa-admin-link');
+        assert(link,`Administration link is missing in ${standalone?'installed':'browser'} mode.`);
+        assert(link.querySelector('svg.lucide-lock-keyhole'),'Administration link icon did not render.');
+        view.sitePWA.mount(document);
+        view.dispatchEvent(new view.Event('appinstalled'));
+        assert(document.querySelectorAll('#contact .pwa-admin-link').length===1,'Administration link was duplicated.');
+        assert(document.querySelectorAll('[data-nav]').length===4,'Administration added a public navigation tab.');
+        view.siteI18n.set('zh');
+        assert(link.textContent==='照片管理','Management link was not localized.');
+        view.location.hash=link.getAttribute('href');
+        await waitFor(()=>document.querySelector('#cloud-login'),'administrator sign-in');
+        assert(!document.querySelector('#cloud-upload'),'Administration link bypassed authentication.');
+      });
+    }],
     ['PWA offline status preserves unsaved forms and disappears after reconnecting',()=>fixture({admin:true},async({view,document,state})=>{
       view.location.hash='/about';
       await waitFor(()=>document.querySelector('#contact'));
-      assert(!document.querySelector('.pwa-admin-link'),'Browser mode exposed an installed-only link.');
       view.location.hash='/admin';
       await waitFor(()=>document.querySelector('#cloud-upload'));
       assert(document.querySelector('[data-admin-action="move-up"] svg.lucide-arrow-up') &&
@@ -4036,6 +4042,29 @@
         view.location.hash='/admin';
         await waitFor(()=>document.querySelector('.analytics-admin-error')?.textContent.includes('supabase-analytics.sql'),'missing analytics migration notice');
         assert(document.querySelector('#cloud-upload'),'Missing analytics migration blocked photo administration.');
+      });
+    }],
+    ['Photo deep link syncs URL, copies share link, opens directly and handles missing photos',async()=>{
+      await fixture({},async({view,document,state})=>{
+        view.location.hash='/works?tag=Leica';
+        await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'tagged photo card');
+        document.querySelector('[data-photo="test-first"]').click();
+        await waitFor(()=>document.querySelector('#photo-dialog').open,'photo dialog');
+        assert(view.location.hash==='#/works?tag=Leica&photo=test-first','Opening a photograph did not sync the photo hash parameter.');
+        const shareButton=document.querySelector('[data-copy-photo-link="test-first"]');
+        assert(shareButton,'Share link button is missing.');
+        shareButton.click();
+        await waitFor(()=>state.copies.length===1,'copied photo link');
+        assert(state.copies[0].endsWith('#/works?tag=Leica&photo=test-first'),'Copied share URL does not match the current photograph.');
+        assert(document.querySelector('.detail-share-feedback').textContent==='Link copied','Inline copy feedback did not appear.');
+        document.querySelector('#photo-dialog').close();
+        await waitFor(()=>view.location.hash==='#/works?tag=Leica','photo hash cleanup');
+        view.location.hash='/works?photo=test-second';
+        await waitFor(()=>document.querySelector('#photo-dialog').open && document.querySelector('#photo-dialog-title')?.textContent==='Second photo','deep-linked photograph');
+        assert(view.location.hash==='#/works?photo=test-second','Direct photo link altered the route.');
+        view.location.hash='/works?photo=nonexistent-photo';
+        await waitFor(()=>view.location.hash==='#/works' && document.querySelector('#toast').textContent==='Photograph not found','missing deep-link cleanup');
+        assert(!document.querySelector('#photo-dialog').open,'Missing photograph left the dialog open.');
       });
     }]
   ];

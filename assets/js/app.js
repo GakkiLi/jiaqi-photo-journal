@@ -619,12 +619,47 @@ function hydratePhotoImages(root = document) {
 }
 globalThis.hydratePhotoImages = hydratePhotoImages;
 globalThis.retryCloudPhotoImages = retryCloudPhotoImages;
+let renderedHash = location.hash;
+let publicPhotosLoaded = false;
 function route() {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
   const params = new URLSearchParams(query);
   const category = path.startsWith('/category/') ? path.split('/')[2] : 'all';
   const isCollection = path === '/works' || categories.some(item=>item.id!=='all' && path===`/category/${item.id}`);
-  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',view:params.get('view')==='location'?'location':'months',dateOrder:params.get('order')==='oldest'?'oldest':'newest',isCollection,isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',isMap:path === '/map',valid:['/','/works','/about','/admin','/map'].includes(path) || isCollection};
+  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',photo:params.get('photo') || '',view:params.get('view')==='location'?'location':'months',dateOrder:params.get('order')==='oldest'?'oldest':'newest',isCollection,isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',isMap:path === '/map',valid:['/','/works','/about','/admin','/map'].includes(path) || isCollection};
+}
+function hashWithPhoto(photoId = '') {
+  const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
+  const params = new URLSearchParams(query);
+  if (photoId) params.set('photo', photoId);
+  else params.delete('photo');
+  return `#${path}${params.size ? `?${params}` : ''}`;
+}
+function syncPhotoHash(photoId = '') {
+  const currentQuery = (location.hash.slice(1) || '/').split('?')[1] || '';
+  if (!photoId && !new URLSearchParams(currentQuery).has('photo')) return;
+  const nextHash = hashWithPhoto(photoId);
+  if (location.hash === nextHash) return;
+  history.replaceState(null, '', location.href.split('#')[0] + nextHash);
+  renderedHash = location.hash;
+}
+function photoShareURL(photoId) {
+  return new URL(hashWithPhoto(photoId), location.href.split('#')[0]).href;
+}
+function syncDeepLinkPhoto() {
+  const current = route();
+  if (!current.photo || current.isAdmin || !current.valid) return;
+  const photo = allPhotos().find(item => item.id === current.photo);
+  if (photo) {
+    if (!$('#photo-dialog').open || activePhotoId !== photo.id) {
+      showPhoto(photo.id, false, current.isHome);
+    }
+    return;
+  }
+  if (publicPhotosLoaded) {
+    syncPhotoHash('');
+    notify(siteI18n.t('Photograph not found'));
+  }
 }
 function categoryName(id) { return categories.find(category => category.id === id)?.name || 'All Works'; }
 function worksHash({category=route().category,tag=route().tag,place=route().location,query=searchText,view=route().view,dateOrder=route().dateOrder}={}) {
@@ -1110,6 +1145,7 @@ function render(refreshGuestbook=false) {
       $('#guestbook').textContent=siteI18n.t('Guestbook is unavailable. Please reload.');
     }
   }
+  syncDeepLinkPhoto();
   syncWeeklyUpdate();
   if (current.isAbout && new URLSearchParams(location.hash.split('?')[1]).get('section') === 'contact') scrollToContact();
 }
@@ -1195,13 +1231,15 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   const loaderMarkup = '<div class="detail-loader" aria-hidden="true"><span class="um-paper-fold"><span class="leaf leaf-back"></span><span class="leaf leaf-middle"></span><span class="leaf leaf-front"></span></span></div>';
   const prevButton = detailList.length > 1 ? `<button type="button" class="icon-button detail-arrow prev" data-step="-1" aria-label="Previous photograph">${icon('chevron-left')}</button>` : '';
   const nextButton = detailList.length > 1 ? `<button type="button" class="icon-button detail-arrow next" data-step="1" aria-label="Next photograph">${icon('chevron-right')}</button>` : '';
+  const shareButton = isMoonPhoto ? '' : `<button type="button" class="icon-button detail-share-link" data-copy-photo-link="${escapeHTML(photo.id)}" aria-label="Copy photograph link" title="Copy photograph link">${icon('link-2')}</button>`;
   const detailVariant = isMoonPhoto ? 'original' : 'display';
-  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,detailVariant,'draggable="false"')}</div>${loaderMarkup}</div><div class="detail-toolbar">${prevButton}<div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${nextButton}</div></div><div class="detail-info"><button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')}${isMoonPhoto?'':` &nbsp; ${categoryName(photo.category)}`}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p>${notice}<div class="tags${isMoonPhoto?' moon-photo-tags':''}">${tags}</div>${photoRatingMarkup(photo.id)}<p class="source-label">${source}</p></div></div>`;
+  $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,detailVariant,'draggable="false"')}</div>${loaderMarkup}</div><div class="detail-toolbar">${prevButton}<div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${nextButton}</div></div><div class="detail-info"><div class="detail-actions"><span class="detail-share-feedback" role="status" aria-live="polite"></span>${shareButton}<button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button></div><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')}${isMoonPhoto?'':` &nbsp; ${categoryName(photo.category)}`}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p>${notice}<div class="tags${isMoonPhoto?' moon-photo-tags':''}">${tags}</div>${photoRatingMarkup(photo.id)}<p class="source-label">${source}</p></div></div>`;
   const detailImage = $('#photo-detail .detail-image img');
   $('#photo-detail h2').id='photo-dialog-title';
   ensurePanzoom().catch(()=>{});
   icons();
   siteI18n.apply($('#photo-dialog'));
+  if (!isMoonPhoto) syncPhotoHash(photo.id);
   if (!$('#photo-dialog').open) {
     stopSlideAutoplay();
     $('#photo-dialog').showModal();
@@ -1296,10 +1334,59 @@ document.addEventListener('pointerup',event=>{
   slideIndex += direction;
   renderSlide(direction);
 });
+let photoLinkResetTimer = 0;
+async function copyPhotoLink(button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  const url = photoShareURL(button.dataset.copyPhotoLink);
+  let copied = false;
+  try {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(url);
+      copied = true;
+    } catch {
+      const helper = document.createElement('textarea');
+      helper.value = url;
+      helper.setAttribute('readonly', '');
+      helper.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none';
+      const host = button.closest('dialog') || document.body;
+      host.append(helper);
+      helper.focus({preventScroll:true});
+      helper.select();
+      try { copied = document.execCommand('copy'); } catch {}
+      helper.remove();
+    }
+    const message = siteI18n.t(copied ? 'Link copied' : 'Copy unavailable. Please copy the link from the address bar.');
+    const feedback = button.closest('.detail-actions')?.querySelector('.detail-share-feedback');
+    if (feedback) feedback.textContent = message;
+    if (copied) {
+      button.innerHTML = icon('check');
+      icons();
+      clearTimeout(photoLinkResetTimer);
+      photoLinkResetTimer = setTimeout(() => {
+        if (button.isConnected) {
+          button.innerHTML = icon('link-2');
+          icons();
+        }
+        if (feedback?.isConnected) feedback.textContent = '';
+      }, 1800);
+    }
+    notify(message);
+  } finally {
+    button.disabled = false;
+    if (button.isConnected && document.activeElement === document.body) button.focus({preventScroll:true});
+  }
+}
 document.addEventListener('click', async event => {
   const weeklyUpdate=event.target.closest('[data-weekly-update]');
   if (weeklyUpdate) {
     openWeeklyUpdate();
+    return;
+  }
+  const copyLink = event.target.closest('[data-copy-photo-link]');
+  if (copyLink) {
+    await copyPhotoLink(copyLink);
     return;
   }
   const copyAccount=event.target.closest('[data-copy-account]');
@@ -1352,14 +1439,18 @@ function refreshGalleryTools() {
   siteI18n.apply($('#main .gallery-tools'));
 }
 function refreshPublicView(changed) {
-  syncWeeklyUpdate();
+  publicPhotosLoaded = true;
   if (changed) {
     if ($('#search') && $('#photo-grid')) {
       refreshGalleryTools();
       renderGrid();
+      syncDeepLinkPhoto();
     } else render();
+    syncWeeklyUpdate();
     return;
   }
+  syncDeepLinkPhoto();
+  syncWeeklyUpdate();
   for (const button of document.querySelectorAll('[data-photo]')) {
     const photo = allPhotos().find(item=>item.id===button.dataset.photo);
     const image = button.querySelector('img');
@@ -1395,8 +1486,10 @@ document.querySelectorAll('dialog').forEach(dialog => {
 });
 $('#photo-dialog').addEventListener('close',event=>{
   if (event.currentTarget.open) return;
+  clearTimeout(photoLinkResetTimer);
   cancelDetailLoad();
   clearDetailZoom();
+  if (location.hash === renderedHash && route().photo) syncPhotoHash('');
 });
 $('#photo-dialog').addEventListener('change',event=>{
   const input=event.target.closest('.photo-rating input[type="radio"]');
@@ -1478,7 +1571,6 @@ document.addEventListener('keydown',event => {
   if (event.key === 'Escape') { event.preventDefault(); $('#photo-dialog').close(); }
   if (detailList.length>1 && ['ArrowLeft','ArrowRight'].includes(event.key)) { event.preventDefault(); stepPhoto(event.key === 'ArrowLeft' ? -1 : 1); }
 });
-let renderedHash = location.hash;
 window.addEventListener('hashchange',() => {
   if ($('#main .admin-shell') && location.hash !== renderedHash && !cloud.canLeave()) {
     history.replaceState(null,'',location.href.split('#')[0] + renderedHash);

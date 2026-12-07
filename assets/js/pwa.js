@@ -14,7 +14,6 @@
     const contact=root.querySelector('#contact');
     if (!contact) return;
     const existing=contact.querySelector('.pwa-admin-link');
-    if (!isInstalled()) {existing?.remove();return;}
     if (existing) return;
     const link=document.createElement('a');
     link.href='#/admin';
