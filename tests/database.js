@@ -27,7 +27,7 @@
       const {PGlite}=await import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.3.14/dist/index.js');
       database=new PGlite();
       await database.waitReady;
-      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql','database/migrations/supabase-backup-restore.sql','database/migrations/supabase-guestbook.sql','database/migrations/supabase-analytics.sql','database/migrations/supabase-photo-ratings.sql'].map(async filename=>{
+      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql','database/migrations/supabase-backup-restore.sql','database/migrations/supabase-guestbook.sql','database/migrations/supabase-analytics.sql','database/migrations/supabase-photo-ratings.sql','database/migrations/supabase-contact-inquiries.sql'].map(async filename=>{
         const response=await fetch(new URL('../'+filename,location.href),{cache:'no-store'});
         if (!response.ok) throw new Error('Cannot read '+filename);
         return response.text();
@@ -490,6 +490,38 @@
         await administrator();
         const after=(await database.query('select public.portfolio_get_page_views() as stats')).rows[0].stats;
         assert(after.total===161,'Repeating the analytics migration changed stored counts.');
+      });
+      await check('Private contact inquiries restrict reads/management to admin and enforce validation/rate limits',async()=>{
+        const contactSubmit=async(name,email,subject,message)=>(await database.query(
+          'select public.portfolio_submit_contact_inquiry($1,$2,$3,$4) as result',[name,email,subject,message]
+        )).rows[0].result;
+        await anonymous('192.0.2.50');
+        await reject(()=>contactSubmit('   ','alice@example.com','','hi'),'Name must contain');
+        await reject(()=>contactSubmit('Alice','bad-email','','hi'),'valid email');
+        await reject(()=>contactSubmit('Alice','alice@example.com','','   '),'Message must contain');
+        const submitted=await contactSubmit('Alice','Alice@Example.com','Print inquiry','Interested in A3.');
+        assert(submitted.status==='received','Contact inquiry was not received.');
+        await reject(()=>database.query('select * from public.portfolio_contact_inquiries'),'permission denied');
+        await reject(()=>database.query('select * from public.portfolio_contact_inquiries_page(null,null,null,10)'),'permission denied');
+        await reject(()=>database.query('select * from portfolio_contact_private.rate_limits'),'permission denied');
+        await contactSubmit('Alice 2','alice@example.com','','Second');
+        await contactSubmit('Alice 3','alice@example.com','','Third');
+        await reject(()=>contactSubmit('Alice 4','alice@example.com','','Fourth'),'Too many messages');
+        await database.exec("reset role; set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000099',false);");
+        await reject(()=>database.query('select * from public.portfolio_contact_inquiries_page(null,null,null,10)'),'Administrator sign in');
+        await administrator();
+        const unread=(await database.query('select * from public.portfolio_contact_inquiries_page(true,null,null,10)')).rows;
+        assert(unread.length===3 && unread[2].sender_email==='alice@example.com','Admin did not receive normalized unread inquiries.');
+        await database.query('select public.portfolio_manage_contact_inquiry($1,$2)',[unread[0].id,'mark-read']);
+        const afterRead=(await database.query('select * from public.portfolio_contact_inquiries_page(true,null,null,10)')).rows;
+        assert(afterRead.length===2,'Marking inquiry read did not update unread count.');
+        await database.query('select public.portfolio_manage_contact_inquiry($1,$2)',[unread[0].id,'delete']);
+        const remaining=(await database.query('select * from public.portfolio_contact_inquiries_page(null,null,null,10)')).rows;
+        assert(remaining.length===2,'Deleting inquiry did not remove the record.');
+        await database.exec('reset role');
+        await database.exec(sources[10]);
+        await administrator();
+        assert((await database.query('select * from public.portfolio_contact_inquiries_page(null,null,null,10)')).rows.length===2,'Repeating contact migration altered stored inquiries.');
       });
       status.textContent=`${passed}/${passed} database checks passed`;
       status.dataset.result='pass';

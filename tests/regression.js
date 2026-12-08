@@ -107,6 +107,34 @@
       }))
     ] : [];
     state.guestbookRevision=0;
+    state.contactInquiries=options.contactInquiries ? [
+      {
+        id:'00000000-0000-4000-8000-000000000501',
+        sender_name:'Alice',
+        sender_email:'alice@example.com',
+        subject:'Print inquiry',
+        message:'Interested in an A3 print.',
+        created_at:'2026-02-10T10:00:00.000Z',
+        read_at:null
+      },
+      {
+        id:'00000000-0000-4000-8000-000000000502',
+        sender_name:'Bob',
+        sender_email:'bob@example.com',
+        subject:'',
+        message:'Hello from Paris.',
+        created_at:'2026-02-09T10:00:00.000Z',
+        read_at:'2026-02-09T12:00:00.000Z'
+      }
+    ] : [];
+    const contactPage=parameters=>state.contactInquiries
+      .filter(entry=>(parameters.p_unread_only===null ||
+          (parameters.p_unread_only ? entry.read_at===null : entry.read_at!==null)) &&
+        (!parameters.p_before_created_at || entry.created_at<parameters.p_before_created_at ||
+          entry.created_at===parameters.p_before_created_at && entry.id<parameters.p_before_id))
+      .sort((a,b)=>b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
+      .slice(0,parameters.p_limit || 11)
+      .map(entry=>({...entry}));
     state.holdGuestbookAdminRead=Boolean(options.holdGuestbookAdminRead);
     const guestbookPage=(parameters,admin)=>state.guestbookEntries
       .filter(entry=>(admin || entry.published) &&
@@ -322,6 +350,23 @@
           state.guestbookRevision++;
           return Response.json({status:'pending'});
         }
+        if (method==='POST' && url.pathname==='/rest/v1/rpc/portfolio_submit_contact_inquiry') {
+          if (options.contactMissing) return Response.json({code:'PGRST202',message:'Fixture contact migration missing'},{status:404});
+          if (state.contactSubmitFailure) return Response.json({message:'Fixture contact outage'},{status:503});
+          const submitted=JSON.parse(init.body);
+          state.fixtureWrites++;
+          state.operations.push({type:'contact-submit',email:submitted.p_email});
+          state.contactInquiries.push({
+            id:`00000000-0000-4000-8000-${String(600+state.fixtureWrites).padStart(12,'0')}`,
+            sender_name:submitted.p_name,
+            sender_email:submitted.p_email,
+            subject:submitted.p_subject || '',
+            message:submitted.p_message,
+            created_at:new Date().toISOString(),
+            read_at:null
+          });
+          return Response.json({status:'received'});
+        }
         if (method==='POST' && url.pathname==='/storage/v1/object/sign/portfolio-images') {
           state.signReads++;
           const paths=JSON.parse(init.body).paths;
@@ -496,6 +541,21 @@
             views: (i % 5) * 3 + 2
           }));
           return { data: { granularity: g, timezone: tz, points }, error: null };
+        }
+        if (name==='portfolio_contact_inquiries_page') {
+          if (!options.admin) return forbid();
+          if (options.contactMissing) return {error:{code:'PGRST202',message:'Fixture contact migration missing'}};
+          return {data:contactPage(parameters),error:null};
+        }
+        if (name==='portfolio_manage_contact_inquiry') {
+          if (!options.admin || !options.mutable) return forbid();
+          const entry=state.contactInquiries.find(item=>item.id===parameters.p_id);
+          if (!entry) return {error:{message:'Fixture inquiry not found'}};
+          write({type:'contact-manage',action:parameters.p_action,id:entry.id});
+          if (parameters.p_action==='mark-read') entry.read_at=new Date().toISOString();
+          else if (parameters.p_action==='mark-unread') entry.read_at=null;
+          else if (parameters.p_action==='delete') state.contactInquiries=state.contactInquiries.filter(item=>item!==entry);
+          return {data:{action:parameters.p_action},error:null};
         }
         if (name==='portfolio_guestbook_page') {
           if (!options.admin) return forbid();
@@ -2094,53 +2154,43 @@
         view.clearTimeout=originalClearTimeout;
       }
     })],
-    ['Contact interaction copies exact account IDs with localized accessible feedback',()=>fixture({},async({view,document,state})=>{
+    ['Contact interaction validates and submits private inquiries without exposing personal accounts',()=>fixture({},async({view,document,state})=>{
       view.location.hash='/about';
-      await waitFor(()=>document.querySelectorAll('[data-copy-account]').length===2,'contact copy buttons');
-      view.frameElement.style.width='320px';
-      for (const [language,message,label] of [['en','Account copied','Copy WeChat ID'],['zh','账号已复制','复制微信号'],['fr','Identifiant copié','Copier l’identifiant WeChat'],['ja','IDをコピーしました','WeChat ID をコピー']]) {
-        view.siteI18n.set(language);
-        assert(document.querySelector('[data-copy-account="lijiaqi_1130"]').getAttribute('aria-label')===label,'Copy button label was not localized.');
-        for (const account of ['lijiaqi_1130','5344047068']) {
-          const button=document.querySelector(`[data-copy-account="${account}"]`);
-          const previous=state.copies.length;
-          button.click();
-          await waitFor(()=>state.copies.length===previous+1 && document.querySelector('#toast').textContent===message,'copy feedback');
-          assert(state.copies.at(-1)===account,'Copy included extra contact text.');
-          assert(button.getBoundingClientRect().height===44,'Mobile copy target is too small.');
-          assert(button.querySelector('svg[data-lucide="copy"]'),'Copy icon did not render.');
-        }
-      }
-      assert(document.querySelectorAll('.contact-list>div').length===5,'Copy controls changed the contacts.');
-      assert(document.documentElement.scrollWidth<=view.innerWidth,'Copy controls overflow the mobile layout.');
+      await waitFor(()=>document.querySelector('#contact-form'),'contact form');
+      assert(!document.querySelector('.contact-list'),'Personal contact links should be hidden.');
+      assert(!document.querySelector('[data-copy-account]'),'Personal account copy buttons should be hidden.');
+      const form=document.querySelector('#contact-form');
+      form.elements.name.value='Jiaqi Visitor';
+      form.elements.email.value='not-an-email';
+      form.elements.message.value='Hello!';
+      form.requestSubmit();
+      await waitFor(()=>document.querySelector('[data-contact-status]').textContent.includes('valid email'),'invalid email status');
+      assert(state.contactInquiries.length===0,'Invalid email submitted an inquiry.');
+      form.elements.email.value='visitor@example.com';
+      form.elements.subject.value='Print inquiry';
+      form.requestSubmit();
+      await waitFor(()=>document.querySelector('[data-contact-status]').textContent.includes('Message received'),'submission confirmation');
+      assert(state.contactInquiries.length===1,'Submitted contact inquiry was not recorded.');
+      assert(form.elements.name.value==='' && form.elements.email.value==='' && form.elements.message.value==='','Contact form did not reset after submission.');
+      view.siteI18n.set('zh');
+      assert(document.querySelector('#contact-form button[type="submit"]').textContent.includes('发送私信'),'Contact submit button was not localized.');
     })],
-    ['Contact interaction falls back to copying only the selected account',()=>fixture({clipboard:'missing',legacyCopyResult:true},async({view,document,state})=>{
-      view.location.hash='/about';
-      await waitFor(()=>document.querySelector('[data-copy-account="5344047068"]'));
-      document.querySelector('[data-copy-account="5344047068"]').click();
-      await waitFor(()=>document.querySelector('#toast').textContent==='Account copied','legacy copy feedback');
-      assert(state.copies[0]==='5344047068' && state.fallbackSelections[0]==='5344047068','Fallback copied the hint or button label.');
+    ['Contact interaction admin inbox lists, marks read, and deletes private inquiries',()=>fixture({admin:true,mutable:true,contactInquiries:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelectorAll('#contact-admin .contact-admin-entry').length===1,'unread contact inquiry');
+      assert(document.querySelector('#contact-admin .contact-admin-meta a').getAttribute('href').startsWith('mailto:alice%40example.com'),'Reply mailto link is incorrect.');
+      document.querySelector('[data-contact-admin-action="mark-read"]').click();
+      await waitFor(()=>document.querySelectorAll('#contact-admin .contact-admin-entry').length===0,'marked read disappears from unread');
+      document.querySelector('[data-contact-mode="all"]').click();
+      await waitFor(()=>document.querySelectorAll('#contact-admin .contact-admin-entry').length===2,'all contact inquiries');
+      state.accept=true;
+      document.querySelector('[data-contact-admin-action="delete"]').click();
+      await waitFor(()=>document.querySelectorAll('#contact-admin .contact-admin-entry').length===1,'deleted contact inquiry');
     })],
-    ['Contact interaction reports denied clipboard access without false success',()=>fixture({clipboard:'reject'},async({view,document,state})=>{
-      view.location.hash='/about';
-      await waitFor(()=>document.querySelector('[data-copy-account="lijiaqi_1130"]'));
-      const button=document.querySelector('[data-copy-account="lijiaqi_1130"]');
-      button.click();
-      await waitFor(()=>document.querySelector('#toast').textContent.includes('Copy unavailable'),'denied clipboard feedback');
-      assert(state.copies.length===0,'Denied clipboard access was reported as a copy.');
-      assert(view.getSelection().toString()==='lijiaqi_1130','Account was not selected for manual copying.');
-      assert(!button.disabled,'Failure left the copy button disabled.');
-    })],
-    ['Contact interaction blocks duplicate copies while the clipboard is pending',()=>fixture({clipboard:'pending'},async({view,document,state})=>{
-      view.location.hash='/about';
-      await waitFor(()=>document.querySelector('[data-copy-account="5344047068"]'));
-      const button=document.querySelector('[data-copy-account="5344047068"]');
-      button.click();button.click();
-      await waitFor(()=>state.completeCopy,'pending clipboard operation');
-      assert(state.clipboardCalls===1 && button.disabled,'Duplicate copy operations were started.');
-      state.completeCopy();
-      await waitFor(()=>!button.disabled && state.copies.length===1,'completed clipboard operation');
-      assert(document.querySelector('#toast').textContent==='Account copied','Pending copy did not finish successfully.');
+    ['Contact interaction reports missing contact migration without breaking admin',()=>fixture({admin:true,contactMissing:true},async({view,document})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('[data-contact-admin-status]')?.textContent.includes('Database update required'),'missing contact migration notice');
+      assert(document.querySelector('#cloud-upload'),'Missing contact migration blocked photo administration.');
     })],
     ['Monthly view is the default Works view and switches cleanly with By location',()=>fixture({timeline:true},async({view,document})=>{
       const original=['month-jan-late','month-dec','month-undated','month-jan-early','month-feb','month-invalid','month-jan-same'];
@@ -4066,7 +4116,20 @@
         await waitFor(()=>view.location.hash==='#/works' && document.querySelector('#toast').textContent==='Photograph not found','missing deep-link cleanup');
         assert(!document.querySelector('#photo-dialog').open,'Missing photograph left the dialog open.');
       });
-    }]
+    }],
+    ['Copyright notice in footer opens localized dialog and closes cleanly',()=>fixture({},async({view,document})=>{
+      const trigger=document.querySelector('[data-copyright-notice]');
+      assert(trigger && trigger.textContent.includes('All Images'),'Footer copyright notice trigger is missing.');
+      trigger.click();
+      const dialog=document.querySelector('#copyright-dialog');
+      await waitFor(()=>dialog?.open,'copyright dialog');
+      assert(dialog.querySelector('a[href="#/about?section=contact"]'),'Copyright dialog is missing contact form link.');
+      view.siteI18n.set('zh');
+      assert(trigger.textContent==='所有图片与原创文字版权所有','Footer copyright notice was not localized.');
+      assert(dialog.querySelector('#copyright-dialog-title').textContent==='版权声明','Copyright dialog title was not localized.');
+      dialog.querySelector('.close-dialog').click();
+      await waitFor(()=>!dialog.open,'copyright dialog close');
+    })]
   ];
   const caseFilter=new URLSearchParams(location.search).get('case') || '';
   const selectedCases=cases.filter(([name])=>name.includes(caseFilter));

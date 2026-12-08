@@ -162,6 +162,24 @@
 :root .contact-list a:focus-visible{outline:1px solid var(--ink);outline-offset:5px}
 :root .contact-list dd svg{width:13px;height:13px;vertical-align:middle}
 :root .contact-hint{display:block;color:var(--muted);font-size:11px;margin-top:5px}
+:root .contact-form{display:grid;gap:14px;max-width:640px;margin-top:26px}
+:root .contact-form-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+:root .contact-form label{display:grid;gap:7px;font-size:11px;color:var(--muted)}
+:root .contact-form input,:root .contact-form textarea{width:100%;padding:10px 12px;border:1px solid var(--line);background:transparent;color:var(--ink);font-size:13px;line-height:1.6}
+:root .contact-form input:focus,:root .contact-form textarea:focus{outline:none;border-color:var(--ink)}
+:root .contact-form textarea{resize:vertical;min-height:112px}
+:root .contact-privacy{margin:0;color:var(--muted);font-size:11px;line-height:1.7}
+:root .contact-form-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+:root .contact-form-status{margin:0;color:var(--muted);font-size:12px;line-height:1.6}
+:root .contact-admin-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+:root .contact-admin-meta a{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+:root .contact-admin-subject{padding:2px 8px;border:1px solid var(--line);font-size:10px;color:var(--ink)}
+:root .contact-admin-entry[data-unread="true"]{border-left:2px solid var(--ink);padding-left:14px}
+:root .contact-admin-status:not(:empty){margin:0;font-size:12px;color:var(--muted)}
+@media(max-width:700px){
+  :root .contact-form-row{grid-template-columns:1fr}
+  :root .contact-form input,:root .contact-form textarea{font-size:16px}
+}
 :root .contact-account{display:flex;align-items:center;gap:8px;min-width:0}
 :root .contact-id{min-width:0;overflow-wrap:anywhere}
 :root .contact-copy{width:30px;height:30px;border:0;flex-shrink:0}
@@ -247,6 +265,16 @@
 :root .admin-shell :disabled{opacity:.55;cursor:wait}
 :root .site-footer{max-width:1800px;margin:0 auto;padding:30px 5%;border-top:1px solid #252525;font-size:9px;color:#828282}
 :root .site-footer>a:last-child{color:#b1b1b1}
+:root .footer-copyright{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px}
+:root .footer-copyright-trigger{padding:0;border:0;background:transparent;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:4px;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);cursor:pointer;transition:color .2s,text-decoration-color .2s}
+:root .footer-copyright-trigger:hover,:root .footer-copyright-trigger:focus-visible{color:var(--ink);text-decoration-color:currentColor}
+:root .copyright-dialog{width:min(460px,92vw);max-width:92vw;padding:24px 26px;background:var(--paper);color:var(--ink);border:1px solid var(--line)}
+:root .copyright-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
+:root .copyright-dialog-head h2{margin:6px 0 0;font:400 21px/1.3 var(--sans)}
+:root .copyright-dialog-body{display:grid;gap:12px}
+:root .copyright-dialog-body p{margin:0;color:var(--muted);font-size:12px;line-height:1.85}
+:root .copyright-dialog-body a{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+:root .copyright-dialog-foot{margin:18px 0 0;padding-top:14px;border-top:1px solid var(--line);font-size:10px;letter-spacing:.04em;color:var(--muted)}
 :root .button{border-radius:0;font-size:11px;min-height:40px}
 :root .button-dark{background:#eee;color:#111}
 :root .button-dark:hover{background:#ccc;color:#111}

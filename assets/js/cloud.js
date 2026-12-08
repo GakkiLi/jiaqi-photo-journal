@@ -87,6 +87,7 @@ const cloud = (() => {
           user = session?.user || null;
           if (previous !== user?.id) {
             globalThis.siteGuestbook?.resetAdmin();
+            globalThis.siteContact?.resetAdmin();
             adminRows = [];
             restorePreview = null;
             selectedId = '';
@@ -187,6 +188,56 @@ const cloud = (() => {
   async function guestbookSubmit(name,message) {
     const data=await publicRequest('/rest/v1/rpc/portfolio_submit_guestbook',{p_name:name,p_message:message});
     if (data?.status!=='pending') throw new Error('The guestbook submission could not be confirmed.');
+  }
+  function contactParameters(unreadOnly,cursor,limit) {
+    return {
+      p_unread_only:unreadOnly,
+      p_before_created_at:cursor?.created_at || null,
+      p_before_id:cursor?.id || null,
+      p_limit:limit
+    };
+  }
+  function checkContactPage(data,limit) {
+    if (!Array.isArray(data) || data.length>limit || data.some(entry=>
+      !entry || typeof entry.id!=='string' || typeof entry.sender_name!=='string' ||
+      typeof entry.sender_email!=='string' || typeof entry.subject!=='string' ||
+      typeof entry.message!=='string' || typeof entry.created_at!=='string' ||
+      !Number.isFinite(Date.parse(entry.created_at)) ||
+      (entry.read_at!==null && (typeof entry.read_at!=='string' || !Number.isFinite(Date.parse(entry.read_at))))
+    )) throw new Error('Invalid contact inquiry response.');
+    return data;
+  }
+  function failContact(error) {
+    if (error && ['PGRST202','42883'].includes(error.code)) {
+      throw new Error('Database update required: run the contact inquiries migration before using this feature.');
+    }
+    fail(error);
+  }
+  async function contactSubmit(name,email,subject,message) {
+    try {
+      const data=await publicRequest('/rest/v1/rpc/portfolio_submit_contact_inquiry',{
+        p_name:name,p_email:email,p_subject:subject,p_message:message
+      });
+      if (data?.status!=='received') throw new Error('The inquiry submission could not be confirmed.');
+    } catch (error) {
+      if (['PGRST202','42883'].includes(error?.code)) {
+        throw new Error('Database update required: run the contact inquiries migration before using this feature.');
+      }
+      throw error;
+    }
+  }
+  async function contactAdminPage(unreadOnly,cursor=null,limit=11) {
+    requireAdmin();
+    const {data,error}=await client.rpc('portfolio_contact_inquiries_page',contactParameters(unreadOnly,cursor,limit));
+    failContact(error);
+    requireAdmin();
+    return checkContactPage(data,limit);
+  }
+  async function contactManage(id,operation) {
+    requireAdmin();
+    const {data,error}=await client.rpc('portfolio_manage_contact_inquiry',{p_id:id,p_action:operation});
+    failContact(error);
+    if (data?.action!==operation) throw new Error('The inquiry action could not be confirmed.');
   }
   function photoRatingToken() {
     let token=localStorage.getItem(photoRatingTokenKey);
@@ -727,6 +778,7 @@ const cloud = (() => {
     } else {
       content = `<div class="admin-actions"><button class="button button-outline" data-admin-action="logout">Sign out</button><button class="button button-outline" data-admin-action="refresh">Refresh list</button><button class="button button-outline" data-admin-action="import">Import missing bundled metadata</button><button class="button button-outline" data-admin-action="export">Export photo metadata (JSON)</button><button class="button button-outline" data-admin-action="optimize">${icon('image-down')}Optimize existing images</button><button class="button button-outline" data-admin-action="watermark">${icon('lock-keyhole')}Apply watermarks to cloud previews</button><button class="button button-outline" data-admin-action="normalize-order">${icon('list-ordered')}Normalize photo order</button></div>
         <section id="analytics-admin" class="admin-form" aria-labelledby="analytics-admin-title"></section>
+        <section id="contact-admin" class="admin-form" aria-labelledby="contact-admin-title"></section>
         <section id="guestbook-admin" class="admin-form" aria-labelledby="guestbook-admin-title"></section>
         <section id="changelog-admin" class="admin-form" aria-labelledby="changelog-admin-title"></section>
         <p>Metadata export includes saved cloud photographs (including drafts) and bundled defaults, not image files or unsaved edits. Keep backups private.</p>
@@ -753,6 +805,9 @@ const cloud = (() => {
     }
     if ($('#changelog-admin') && globalThis.siteChangelog) {
       siteChangelog.mountAdmin($('#changelog-admin'));
+    }
+    if ($('#contact-admin') && globalThis.siteContact) {
+      siteContact.mountAdmin($('#contact-admin'));
     }
     if ($('#guestbook-admin')) {
       if (globalThis.siteGuestbook) siteGuestbook.mountAdmin($('#guestbook-admin'));
@@ -783,6 +838,7 @@ const cloud = (() => {
     busy = value;
     $('#main').querySelectorAll('.admin-shell button,.admin-shell input,.admin-shell select').forEach(input=>{input.disabled=value || input.dataset.orderBoundary==='true';});
     globalThis.siteGuestbook?.setAdminBusy(value);
+    globalThis.siteContact?.setAdminBusy(value);
     globalThis.siteAnalytics?.setAdminBusy(value);
   }
   async function action(operation, rerender = true) {
@@ -1441,6 +1497,7 @@ const cloud = (() => {
           fail(error);
           user=null; adminRows=[]; selectedId=''; newlyUploadedId=''; restorePreview=null; message='Signed out.';
           globalThis.siteGuestbook?.resetAdmin();
+          globalThis.siteContact?.resetAdmin();
           await refresh(false);
           break;
         }
@@ -1505,6 +1562,7 @@ const cloud = (() => {
   globalThis.siteAdminTools = ensureAdminTools;
   return {photos,renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,isAdmin,authReady,ensureAdminTools,
     getPhotoRating,submitPhotoRating,
+    contact:{submit:contactSubmit,adminPage:contactAdminPage,manage:contactManage},
     guestbook:{projectURL,publicPage:guestbookPublicPage,submit:guestbookSubmit,adminPage:guestbookAdminPage,
       moderate:guestbookModerate,revision:guestbookRevision,restore:guestbookRestore,setBusy}};
 })();

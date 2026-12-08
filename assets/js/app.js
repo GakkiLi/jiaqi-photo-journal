@@ -1126,13 +1126,14 @@ function render(refreshGuestbook=false) {
     renderGrid();
   } else if (current.isAbout) {
     $('#main').innerHTML = `<div class="page-shell"><div class="page-heading"><div><span class="eyebrow">BEHIND THE LENS</span><h1>Beyond the frame</h1></div></div><section class="about-layout"><div class="about-image"><img src="Leica_Photo/optimized/L1000209.jpg-display.jpg" data-fallback-src="${imageURL('L1000209.jpg')}" alt="Black-and-white photograph of a bird on a wire against the sky"><span>STAY CURIOUS. KEEP WANDERING.</span></div><div class="about-copy"><span class="eyebrow">${escapeHTML(profile.english)} / PHOTO JOURNAL</span><h2>${escapeHTML(profile.name)}</h2><p>${escapeHTML(profile.bio)}</p><div class="about-info"><span>${icon('map-pin')}${escapeHTML(profile.location)}</span>${profile.email ? `<a href="mailto:${escapeHTML(profile.email)}">${icon('mail')}Get in touch</a>` : ''}</div><div class="about-stats"><div><strong>${String(allPhotos().length).padStart(2,'0')}</strong><span>Photographs</span></div><div><strong>04</strong><span>Perspectives</span></div><div><strong>${new Set(allPhotos().flatMap(photo => photo.tags)).size}</strong><span>Tags</span></div></div></div></section>${camerasSectionMarkup()}</div>`;
-    $('#main .page-shell').insertAdjacentHTML('beforeend', `<section class="contact-section" id="contact" tabindex="-1" aria-labelledby="contact-heading"><span class="eyebrow">LET'S CONNECT</span><h2 id="contact-heading">Get in touch</h2><p>For collaborations, prints, or simply to say hello.</p><dl class="contact-list"><div><dt>${icon('mail')}Email</dt><dd><a href="mailto:lijiaqi19941130@gmail.com">lijiaqi19941130@gmail.com</a></dd></div><div><dt>${icon('instagram')}Instagram</dt><dd><a href="https://www.instagram.com/lijiaqi1130/" target="_blank" rel="noopener noreferrer">@lijiaqi1130 ${icon('arrow-up-right')}</a></dd></div><div><dt>${icon('github')}GitHub</dt><dd><a href="https://github.com/GakkiLi" target="_blank" rel="noopener noreferrer">@GakkiLi ${icon('arrow-up-right')}</a><a class="contact-hint" href="https://github.com/GakkiLi/jiaqi-photo-journal" target="_blank" rel="noopener noreferrer">Website repository ${icon('arrow-up-right')}</a></dd></div><div><dt>${icon('message-circle')}WeChat</dt><dd><div class="contact-account"><span class="contact-id">lijiaqi_1130</span><button type="button" class="icon-button contact-copy" data-copy-account="lijiaqi_1130" aria-label="Copy WeChat ID" title="Copy WeChat ID">${icon('copy')}</button></div><span class="contact-hint">Add me by WeChat ID</span></dd></div><div><dt>${icon('book-open-text')}Rednote</dt><dd><div class="contact-account"><span class="contact-id">5344047068</span><button type="button" class="icon-button contact-copy" data-copy-account="5344047068" aria-label="Copy Rednote ID" title="Copy Rednote ID">${icon('copy')}</button></div><span class="contact-hint">Find me by Rednote ID</span></dd></div></dl></section>`);
+    $('#main .page-shell').insertAdjacentHTML('beforeend', '<section class="contact-section" id="contact" tabindex="-1" aria-labelledby="contact-heading"></section>');
     $('#main .page-shell').insertAdjacentHTML('beforeend','<section class="guestbook-section" id="guestbook" aria-labelledby="guestbook-title"></section>');
   } else {
     const header = `<div class="page-heading"><div><span class="eyebrow">${current.category === 'all' ? 'THE VISUAL ARCHIVE' : 'A DIFFERENT PERSPECTIVE'}</span><h1>${current.tag ? 'Moments tagged ' + escapeHTML(current.tag) : current.category === 'all' ? 'The collected moments' : categoryName(current.category)}</h1><p>${({nature:'Open skies, quiet waters, and the world beyond the city.',street:'Human moments within the rhythms of the city.',life:'Small observations from everyday life.',architecture:'Finding order between light, lines, and space.'})[current.category] || 'A conversation with the world, one frame at a time.'}</p></div></div>`;
     $('#main').innerHTML = `<div class="page-shell">${header}<section aria-label="Photographs">${galleryTools()}${current.isCollection?collectionViewTools():''}<div class="photo-grid" id="photo-grid"></div><p class="collection-summary" id="collection-summary"></p></section></div>`;
     renderGrid();
   }
+  if ($('#contact') && globalThis.siteContact) siteContact.mountPublic($('#contact'));
   globalThis.sitePWA?.mount(document);
   icons();
   siteI18n.apply(document);
@@ -1378,7 +1379,38 @@ async function copyPhotoLink(button) {
     if (button.isConnected && document.activeElement === document.body) button.focus({preventScroll:true});
   }
 }
+function renderCopyrightDialog() {
+  const dialog = $('#copyright-dialog');
+  if (!dialog) return;
+  const year = new Date().getFullYear();
+  dialog.innerHTML = `<div class="copyright-dialog-head">
+      <div>
+        <span class="eyebrow">COPYRIGHT &amp; USAGE</span>
+        <h2 id="copyright-dialog-title">All Images &amp; Original Text</h2>
+      </div>
+      <button type="button" class="icon-button close-dialog" aria-label="Close copyright notice" title="Close copyright notice">${icon('x')}</button>
+    </div>
+    <div class="copyright-dialog-body">
+      <p>All photographs, captions, and original text on this website are the intellectual property of Jiaqi LI, unless explicitly credited otherwise (such as the Apollo 11 NASA archival photograph).</p>
+      <p>Images are presented for personal viewing only. Any reproduction, redistribution, commercial use, resale, or use for AI model training without prior written consent is prohibited.</p>
+      <p><span>For print inquiries, licensing, exhibitions, or editorial use, please reach out via</span> <a href="#/about?section=contact" data-contact>Get in touch</a>.</p>
+    </div>
+    <p class="copyright-dialog-foot">© ${year} Jiaqi LI · All Rights Reserved</p>`;
+  icons();
+  siteI18n.apply(dialog);
+}
+function openCopyrightDialog() {
+  const dialog = $('#copyright-dialog');
+  if (!dialog) return;
+  renderCopyrightDialog();
+  if (!dialog.open) dialog.showModal();
+}
 document.addEventListener('click', async event => {
+  const copyrightNotice = event.target.closest('[data-copyright-notice]');
+  if (copyrightNotice) {
+    openCopyrightDialog();
+    return;
+  }
   const weeklyUpdate=event.target.closest('[data-weekly-update]');
   if (weeklyUpdate) {
     openWeeklyUpdate();
@@ -1400,10 +1432,13 @@ document.addEventListener('click', async event => {
     return;
   }
   const contactLink = event.target.closest('[data-contact]');
-  if (contactLink && location.hash === contactLink.getAttribute('href')) {
-    event.preventDefault();
-    scrollToContact();
-    return;
+  if (contactLink) {
+    if ($('#copyright-dialog')?.open) $('#copyright-dialog').close();
+    if (location.hash === contactLink.getAttribute('href')) {
+      event.preventDefault();
+      scrollToContact();
+      return;
+    }
   }
   const close = event.target.closest('.close-dialog');
   if (close) { close.closest('dialog').close(); return; }
@@ -1580,6 +1615,7 @@ window.addEventListener('hashchange',() => {
   searchText = route().search;
   if ($('#photo-dialog').open) $('#photo-dialog').close();
   if ($('#moon-album').open) $('#moon-album').close();
+  if ($('#copyright-dialog')?.open) $('#copyright-dialog').close();
   window.scrollTo({top:0,behavior:'instant'});
   render(true);
 });
@@ -1593,6 +1629,7 @@ window.addEventListener('languagechange',()=>{
     siteMap.localize();
   } else render();
   localizeMoonAlbum();
+  if ($('#copyright-dialog')?.open) renderCopyrightDialog();
   if ($('#photo-dialog').open && activePhotoId) showPhoto(activePhotoId,true);
 });
 $('#year').textContent = new Date().getFullYear();
