@@ -43,7 +43,7 @@ globalThis.siteGuestbook = (() => {
     const header=document.createElement('div');
     header.className='guestbook-entry-header';
     const name=document.createElement('strong');
-    name.textContent=entry.display_name;
+    name.textContent=entry.display_name==='Anonymous'?translate('Anonymous'):entry.display_name;
     const time=document.createElement('time');
     time.dateTime=entry.created_at;
     time.textContent=new Intl.DateTimeFormat(siteI18n.language==='zh'?'zh-CN':siteI18n.language,{
@@ -93,7 +93,7 @@ globalThis.siteGuestbook = (() => {
     const retry=section.querySelector('[data-guestbook-retry]');
     retry.hidden=!publicState.error;
     retry.disabled=publicState.loading || publicState.refreshing;
-    const form=section.querySelector('form');
+    const form=section.querySelector('#guestbook-form');
     form.querySelector('button').disabled=publicState.submitting || !publicState.loaded;
     form.querySelectorAll('input,textarea').forEach(input=>{input.disabled=publicState.submitting;});
     section.querySelector('[data-guestbook-submit-status]').textContent=translate(publicState.submissionStatus);
@@ -164,6 +164,79 @@ globalThis.siteGuestbook = (() => {
   }
 
   let sentTimer = 0;
+  let scrollCleanup = ()=>{};
+
+  function mountAutoScroll(list) {
+    scrollCleanup();
+    scrollCleanup=()=>{};
+    if (!list) return;
+    const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+    let frame=0;
+    let lastTime=0;
+    let position=list.scrollTop;
+    let lastAppliedTop=Math.round(list.scrollTop);
+    let hovering=false;
+    let focused=false;
+    let pauseUntil=performance.now()+1800;
+    const controller=new AbortController();
+    const {signal}=controller;
+    const pause=(ms=3500)=>{
+      pauseUntil=Math.max(pauseUntil,performance.now()+ms);
+      position=list.scrollTop;
+      lastAppliedTop=Math.round(list.scrollTop);
+    };
+    list.addEventListener('pointerenter',()=>{hovering=true;},{signal});
+    list.addEventListener('pointerleave',()=>{hovering=false;pause(1400);},{signal});
+    list.addEventListener('focusin',()=>{focused=true;},{signal});
+    list.addEventListener('focusout',()=>{focused=false;pause(1400);},{signal});
+    list.addEventListener('wheel',()=>pause(3500),{passive:true,signal});
+    list.addEventListener('touchstart',()=>pause(4000),{passive:true,signal});
+    list.addEventListener('pointerdown',()=>pause(4000),{passive:true,signal});
+    list.addEventListener('scroll',()=>{
+      if (Math.abs(list.scrollTop-lastAppliedTop)>2) pause(3500);
+    },{passive:true,signal});
+    const step=now=>{
+      frame=0;
+      if (!list.isConnected) {
+        controller.abort();
+        return;
+      }
+      const delta=lastTime?Math.min(64,now-lastTime):0;
+      lastTime=now;
+      const maxScroll=list.scrollHeight-list.clientHeight;
+      if (!document.hidden && !reducedMotion.matches && !hovering && !focused && maxScroll>8 && now>=pauseUntil) {
+        position+=delta*0.022;
+        if (position>=maxScroll) {
+          lastAppliedTop=Math.round(maxScroll);
+          list.scrollTop=maxScroll;
+          position=0;
+          pauseUntil=now+2200;
+          setTimeout(()=>{
+            if (!list.isConnected || hovering || focused || performance.now()<pauseUntil-100) return;
+            lastAppliedTop=0;
+            list.scrollTo({top:0,behavior:'smooth'});
+            position=0;
+            pauseUntil=performance.now()+1800;
+          },2000);
+        } else {
+          const nextTop=Math.floor(position);
+          if (nextTop!==Math.round(list.scrollTop)) {
+            lastAppliedTop=nextTop;
+            list.scrollTop=nextTop;
+          }
+        }
+      } else {
+        position=list.scrollTop;
+        lastAppliedTop=Math.round(list.scrollTop);
+      }
+      frame=requestAnimationFrame(step);
+    };
+    frame=requestAnimationFrame(step);
+    scrollCleanup=()=>{
+      if (frame) cancelAnimationFrame(frame);
+      controller.abort();
+    };
+  }
 
   function clearFieldError() {
     const form = root()?.querySelector('#guestbook-form');
@@ -218,13 +291,13 @@ globalThis.siteGuestbook = (() => {
 
   async function submitPublic() {
     if (publicState.submitting || !publicState.loaded) return;
-    const name=publicState.name.trim();
+    const name=publicState.name.trim() || 'Anonymous';
     const message=publicState.message.trim();
-    if (!name || !message) {
-      publicState.submissionStatus='Enter a name and a message.';
+    if (!message) {
+      publicState.submissionStatus='Enter a message.';
       renderPublic();
       const form=root()?.querySelector('#guestbook-form');
-      if (form) showFieldError(!name ? form.elements.name : form.elements.message);
+      if (form) showFieldError(form.elements.message);
       return;
     }
     clearFieldError();
@@ -235,7 +308,7 @@ globalThis.siteGuestbook = (() => {
       await cloud.guestbook.submit(name,message);
       publicState.name='';
       publicState.message='';
-      const form=root()?.querySelector('form');
+      const form=root()?.querySelector('#guestbook-form');
       if (form) form.reset();
       publicState.submissionStatus='Thank you. Your message was received and is awaiting review.';
       triggerSendAnimation();
@@ -250,27 +323,34 @@ globalThis.siteGuestbook = (() => {
   }
 
   function mountPublic(section,refreshOnMount=false) {
-    section.innerHTML=`
-      <span class="eyebrow">A NOTE FROM YOU</span>
-      <h2 id="guestbook-title">Guestbook</h2>
-      <p class="guestbook-intro">A quiet space to share a thought, a memory, or simply say hello.</p>
-      <div class="guestbook-layout">
-        <form id="guestbook-form" novalidate>
-          <label>Name<input name="name" maxlength="40" required autocomplete="nickname"></label>
+    const formMarkup=`<form id="guestbook-form" novalidate>
+          <label>Name (optional)<input name="name" maxlength="40" autocomplete="nickname"></label>
           <label>Message<textarea name="message" maxlength="500" required></textarea></label>
           <p class="guestbook-hint">Messages are public after review. A salted network-address hash is used for spam limits.</p>
           <button class="button button-dark guestbook-send" type="submit"><span class="guestbook-send-plane" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M17.5 2.5 9 11M17.5 2.5l-5 15-3.5-6.5L2.5 7.5l15-5Z"/></svg></span><span class="guestbook-send-swap"><span>Send message</span><span aria-hidden="true">Sent</span></span></button>
           <p class="guestbook-status" data-guestbook-submit-status role="status"></p>
-        </form>
-        <div>
-          <span class="eyebrow">MESSAGES</span>
+        </form>`;
+    const listMarkup=`<span class="eyebrow">GUESTBOOK MESSAGES</span>
           <p class="guestbook-status" data-guestbook-list-status role="status"></p>
           <ol class="guestbook-list" data-guestbook-list></ol>
           <button class="button button-outline" type="button" data-guestbook-more hidden>Load more messages</button>
-          <button class="button button-outline" type="button" data-guestbook-retry hidden>Retry</button>
-        </div>
-      </div>`;
-    const form=section.querySelector('form');
+          <button class="button button-outline" type="button" data-guestbook-retry hidden>Retry</button>`;
+    const formHost=section.querySelector('[data-guestbook-form-host]');
+    const listHost=section.querySelector('[data-guestbook-list-host]');
+    if (formHost && listHost) {
+      formHost.innerHTML=formMarkup;
+      listHost.innerHTML=listMarkup;
+    } else {
+      section.innerHTML=`
+        <span class="eyebrow">A NOTE FROM YOU</span>
+        <h2 id="guestbook-title">Guestbook</h2>
+        <p class="guestbook-intro">A quiet space to share a thought, a memory, or simply say hello.</p>
+        <div class="guestbook-layout">
+          ${formMarkup}
+          <div>${listMarkup}</div>
+        </div>`;
+    }
+    const form=section.querySelector('#guestbook-form');
     form.elements.name.value=publicState.name;
     form.elements.message.value=publicState.message;
     form.addEventListener('input',()=>{
@@ -284,6 +364,7 @@ globalThis.siteGuestbook = (() => {
       if (publicState.refreshFailed) refreshPublic();
       else loadPublic(!publicState.loaded);
     });
+    mountAutoScroll(section.querySelector('[data-guestbook-list]'));
     siteI18n.apply(section);
     renderPublic();
     if (!publicState.started || !publicState.loaded) {

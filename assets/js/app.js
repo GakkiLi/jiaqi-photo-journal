@@ -1126,14 +1126,13 @@ function render(refreshGuestbook=false) {
     renderGrid();
   } else if (current.isAbout) {
     $('#main').innerHTML = `<div class="page-shell"><div class="page-heading"><div><span class="eyebrow">BEHIND THE LENS</span><h1>Beyond the frame</h1></div></div><section class="about-layout"><div class="about-image"><img src="Leica_Photo/optimized/L1000209.jpg-display.jpg" data-fallback-src="${imageURL('L1000209.jpg')}" alt="Black-and-white photograph of a bird on a wire against the sky"><span>STAY CURIOUS. KEEP WANDERING.</span></div><div class="about-copy"><span class="eyebrow">${escapeHTML(profile.english)} / PHOTO JOURNAL</span><h2>${escapeHTML(profile.name)}</h2><p>${escapeHTML(profile.bio)}</p><div class="about-info"><span>${icon('map-pin')}${escapeHTML(profile.location)}</span>${profile.email ? `<a href="mailto:${escapeHTML(profile.email)}">${icon('mail')}Get in touch</a>` : ''}</div><div class="about-stats"><div><strong>${String(allPhotos().length).padStart(2,'0')}</strong><span>Photographs</span></div><div><strong>04</strong><span>Perspectives</span></div><div><strong>${new Set(allPhotos().flatMap(photo => photo.tags)).size}</strong><span>Tags</span></div></div></div></section>${camerasSectionMarkup()}</div>`;
-    $('#main .page-shell').insertAdjacentHTML('beforeend', '<section class="contact-section" id="contact" tabindex="-1" aria-labelledby="contact-heading"></section>');
-    $('#main .page-shell').insertAdjacentHTML('beforeend','<section class="guestbook-section" id="guestbook" aria-labelledby="guestbook-title"></section>');
+    $('#main .page-shell').insertAdjacentHTML('beforeend', `<section class="contact-section connect-section" id="contact" tabindex="-1" aria-labelledby="contact-heading"><span class="eyebrow">LET'S CONNECT</span><h2 id="contact-heading">Get in touch</h2><p>Leave a public note in the guestbook, or send a private inquiry for prints, collaborations, and licensing.</p><div id="guestbook" class="connect-layout guestbook-section"><div class="connect-form-col"><div class="connect-tabs" role="tablist" aria-label="Message type"><button type="button" class="connect-tab" role="tab" data-connect-mode="private" aria-selected="true" aria-controls="contact-form-panel">Private inquiry</button><button type="button" class="connect-tab" role="tab" data-connect-mode="guestbook" aria-selected="false" aria-controls="guestbook-form-panel">Public guestbook</button></div><div id="contact-form-panel" role="tabpanel"></div><div id="guestbook-form-panel" role="tabpanel" data-guestbook-form-host hidden></div></div><div class="connect-messages-col" data-guestbook-list-host></div></div></section>`);
   } else {
     const header = `<div class="page-heading"><div><span class="eyebrow">${current.category === 'all' ? 'THE VISUAL ARCHIVE' : 'A DIFFERENT PERSPECTIVE'}</span><h1>${current.tag ? 'Moments tagged ' + escapeHTML(current.tag) : current.category === 'all' ? 'The collected moments' : categoryName(current.category)}</h1><p>${({nature:'Open skies, quiet waters, and the world beyond the city.',street:'Human moments within the rhythms of the city.',life:'Small observations from everyday life.',architecture:'Finding order between light, lines, and space.'})[current.category] || 'A conversation with the world, one frame at a time.'}</p></div></div>`;
     $('#main').innerHTML = `<div class="page-shell">${header}<section aria-label="Photographs">${galleryTools()}${current.isCollection?collectionViewTools():''}<div class="photo-grid" id="photo-grid"></div><p class="collection-summary" id="collection-summary"></p></section></div>`;
     renderGrid();
   }
-  if ($('#contact') && globalThis.siteContact) siteContact.mountPublic($('#contact'));
+  if ($('#contact-form-panel') && globalThis.siteContact) siteContact.mountPublic($('#contact-form-panel'));
   globalThis.sitePWA?.mount(document);
   icons();
   siteI18n.apply(document);
@@ -1406,6 +1405,18 @@ function openCopyrightDialog() {
   if (!dialog.open) dialog.showModal();
 }
 document.addEventListener('click', async event => {
+  const connectMode = event.target.closest('[data-connect-mode]');
+  if (connectMode) {
+    const mode = connectMode.dataset.connectMode;
+    document.querySelectorAll('[data-connect-mode]').forEach(button => {
+      button.setAttribute('aria-selected', String(button.dataset.connectMode === mode));
+    });
+    const privatePanel = $('#contact-form-panel');
+    const guestbookPanel = $('#guestbook-form-panel');
+    if (privatePanel) privatePanel.hidden = mode !== 'private';
+    if (guestbookPanel) guestbookPanel.hidden = mode !== 'guestbook';
+    return;
+  }
   const copyrightNotice = event.target.closest('[data-copyright-notice]');
   if (copyrightNotice) {
     openCopyrightDialog();

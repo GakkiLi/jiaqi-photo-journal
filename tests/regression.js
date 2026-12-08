@@ -3809,7 +3809,8 @@
       form.elements.message.value='Draft message';
       form.elements.message.dispatchEvent(new view.Event('input',{bubbles:true}));
       view.siteI18n.set('zh');
-      await waitFor(()=>document.querySelector('#guestbook-title')?.textContent==='留言板','guestbook translation');
+      await waitFor(()=>document.querySelector('[data-connect-mode="guestbook"]')?.textContent==='公开留言','guestbook translation');
+      document.querySelector('[data-connect-mode="guestbook"]').click();
       assert(document.querySelector('#guestbook-form').elements.name.value==='Draft visitor' &&
         document.querySelector('#guestbook-form').elements.message.value==='Draft message','Language switching erased the draft.');
       assert(document.querySelector('[data-guestbook-list] .guestbook-entry p').textContent==='Home',
@@ -3841,6 +3842,12 @@
         !document.querySelector('[data-guestbook-list]').textContent.includes('<Visitor>'),
         'Submission was not kept private for review.');
       assert(!document.querySelector('[data-guestbook-list] script'),'Guestbook interpreted visitor text as HTML.');
+      form=document.querySelector('#guestbook-form');
+      form.elements.name.value='   ';
+      form.elements.message.value='Anonymous hello';
+      form.elements.message.dispatchEvent(new view.Event('input',{bubbles:true}));
+      form.requestSubmit();
+      await waitFor(()=>!document.querySelector('#guestbook-form button').disabled && state.guestbookEntries.some(entry=>entry.display_name==='Anonymous' && entry.message==='Anonymous hello'),'anonymous guestbook submission');
       state.guestbookSubmitFailure=true;
       form=document.querySelector('#guestbook-form');
       form.elements.name.value='Retry visitor';
@@ -3849,7 +3856,7 @@
       form.requestSubmit();
       await waitFor(()=>document.querySelector('[data-guestbook-submit-status]').textContent.includes('may have been received'),'uncertain submission');
       assert(document.querySelector('#guestbook-form').elements.message.value==='Please retain this text' &&
-        state.guestbookEntries.filter(entry=>!entry.published).length===3,
+        state.guestbookEntries.filter(entry=>!entry.published).length===4,
         'A failed submission erased the draft or created another message.');
     })],
     ['Guestbook refreshes on returning to About without losing the draft or loaded pages',()=>fixture({guestbook:true},async({view,document,state})=>{

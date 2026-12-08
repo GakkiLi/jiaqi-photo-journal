@@ -61,12 +61,59 @@ globalThis.siteContact = (() => {
     if (status) status.textContent = translate(publicState.status);
   }
 
+  let sentTimer = 0;
+
+  function clearFieldError() {
+    const form = root()?.querySelector('#contact-form');
+    if (!form) return;
+    form.querySelectorAll('.guestbook-field-error').forEach(node => node.remove());
+    form.querySelectorAll('[aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
+  }
+
+  function showFieldError(field, message) {
+    clearFieldError();
+    if (!field) return;
+    field.setAttribute('aria-invalid', 'true');
+    const tip = document.createElement('div');
+    tip.className = 'guestbook-field-error';
+    tip.setAttribute('role', 'alert');
+    const badge = document.createElement('span');
+    badge.className = 'guestbook-field-error-icon';
+    badge.setAttribute('aria-hidden', 'true');
+    badge.textContent = '!';
+    const text = document.createElement('span');
+    text.textContent = translate(message);
+    tip.append(badge, text);
+    field.closest('label')?.append(tip);
+    field.focus();
+  }
+
+  function triggerSendAnimation() {
+    const button = root()?.querySelector('.guestbook-send');
+    const plane = button?.querySelector('.guestbook-send-plane');
+    if (!button || !plane) return;
+    clearTimeout(sentTimer);
+    button.dataset.done = '';
+    const motion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches && typeof plane.animate === 'function';
+    if (motion) {
+      plane.animate([
+        { transform: 'none', opacity: 1 },
+        { transform: 'translate(-4px, 3px) rotate(8deg)', opacity: 1, offset: 0.2 },
+        { transform: 'translate(70px, -46px) rotate(-14deg) scale(.5)', opacity: 0 }
+      ], { duration: 560, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'forwards' });
+    }
+    sentTimer = setTimeout(() => {
+      if (!button.isConnected) return;
+      delete button.dataset.done;
+      if (motion) {
+        plane.getAnimations().forEach(animation => animation.cancel());
+      }
+    }, 1800);
+  }
+
   function mountPublic(section) {
     if (!section) return;
-    section.innerHTML = `<span class="eyebrow">LET'S CONNECT</span>
-      <h2 id="contact-heading">Get in touch</h2>
-      <p>For collaborations, prints, licensing, or simply to say hello — leave your contact details below and I will get back to you.</p>
-      <form id="contact-form" class="contact-form" novalidate>
+    section.innerHTML = `<form id="contact-form" class="contact-form" novalidate>
         <div class="contact-form-row">
           <label>Name<input name="name" maxlength="60" autocomplete="name" required></label>
           <label>Email<input name="email" type="email" maxlength="120" autocomplete="email" required></label>
@@ -75,7 +122,7 @@ globalThis.siteContact = (() => {
         <label>Message<textarea name="message" rows="4" maxlength="1500" required></textarea></label>
         <p class="contact-privacy">Sent privately to the photographer. A salted network-address hash is used for spam limits.</p>
         <div class="contact-form-actions">
-          <button type="submit" class="button button-dark">${icon('mail')}<span>Send inquiry</span></button>
+          <button type="submit" class="button button-dark guestbook-send"><span class="guestbook-send-plane" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M17.5 2.5 9 11M17.5 2.5l-5 15-3.5-6.5L2.5 7.5l15-5Z"/></svg></span><span class="guestbook-send-swap"><span>Send inquiry</span><span aria-hidden="true">Sent</span></span></button>
           <p class="contact-form-status" data-contact-status role="status" aria-live="polite"></p>
         </div>
       </form>`;
@@ -89,6 +136,7 @@ globalThis.siteContact = (() => {
       if (event.target.name === 'email') publicState.email = event.target.value;
       if (event.target.name === 'subject') publicState.subject = event.target.value;
       if (event.target.name === 'message') publicState.message = event.target.value;
+      clearFieldError();
     });
     form.addEventListener('submit', async event => {
       event.preventDefault();
@@ -100,27 +148,28 @@ globalThis.siteContact = (() => {
       if (!name || name.length > 60 || /[\x00-\x1f\x7f]/.test(name)) {
         publicState.status = 'Name must contain 1 to 60 characters and no control characters.';
         renderPublic();
-        form.elements.name.focus();
+        showFieldError(form.elements.name, !name ? 'Please fill out this field.' : publicState.status);
         return;
       }
       if (!email || email.length > 120 || !emailPattern.test(email)) {
         publicState.status = 'Please enter a valid email address.';
         renderPublic();
-        form.elements.email.focus();
+        showFieldError(form.elements.email, !email ? 'Please fill out this field.' : publicState.status);
         return;
       }
       if (subject.length > 100 || /[\x00-\x1f\x7f]/.test(subject)) {
         publicState.status = 'Subject must be 100 characters or fewer.';
         renderPublic();
-        form.elements.subject.focus();
+        showFieldError(form.elements.subject, publicState.status);
         return;
       }
       if (!message || message.length > 1500) {
         publicState.status = 'Message must contain 1 to 1500 characters.';
         renderPublic();
-        form.elements.message.focus();
+        showFieldError(form.elements.message, !message ? 'Please fill out this field.' : publicState.status);
         return;
       }
+      clearFieldError();
       publicState.submitting = true;
       publicState.status = 'Sending inquiry…';
       renderPublic();
@@ -132,6 +181,7 @@ globalThis.siteContact = (() => {
         publicState.message = '';
         if (form.isConnected) form.reset();
         publicState.status = 'Message received. Thank you — I will reply to your email soon.';
+        triggerSendAnimation();
       } catch (error) {
         console.error('Contact inquiry could not be submitted:', error);
         const text = String(error?.message || '');
