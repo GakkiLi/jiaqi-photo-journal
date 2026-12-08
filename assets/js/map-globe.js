@@ -732,6 +732,20 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     redraw:draw,
     resize,
     setFocus,
+    renderFrame(deltaMs=0) {
+      if (deltaMs>0) {
+        if (!simulationEpoch) simulationEpoch=Date.now();
+        simulationElapsed+=deltaMs;
+        const date=new Date(simulationEpoch+simulationElapsed*animationTimeScale);
+        globe.rotation.y+=deltaMs*idleSpinRadiansPerMs;
+        if (focus==='moon') lunarIdleElapsed+=deltaMs;
+        const moonDate=new Date(simulationEpoch+simulationElapsed*animationTimeScale*moonTimeScale);
+        updateCelestialPositions(date,moonDate,true);
+        updateComet(simulationElapsed);
+      }
+      draw();
+      return canvas;
+    },
     dispose() {
       clearTimeout(suppressClickTimer);
       clearTimeout(idleTimer);

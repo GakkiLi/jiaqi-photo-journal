@@ -305,6 +305,7 @@
     }
     return new Map(arranged.map(point=>[point.point,{x:point.x,y:point.y}]));
   }
+  let activeGlobeController=null;
   const isGlobeMode=()=>new URLSearchParams(location.hash.split('?')[1] || '').get('globe')!=='0';
   function installMapModeToggle(svg) {
     const mapWrap=svg.parentElement;
@@ -328,6 +329,23 @@
     button.setAttribute('aria-label',label);
     button.title=label;
     button.innerHTML=`<i data-lucide="${globeMode?'map':'orbit'}" aria-hidden="true"></i>`;
+    let vfButton=mapWrap.querySelector('[data-map-viewfinder-toggle]');
+    if (!vfButton) {
+      vfButton=document.createElement('button');
+      vfButton.type='button';
+      vfButton.className='map-viewfinder-toggle';
+      vfButton.dataset.mapViewfinderToggle='';
+      vfButton.setAttribute('aria-label','Open Leica M9 viewfinder');
+      vfButton.title='Open Leica M9 viewfinder';
+      vfButton.innerHTML='<i data-lucide="camera" aria-hidden="true"></i>';
+      vfButton.addEventListener('click',async()=>{
+        if (!activeGlobeController) return;
+        const {openM9Viewfinder}=await import(new URL('assets/js/map-viewfinder.js?v=m9-preview-9',document.baseURI));
+        openM9Viewfinder({controller:activeGlobeController});
+      });
+      button.after(vfButton);
+    }
+    vfButton.hidden=!globeMode;
     globalThis.lucide?.createIcons();
   }
   async function renderGlobe(svg,empty,locations,locationHref,land,currentRender,onMoonPlace) {
@@ -423,7 +441,7 @@
     }
     flatCanvas.hidden=true;
     globeCanvas.hidden=false;
-    const {mountGlobe,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js?v=moon-rim-4',document.baseURI));
+    const {mountGlobe,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js?v=m9-preview-1',document.baseURI));
     const moonAlbedo=await loadMoonAlbedo();
     if (currentRender!==renderId || !svg.isConnected) return;
     const controls=mapWrap.querySelector('.map-controls');
@@ -492,7 +510,9 @@
     moonCreditLink.textContent='NASA / LRO';
     moonCredit.append(' · ',moonCreditLink);
     mapWrap.parentElement.querySelector('.map-credit').append(moonCredit);
+    activeGlobeController=controller;
     activeGlobeCleanup=()=>{
+      if (activeGlobeController===controller) activeGlobeController=null;
       controller.dispose();
       moonCredit.remove();
     };
