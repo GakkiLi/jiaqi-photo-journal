@@ -36,10 +36,11 @@
 :root .m9-rangefinder::before{left:50%;top:10px;bottom:10px;width:1px}
 :root .m9-rangefinder::after{top:50%;left:14px;right:14px;height:1px}
 
-:root .m9-led-bar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;padding:5px 12px;border-radius:4px;background:rgba(0,0,0,.58);color:#ff3b30;text-shadow:0 0 8px rgba(255,59,48,.75)}
-:root .m9-meter{display:inline-flex;align-items:center;gap:10px;font-size:12px;line-height:1}
-:root .m9-meter span{opacity:.14;transition:opacity .15s}
-:root .m9-meter span.is-lit{opacity:1}
+:root .m9-led-bar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;padding:6px 12px;border-radius:4px;background:rgba(0,0,0,.58);color:#ff3b30}
+:root .m9-meter{display:inline-flex;align-items:center;gap:10px;line-height:0}
+:root .m9-meter span{display:inline-flex;opacity:.14;transition:opacity .15s,filter .15s}
+:root .m9-meter span.is-lit{opacity:1;filter:drop-shadow(0 0 5px rgba(255,59,48,.85))}
+:root .m9-meter svg{width:10px;height:10px;fill:currentColor;display:block}
 
 :root .m9-shutter-curtain{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .08s linear;z-index:5}
 :root .m9-shutter-curtain.is-closed{opacity:1}
@@ -53,7 +54,9 @@
 :root .m9-result-exif{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;color:#d6d6d6;letter-spacing:.05em}
 :root .m9-result-tags{font-size:11px;color:#999}
 :root .m9-result-actions{display:flex;align-items:center;gap:8px}
-:root .m9-btn{min-height:36px;padding:0 14px;border-radius:999px;border:1px solid #444;background:transparent;color:#eee;font-size:11px;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+:root .m9-btn{min-height:36px;padding:0 14px;border-radius:999px;border:1px solid #444;background:transparent;color:#eee;font-size:11px;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+:root .m9-icon-btn{width:38px;height:38px;min-height:38px;padding:0}
+:root .m9-icon-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 :root .m9-btn:hover{border-color:#999;background:#1e1e1e}
 :root .m9-btn-primary{background:#f0f0ed;color:#111;border-color:#f0f0ed;font-weight:500}
 :root .m9-btn-primary:hover{background:#fff;border-color:#fff}

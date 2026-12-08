@@ -340,7 +340,7 @@
       vfButton.innerHTML='<i data-lucide="camera" aria-hidden="true"></i>';
       vfButton.addEventListener('click',async()=>{
         if (!activeGlobeController) return;
-        const {openM9Viewfinder}=await import(new URL('assets/js/map-viewfinder.js?v=m9-preview-9',document.baseURI));
+        const {openM9Viewfinder}=await import(new URL('assets/js/map-viewfinder.js?v=m9-3x-5',document.baseURI));
         openM9Viewfinder({controller:activeGlobeController});
       });
       button.after(vfButton);

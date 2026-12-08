@@ -9,7 +9,7 @@ export function openM9Viewfinder({ controller }) {
     { label: '250', led: '1/250', seconds: 1 / 250, frames: 1, simMs: 65 },
     { label: '125', led: '1/125', seconds: 1 / 125, frames: 2, simMs: 110 },
     { label: '60', led: '1/60', seconds: 1 / 60, frames: 3, simMs: 220 },
-    { label: '⚡', led: '1/50⚡', seconds: 1 / 50, frames: 3, simMs: 260, amber: true, flash: true },
+    { label: '⚡', led: '1/50', seconds: 1 / 50, frames: 3, simMs: 260, amber: true, flash: true },
     { label: '30', led: '1/30', seconds: 1 / 30, frames: 5, simMs: 420 },
     { label: '15', led: '1/15', seconds: 1 / 15, frames: 7, simMs: 720 },
     { label: '8', led: '1/8', seconds: 1 / 8, frames: 11, simMs: 1200 },
@@ -32,6 +32,8 @@ export function openM9Viewfinder({ controller }) {
   let rafId = 0;
   let lastFrameTime = 0;
   let latestDataUrl = '';
+  let latestBlob = null;
+  let latestFilename = 'earth-moon.png';
   const FOCUS_MARKS = [
     { pos: 0.0, label: '0.7' },
     { pos: 0.14, label: '0.8' },
@@ -73,9 +75,9 @@ export function openM9Viewfinder({ controller }) {
         </div>
         <div class="m9-led-bar" aria-live="polite">
           <span class="m9-meter">
-            <span data-m9-meter="under" aria-label="Underexposed">▶</span>
-            <span data-m9-meter="ok" aria-label="Balanced exposure">●</span>
-            <span data-m9-meter="over" aria-label="Overexposed">◀</span>
+            <span data-m9-meter="under" aria-label="Underexposed"><svg viewBox="0 0 10 10" aria-hidden="true"><polygon points="1.5,1 9,5 1.5,9"/></svg></span>
+            <span data-m9-meter="ok" aria-label="Balanced exposure"><svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.4"/></svg></span>
+            <span data-m9-meter="over" aria-label="Overexposed"><svg viewBox="0 0 10 10" aria-hidden="true"><polygon points="8.5,1 1,5 8.5,9"/></svg></span>
           </span>
         </div>
       </div>
@@ -87,8 +89,8 @@ export function openM9Viewfinder({ controller }) {
             <span class="m9-result-exif"></span>
           </div>
           <div class="m9-result-actions">
-            <button type="button" class="m9-btn" data-m9-retake>Shoot again</button>
-            <a class="m9-btn m9-btn-primary" data-m9-download download="leica-m9-earth-moon.png">Save PNG</a>
+            <button type="button" class="m9-btn m9-icon-btn" data-m9-retake aria-label="Shoot again" title="Shoot again"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+            <button type="button" class="m9-btn m9-btn-primary m9-icon-btn" data-m9-download aria-label="Save PNG" title="Save PNG"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg></button>
           </div>
         </div>
       </div>
@@ -136,7 +138,6 @@ export function openM9Viewfinder({ controller }) {
   const resultPane = dialog.querySelector('.m9-result');
   const resultImg = dialog.querySelector('.m9-result-frame img');
   const resultExif = dialog.querySelector('.m9-result-exif');
-  const downloadLink = dialog.querySelector('[data-m9-download]');
   const shootBtn = dialog.querySelector('[data-m9-shoot]');
   const focusRing = dialog.querySelector('[data-m9-focus-ring]');
   const focusTrack = dialog.querySelector('[data-m9-focus-track]');
@@ -316,22 +317,31 @@ export function openM9Viewfinder({ controller }) {
     curtain.classList.add('is-closed');
     await new Promise(resolve => setTimeout(resolve, 90));
 
-    // Accumulate multiple motion frames into float buffer to create true motion trails
-    const width = 900;
-    const height = 600;
+    // Render 3x high-resolution output (2106x1404 image + 120px EXIF bar = 2106x1524)
+    const OUTPUT_SCALE = 3;
+    const fullW = 900 * OUTPUT_SCALE;
+    const fullH = 600 * OUTPUT_SCALE;
+    const cropX = Math.round(fullW * 0.11);
+    const cropY = Math.round(fullH * 0.11);
+    const cropW = fullW - cropX * 2;
+    const cropH = fullH - cropY * 2;
+
     const sampleCanvas = document.createElement('canvas');
-    sampleCanvas.width = width;
-    sampleCanvas.height = height;
+    sampleCanvas.width = cropW;
+    sampleCanvas.height = cropH;
     const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
-    const accum = new Float32Array(width * height);
+    const accum = new Float32Array(cropW * cropH);
     const frames = shutter.frames;
     const stepMs = frames > 1 ? shutter.simMs / (frames - 1) : 0;
 
     for (let f = 0; f < frames; f++) {
       const source = controller.renderFrame(f === 0 ? 0 : stepMs);
-      sampleCtx.clearRect(0, 0, width, height);
-      drawSourceToTarget(source, sampleCtx, width, height, 1);
-      const pixels = sampleCtx.getImageData(0, 0, width, height).data;
+      sampleCtx.clearRect(0, 0, cropW, cropH);
+      sampleCtx.save();
+      sampleCtx.translate(-cropX, -cropY);
+      drawSourceToTarget(source, sampleCtx, fullW, fullH, 1);
+      sampleCtx.restore();
+      const pixels = sampleCtx.getImageData(0, 0, cropW, cropH).data;
       // Weight slightly toward the end of exposure (second-curtain sync look)
       const weight = (0.75 + 0.5 * (f / Math.max(1, frames - 1))) / frames;
       for (let p = 0, idx = 0; p < pixels.length; p += 4, idx++) {
@@ -344,12 +354,6 @@ export function openM9Viewfinder({ controller }) {
       }
     }
 
-    // Crop to 35mm frameline area (78% center) for authentic rangefinder framing
-    const cropX = Math.round(width * 0.11);
-    const cropY = Math.round(height * 0.11);
-    const cropW = width - cropX * 2;
-    const cropH = height - cropY * 2;
-
     const outCanvas = document.createElement('canvas');
     outCanvas.width = cropW;
     outCanvas.height = cropH;
@@ -361,24 +365,20 @@ export function openM9Viewfinder({ controller }) {
     const lift = ev > 0.7 ? Math.min(210, (ev - 0.7) * 44) : 0;
     const grainStrength = iso <= 50 ? 1 : iso <= 100 ? 3 : iso <= 200 ? 5 : iso <= 400 ? 9 : iso <= 800 ? 15 : iso <= 1600 ? 24 : iso <= 3200 ? 36 : 52;
 
-    for (let y = 0; y < cropH; y++) {
-      for (let x = 0; x < cropW; x++) {
-        const srcIdx = (y + cropY) * width + (x + cropX);
-        let val = accum[srcIdx] * gain + lift;
-        if (ev < -0.6) {
-          // Underexposed shadow crush
-          val = Math.max(0, val - Math.abs(ev) * 14);
-        }
-        if (grainStrength > 0) {
-          val += (Math.random() - 0.5) * grainStrength * 2;
-        }
-        const c = Math.max(0, Math.min(255, Math.round(val)));
-        const outOffset = (y * cropW + x) * 4;
-        outData[outOffset] = c;
-        outData[outOffset + 1] = c;
-        outData[outOffset + 2] = c;
-        outData[outOffset + 3] = 255;
+    for (let idx = 0, outOffset = 0; idx < accum.length; idx++, outOffset += 4) {
+      let val = accum[idx] * gain + lift;
+      if (ev < -0.6) {
+        // Underexposed shadow crush
+        val = Math.max(0, val - Math.abs(ev) * 14);
       }
+      if (grainStrength > 0) {
+        val += (Math.random() - 0.5) * grainStrength * 2;
+      }
+      const c = Math.max(0, Math.min(255, Math.round(val)));
+      outData[outOffset] = c;
+      outData[outOffset + 1] = c;
+      outData[outOffset + 2] = c;
+      outData[outOffset + 3] = 255;
     }
     outCtx.putImageData(outImage, 0, 0);
 
@@ -389,8 +389,8 @@ export function openM9Viewfinder({ controller }) {
     outCtx.fillStyle = grad;
     outCtx.fillRect(0, 0, cropW, cropH);
 
-    // Add minimalist Leica M9 bottom stamp bar on downloaded/previewed photo
-    const stampH = 40;
+    // Add minimalist bottom stamp bar scaled to match 3x output
+    const stampH = 40 * OUTPUT_SCALE;
     const finalCanvas = document.createElement('canvas');
     finalCanvas.width = cropW;
     finalCanvas.height = cropH + stampH;
@@ -398,7 +398,7 @@ export function openM9Viewfinder({ controller }) {
     fCtx.fillStyle = '#0e0e0e';
     fCtx.fillRect(0, 0, finalCanvas.width, finalCanvas.height);
     const defocus = defocusAmount();
-    const blurPx = defocus <= 0.035 ? 0 : Math.min(14, (defocus - 0.035) * 26);
+    const blurPx = defocus <= 0.035 ? 0 : Math.min(14, (defocus - 0.035) * 26) * OUTPUT_SCALE;
     if (blurPx > 0) {
       fCtx.save();
       fCtx.beginPath();
@@ -411,17 +411,21 @@ export function openM9Viewfinder({ controller }) {
       fCtx.drawImage(outCanvas, 0, 0);
     }
     fCtx.fillStyle = '#a8a8a8';
-    fCtx.font = '500 12px ui-monospace, SFMono-Regular, Consolas, monospace';
+    fCtx.font = `500 ${12 * OUTPUT_SCALE}px ui-monospace, SFMono-Regular, Consolas, monospace`;
     const evStr = `${ev >= 0 ? '+' : ''}${ev.toFixed(1)} EV`;
     const exifLine = `35mm f/2 · ${formatShutterLed(shutter)} · ISO ${iso} · ${evStr}`;
-    fCtx.fillText(exifLine, 16, cropH + 25);
+    fCtx.fillText(exifLine, 16 * OUTPUT_SCALE, cropH + 25 * OUTPUT_SCALE);
     fCtx.textAlign = 'right';
     fCtx.fillStyle = '#6f6f6f';
-    fCtx.fillText('lijiaqi.art', cropW - 16, cropH + 25);
+    fCtx.fillText('lijiaqi.art', cropW - 16 * OUTPUT_SCALE, cropH + 25 * OUTPUT_SCALE);
 
     latestDataUrl = finalCanvas.toDataURL('image/png');
+    latestBlob = await new Promise(resolve => finalCanvas.toBlob(resolve, 'image/png'));
     resultImg.src = latestDataUrl;
-    downloadLink.href = latestDataUrl;
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    latestFilename = `earth-moon-${stamp}.png`;
     resultExif.textContent = exifLine;
 
     curtain.classList.remove('is-closed');
@@ -526,9 +530,38 @@ export function openM9Viewfinder({ controller }) {
     }
   }
 
+  async function saveCapturedPhoto() {
+    if (!latestBlob && !latestDataUrl) return;
+    const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches || navigator.standalone === true;
+    if (isCoarsePointer && latestBlob && typeof File === 'function' && typeof navigator.share === 'function') {
+      const file = new File([latestBlob], latestFilename, { type: 'image/png' });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: latestFilename });
+          return;
+        } catch (error) {
+          if (error?.name === 'AbortError') return;
+        }
+      }
+    }
+    const url = latestBlob ? URL.createObjectURL(latestBlob) : latestDataUrl;
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = latestFilename;
+    anchor.rel = 'noopener';
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    if (latestBlob) setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
   function onClick(event) {
     if (event.target === dialog || event.target.closest('[data-m9-close]')) {
       dialog.close();
+      return;
+    }
+    if (event.target.closest('[data-m9-download]')) {
+      saveCapturedPhoto();
       return;
     }
     const shutterBtn = event.target.closest('[data-m9-shutter]');
