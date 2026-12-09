@@ -302,17 +302,25 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   starGeometry.setAttribute('starPointScale',new THREE.BufferAttribute(starScales,1));
   starGeometry.setAttribute('starPointAlpha',new THREE.BufferAttribute(starAlphas,1));
   const isDarkTheme=()=>document.documentElement.dataset.theme==='dark';
+  let viewfinderMode=false;
+  const starAlphaGain={value:1};
   const starMaterial=new THREE.PointsMaterial({
     color:landColor,size:5.2,sizeAttenuation:false,map:dotTexture,alphaTest:0.06,
     transparent:true,opacity:isDarkTheme()?0.92:0.72,depthWrite:false
   });
+  const applyStarStyle=()=>{
+    starMaterial.size=viewfinderMode?6.6:5.2;
+    starMaterial.opacity=viewfinderMode?1:isDarkTheme()?0.92:0.72;
+    starAlphaGain.value=viewfinderMode?1.55:1;
+  };
   starMaterial.onBeforeCompile=shader=>{
+    shader.uniforms.uStarAlphaGain=starAlphaGain;
     shader.vertexShader=shader.vertexShader
       .replace('#include <common>','#include <common>\nattribute float starPointScale;\nattribute float starPointAlpha;\nvarying float vStarAlpha;')
       .replace('gl_PointSize = size;','gl_PointSize = size * starPointScale;\nvStarAlpha = starPointAlpha;');
     shader.fragmentShader=shader.fragmentShader
-      .replace('#include <common>','#include <common>\nvarying float vStarAlpha;')
-      .replace('vec4 diffuseColor = vec4( diffuse, opacity );','vec4 diffuseColor = vec4( diffuse, opacity * vStarAlpha );');
+      .replace('#include <common>','#include <common>\nuniform float uStarAlphaGain;\nvarying float vStarAlpha;')
+      .replace('vec4 diffuseColor = vec4( diffuse, opacity );','vec4 diffuseColor = vec4( diffuse, min(1.0, opacity * vStarAlpha * uStarAlphaGain) );');
   };
   const starfield=new THREE.Points(starGeometry,starMaterial);
   starfield.name='celestial-starfield';
@@ -645,7 +653,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     moonSurfaceMaterial.color.set(cssColor('--paper','#fafaf8'));
     cometMaterial.color.set(cssColor('--ink','#151515'));
     starMaterial.color.set(cssColor('--ink','#151515'));
-    starMaterial.opacity=isDarkTheme()?0.92:0.72;
+    applyStarStyle();
     moonLayers.forEach(layer=>layer.material.color.set(layer.mare?
       cssColor('--ink','#151515'):cssColor('--muted','#888888')));
     draw();
@@ -790,6 +798,11 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     redraw:draw,
     resize,
     setFocus,
+    setViewfinderMode(active) {
+      viewfinderMode=Boolean(active);
+      applyStarStyle();
+      draw();
+    },
     renderFrame(deltaMs=0) {
       if (deltaMs>0) {
         if (!simulationEpoch) simulationEpoch=Date.now();

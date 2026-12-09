@@ -26,8 +26,8 @@ export function openM9Viewfinder({ controller }) {
 
   let isoIndex = 6; // 400
   let shutterIndex = 4; // 60 (1/60)
-  let targetFocus = 0.68; // Sweet spot on focus ring (0..1)
-  let focusValue = 0.34; // Start slightly off-focus so visitor aligns the yellow patch
+  const targetFocus = 1.0; // Celestial objects focus at infinity (∞)
+  let focusValue = 0.66; // Start off-focus (~2m) so visitor aligns the yellow patch to ∞
   let capturing = false;
   let rafId = 0;
   let lastFrameTime = 0;
@@ -447,6 +447,7 @@ export function openM9Viewfinder({ controller }) {
   function cleanup() {
     if (rafId) cancelAnimationFrame(rafId);
     rafId = 0;
+    controller.setViewfinderMode?.(false);
     dialog.removeEventListener('click', onClick);
     dialog.removeEventListener('wheel', onWheel);
     dialog.removeEventListener('pointerdown', onPointerDown);
@@ -593,8 +594,6 @@ export function openM9Viewfinder({ controller }) {
     }
     if (event.target.closest('[data-m9-retake]')) {
       resultPane.hidden = true;
-      // Slightly shift target focus on retake for a fresh rangefinder alignment
-      targetFocus = 0.25 + Math.random() * 0.55;
       updateReadouts();
     }
   }
@@ -622,6 +621,7 @@ export function openM9Viewfinder({ controller }) {
   dialog.addEventListener('keydown', onKeydown);
   dialog.addEventListener('close', cleanup);
 
+  controller.setViewfinderMode?.(true);
   updateReadouts();
   if (!dialog.open) dialog.showModal();
   lastFrameTime = 0;

@@ -340,7 +340,7 @@
       vfButton.innerHTML='<i data-lucide="camera" aria-hidden="true"></i>';
       vfButton.addEventListener('click',async()=>{
         if (!activeGlobeController) return;
-        const {openM9Viewfinder}=await import(new URL('assets/js/map-viewfinder.js?v=m9-framelines-3',document.baseURI));
+        const {openM9Viewfinder}=await import(new URL('assets/js/map-viewfinder.js?v=m9-framelines-4',document.baseURI));
         openM9Viewfinder({controller:activeGlobeController});
       });
       button.after(vfButton);
@@ -441,7 +441,7 @@
     }
     flatCanvas.hidden=true;
     globeCanvas.hidden=false;
-    const {mountGlobe,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js?v=stars-3',document.baseURI));
+    const {mountGlobe,loadMoonAlbedo}=await import(new URL('assets/js/map-globe.js?v=stars-4',document.baseURI));
     const moonAlbedo=await loadMoonAlbedo();
     if (currentRender!==renderId || !svg.isConnected) return;
     const controls=mapWrap.querySelector('.map-controls');
