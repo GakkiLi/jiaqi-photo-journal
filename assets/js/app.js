@@ -1208,6 +1208,52 @@ function camerasSectionMarkup() {
   ];
   return `<section class="cameras-section" aria-labelledby="cameras-heading"><div class="cameras-head"><div><span class="eyebrow">THROUGH THE FINDER</span><h2 id="cameras-heading">Instruments</h2></div><p>Two formats — 3:2 rangefinders for fleeting street rhythm and a 6×6 square frame for slower contemplation.</p></div><div class="cameras-grid">${items.map(item=>`<article class="camera-card"><div class="camera-graphic">${item.art}<span class="camera-badge">${item.medium}</span></div><h3>${item.name}</h3><p>${item.desc}</p></article>`).join('')}</div></section>`;
 }
+function stickerWallMarkup() {
+  const wordmarkSrc = 'assets/branding/stickers/sticker-wordmark.png';
+  const qrSrc = 'assets/branding/stickers/sticker-qr.png';
+  // Curated layered sticker-bomb background inspired by L1000097 (x%, y%, width%, deg, type, tone)
+  const bgStickers = [
+    [-3, -8, 22, -16, 'w', 'd'],
+    [17, -10, 12, 11, 'q', 'd'],
+    [32, -6, 23, -7, 'w', 'm'],
+    [56, -12, 13, 18, 'q', 'd'],
+    [70, -8, 22, -12, 'w', 'm'],
+    [89, -4, 14, 14, 'q', 'd'],
+    [-5, 22, 13, 13, 'q', 'm'],
+    [8, 18, 21, -9, 'w', 'd'],
+    [28, 24, 12, -19, 'q', 'd'],
+    [41, 14, 22, 8, 'w', 'd'],
+    [62, 22, 13, -11, 'q', 'm'],
+    [76, 18, 23, 9, 'w', 'd'],
+    [91, 28, 13, -15, 'q', 'm'],
+    [-4, 56, 23, 12, 'w', 'm'],
+    [16, 62, 12, -14, 'q', 'd'],
+    [29, 58, 22, 7, 'w', 'd'],
+    [50, 64, 13, 16, 'q', 'm'],
+    [64, 58, 22, -10, 'w', 'd'],
+    [85, 56, 21, 14, 'w', 'm'],
+    [4, 78, 21, -11, 'w', 'd'],
+    [25, 76, 13, 19, 'q', 'm'],
+    [39, 80, 22, -6, 'w', 'm'],
+    [61, 78, 12, -17, 'q', 'd'],
+    [76, 80, 23, 8, 'w', 'd']
+  ];
+  const bgMarkup = bgStickers.map(([x, y, w, deg, type, tone]) => {
+    const isW = type === 'w';
+    return `<span class="sticker-bg sticker-bg-${tone}${isW ? ' is-wide' : ' is-tall'}" style="left:${x}%;top:${y}%;width:${w}%;transform:rotate(${deg}deg)"><img src="${isW ? wordmarkSrc : qrSrc}" width="${isW ? 1200 : 720}" height="${isW ? 800 : 1440}" decoding="async" alt=""></span>`;
+  }).join('');
+  return `<div class="sticker-wall" role="img" aria-label="Layered monochrome sticker wall featuring the horizontal wordmark sticker and vertical QR code sticker on top">
+    <div class="sticker-wall-bg" aria-hidden="true">${bgMarkup}</div>
+    <div class="sticker-wall-heroes">
+      <div class="sticker-hero sticker-hero-wide">
+        <img src="${wordmarkSrc}" width="1200" height="800" decoding="async" alt="Horizontal black-and-white sticker featuring Jiaqi LI portrait and lijiaqi.art">
+      </div>
+      <div class="sticker-hero sticker-hero-tall">
+        <img src="${qrSrc}" width="720" height="1440" decoding="async" alt="Vertical black-and-white QR code sticker linking to lijiaqi.art">
+      </div>
+    </div>
+  </div>`;
+}
 function localizeMoonAlbum() {
   const dialog=$('#moon-album');
   if (!dialog.open) return;
@@ -1429,6 +1475,38 @@ function openCopyrightDialog() {
   renderCopyrightDialog();
   if (!dialog.open) dialog.showModal();
 }
+function renderStickerDialog() {
+  const dialog = $('#sticker-dialog');
+  if (!dialog) return;
+  const wordmarkSrc = 'assets/branding/stickers/sticker-wordmark.png';
+  const qrSrc = 'assets/branding/stickers/sticker-qr.png';
+  const downloadSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>';
+  dialog.innerHTML = `<div class="copyright-dialog-head">
+      <div>
+        <span class="eyebrow">SHARE · LIJIAQI.ART</span>
+        <h2 id="sticker-dialog-title">Stickers &amp; QR</h2>
+      </div>
+      <button type="button" class="icon-button close-dialog" aria-label="Close sticker card" title="Close sticker card">${icon('x')}</button>
+    </div>
+    <div class="sticker-wall-frame">
+      ${stickerWallMarkup()}
+      <div class="sticker-wall-bar">
+        <span class="sticker-wall-meta">Scan to open lijiaqi.art</span>
+        <div class="sticker-wall-actions">
+          <a class="button button-outline sticker-download" href="${wordmarkSrc}" download="jiaqi-li-sticker-wordmark.png">${downloadSvg}<span>Wordmark PNG</span></a>
+          <a class="button button-outline sticker-download" href="${qrSrc}" download="jiaqi-li-sticker-qr.png">${downloadSvg}<span>QR PNG</span></a>
+        </div>
+      </div>
+    </div>`;
+  icons();
+  siteI18n.apply(dialog);
+}
+function openStickerDialog() {
+  const dialog = $('#sticker-dialog');
+  if (!dialog) return;
+  renderStickerDialog();
+  if (!dialog.open) dialog.showModal();
+}
 document.addEventListener('click', async event => {
   const connectMode = event.target.closest('[data-connect-mode]');
   if (connectMode) {
@@ -1445,6 +1523,12 @@ document.addEventListener('click', async event => {
   const copyrightNotice = event.target.closest('[data-copyright-notice]');
   if (copyrightNotice) {
     openCopyrightDialog();
+    return;
+  }
+  if (event.target === $('#sticker-dialog')) { $('#sticker-dialog').close(); return; }
+  const stickerTrigger = event.target.closest('[data-sticker-dialog]');
+  if (stickerTrigger) {
+    openStickerDialog();
     return;
   }
   const weeklyUpdate=event.target.closest('[data-weekly-update]');
@@ -1652,6 +1736,7 @@ window.addEventListener('hashchange',() => {
   if ($('#photo-dialog').open) $('#photo-dialog').close();
   if ($('#moon-album').open) $('#moon-album').close();
   if ($('#copyright-dialog')?.open) $('#copyright-dialog').close();
+  if ($('#sticker-dialog')?.open) $('#sticker-dialog').close();
   window.scrollTo({top:0,behavior:'instant'});
   render(true);
 });
@@ -1666,6 +1751,7 @@ window.addEventListener('languagechange',()=>{
   } else render();
   localizeMoonAlbum();
   if ($('#copyright-dialog')?.open) renderCopyrightDialog();
+  if ($('#sticker-dialog')?.open) renderStickerDialog();
   if ($('#photo-dialog').open && activePhotoId) showPhoto(activePhotoId,true);
 });
 $('#year').textContent = new Date().getFullYear();
