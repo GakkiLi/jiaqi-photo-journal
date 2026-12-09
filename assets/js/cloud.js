@@ -62,7 +62,7 @@ const cloud = (() => {
         globalThis.fflate ? Promise.resolve() : loadScript('vendor/fflate-0.8.2.min.js'),
         globalThis.siteLocations ? Promise.resolve() : loadScript('assets/js/locations.js?v=country-codes-2'),
         globalThis.siteBackup ? Promise.resolve() : loadScript('assets/js/backup.js?v=backup-8'),
-        globalThis.siteChangelog ? Promise.resolve() : loadScript('assets/js/changelog.js?v=changelog-1')
+        globalThis.siteChangelog ? Promise.resolve() : loadScript('assets/js/changelog.js?v=metro-1')
       ]).catch(error => {
         adminToolsRequest = null;
         throw error;

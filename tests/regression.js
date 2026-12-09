@@ -1653,10 +1653,15 @@
       details.querySelector('summary').click();
       assert(details.open,'Clicking version history summary did not expand the panel.');
       const entries=[...details.querySelectorAll('.changelog-entry')];
-      assert(entries.length>=70 && entries[entries.length-1].querySelector('.changelog-version').textContent==='v1.0.0',
+      assert(entries.length>=70 && entries.some(item=>item.querySelector('.changelog-version')?.textContent==='v1.0.0'),
         'Version history did not list releases down to v1.0.0.');
       assert(entries.some(item=>item.querySelector('.changelog-details li')),
         'Version history did not render commit descriptions.');
+      details.querySelector('[data-changelog-filter="major-minor"]').click();
+      assert(details.querySelectorAll('.metro-spur-row').length===0 && details.querySelectorAll('.metro-station').length>=20,
+        'Main line filter did not hide patch spur stops.');
+      details.querySelector('[data-changelog-filter="all"]').click();
+      assert(details.querySelectorAll('.metro-spur-row').length>0,'All lines filter did not restore patch spur stops.');
       view.siteI18n.set('zh');
       assert(details.querySelector('.admin-changelog-title').textContent==='版本更新记录',
         'Version history heading was not localized.');
