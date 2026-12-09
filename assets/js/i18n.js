@@ -161,6 +161,7 @@
     'Reload the website before saving. This editor is out of date.': {zh:'当前编辑器版本已过期。请先保留输入内容，再重新加载网站后编辑。',fr:'Cet éditeur est obsolète. Conservez votre saisie, puis rechargez le site avant de modifier à nouveau.',ja:'エディタのバージョンが古くなっています。ページを再読み込みしてから保存してください。'},
     'Database update required: run database/migrations/supabase-edit-conflicts.sql in the Supabase SQL Editor, then refresh the list. Nothing has been saved.': {zh:'数据库需要更新：请在 Supabase SQL Editor 执行 database/migrations/supabase-edit-conflicts.sql，然后刷新列表。本次未保存任何修改。',fr:'Mise à jour requise : exécutez database/migrations/supabase-edit-conflicts.sql dans Supabase SQL Editor, puis actualisez la liste. Aucune modification enregistrée.',ja:'データベース更新が必要です。Supabase SQL Editor で database/migrations/supabase-edit-conflicts.sql を実行し、一覧を更新してください。変更は保存されていません。'},
     'Retry': {zh:'重试',fr:'Réessayer',ja:'再試行'},
+    'Back to top': {zh:'回到顶部',fr:'Haut de page',ja:'トップへ戻る'},
     'Processing photograph...': {zh:'正在处理照片……',fr:'Traitement de la photographie…',ja:'写真を処理中…'},
     'Uploading photograph...': {zh:'正在上传照片……',fr:'Envoi de la photographie…',ja:'写真をアップロード中…'},
     'Saving private draft...': {zh:'正在保存私有草稿……',fr:'Enregistrement du brouillon privé…',ja:'非公開下書きを保存中…'},

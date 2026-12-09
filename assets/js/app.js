@@ -1098,7 +1098,26 @@ else window.addEventListener('resize',()=>positionNavLeaf());
 navReducedMotion.addEventListener('change',()=>{navFlip?.cancel();positionNavLeaf();});
 window.addEventListener('languagechange',()=>requestAnimationFrame(()=>positionNavLeaf()));
 
+const backToTopButton = $('#back-to-top');
+function syncBackToTop() {
+  if (!backToTopButton) return;
+  const threshold = Math.max(480, window.innerHeight * 1.2);
+  const visible = window.scrollY > threshold;
+  backToTopButton.classList.toggle('is-visible', visible);
+  backToTopButton.tabIndex = visible ? 0 : -1;
+  backToTopButton.setAttribute('aria-hidden', String(!visible));
+}
+if (backToTopButton) {
+  window.addEventListener('scroll', syncBackToTop, {passive:true});
+  window.addEventListener('resize', syncBackToTop, {passive:true});
+  backToTopButton.addEventListener('click', ()=>{
+    window.scrollTo({top:0, behavior:navReducedMotion.matches ? 'auto' : 'smooth'});
+  });
+  syncBackToTop();
+}
+
 function render(refreshGuestbook=false) {
+  syncBackToTop();
   const current = route();
   const previousNav = mainNav.querySelector('[data-nav].active');
   document.querySelectorAll('[data-nav]').forEach(link => {
