@@ -35,7 +35,14 @@ function navigateWithTimeout(request) {
     },NAVIGATION_TIMEOUT_MS);
   });
   return Promise.race([
-    fetch(request,{cache:'no-store',signal:controller.signal}),
+    fetch(request,{cache:'no-store',signal:controller.signal}).then(async response=>{
+      if (response.status>=500) return offlineResponse();
+      if (response.headers.get('Content-Type')?.includes('text/html')) {
+        // Keep the deadline active until the complete HTML arrives, not just its headers.
+        await response.clone().blob();
+      }
+      return response;
+    }),
     timedOut
   ]).catch(()=>offlineResponse()).finally(()=>{
     clearTimeout(timeout);

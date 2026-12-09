@@ -60,7 +60,7 @@ export function openM9Viewfinder({ controller }) {
 
   const formatShutterLed = s => s.led;
   const flashSvg = '<svg class="m9-flash-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 13.5 7 9.5l2.5-2.5L4.5 2.5"/><path d="M4.5 6V2.5H8"/></svg>';
-  const hollowTriangleSvg = '<svg viewBox="0 0 14 12" aria-hidden="true"><polygon points="7,10.5 1.5,1.5 12.5,1.5" fill="none" stroke="#f0f0ec" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+  const hollowTriangleSvg = '<svg viewBox="0 0 14 12" aria-hidden="true"><polygon points="7,10.5 1.5,1.5 12.5,1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>';
 
   dialog.innerHTML = `<div class="m9-shell">
     <button type="button" class="m9-close" data-m9-close aria-label="Close">✕</button>
@@ -68,17 +68,26 @@ export function openM9Viewfinder({ controller }) {
       <canvas class="m9-live-canvas" width="900" height="600"></canvas>
       <div class="m9-overlay">
         <div class="m9-framelines">
-          <span class="m9-corner tl"></span><span class="m9-corner tr"></span>
-          <span class="m9-corner bl"></span><span class="m9-corner br"></span>
-          <span class="m9-edge-top"></span><span class="m9-edge-bottom"></span>
-          <span class="m9-edge-left"></span><span class="m9-edge-right"></span>
-        </div>
-        <div class="m9-led-bar" aria-live="polite">
-          <span class="m9-meter">
-            <span data-m9-meter="under" aria-label="Underexposed"><svg viewBox="0 0 10 10" aria-hidden="true"><polygon points="1.5,1 9,5 1.5,9"/></svg></span>
-            <span data-m9-meter="ok" aria-label="Balanced exposure"><svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.4"/></svg></span>
-            <span data-m9-meter="over" aria-label="Overexposed"><svg viewBox="0 0 10 10" aria-hidden="true"><polygon points="8.5,1 1,5 8.5,9"/></svg></span>
-          </span>
+          <svg class="m9-framelines-svg" viewBox="0 0 300 200" preserveAspectRatio="none" aria-hidden="true">
+            <!-- Leica M 35mm outer brightlines (open corners + bottom meter gap) -->
+            <line x1="30" y1="2" x2="270" y2="2"/>
+            <line x1="2" y1="22" x2="2" y2="178"/>
+            <line x1="298" y1="22" x2="298" y2="178"/>
+            <line x1="30" y1="198" x2="88" y2="198"/>
+            <line x1="212" y1="198" x2="270" y2="198"/>
+            <!-- Paired 135mm inner corner marks around rangefinder patch -->
+            <path d="M111 76V66h10"/>
+            <path d="M189 76V66h-10"/>
+            <path d="M111 124v10h10"/>
+            <path d="M189 124v10h-10"/>
+          </svg>
+          <div class="m9-led-bar" aria-live="polite">
+            <span class="m9-meter">
+              <span data-m9-meter="under" aria-label="Underexposed"><svg viewBox="0 0 10 10" aria-hidden="true"><polygon points="1.5,1 9,5 1.5,9"/></svg></span>
+              <span data-m9-meter="ok" aria-label="Balanced exposure"><svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.4"/></svg></span>
+              <span data-m9-meter="over" aria-label="Overexposed"><svg viewBox="0 0 10 10" aria-hidden="true"><polygon points="8.5,1 1,5 8.5,9"/></svg></span>
+            </span>
+          </div>
         </div>
       </div>
       <div class="m9-shutter-curtain"></div>
@@ -193,7 +202,8 @@ export function openM9Viewfinder({ controller }) {
     const sw = sourceCanvas.width;
     const sh = sourceCanvas.height;
     if (!sw || !sh) return;
-    const scale = Math.min(width / sw, height / sh);
+    // Scale slightly to fit the full Earth-Moon system comfortably inside the 35mm framelines
+    const scale = Math.min(width / sw, height / sh) * 0.82;
     const dw = sw * scale;
     const dh = sh * scale;
     const dx = (width - dw) / 2;

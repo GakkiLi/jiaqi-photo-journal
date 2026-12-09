@@ -40,22 +40,22 @@
     <link rel="icon" type="image/svg+xml" href="assets/branding/logo.svg">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <script src="assets/js/theme.js?v=visitor-time-1"></script>
+    <link id="site-font" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" media="print">
+    <script src="assets/js/theme.js?v=visitor-time-2"></script>
     <link rel="stylesheet" href="assets/css/styles.css?v=connect-unified-3">
     <link rel="stylesheet" href="assets/css/theme.css?v=contact-form-2">
     <link rel="stylesheet" href="assets/css/detail-viewer.css?v=photo-link-1">
-    <link rel="stylesheet" href="assets/css/viewfinder.css?v=m9-3x-4">
+    <link rel="stylesheet" href="assets/css/viewfinder.css?v=m9-framelines-3">
     <script src="assets/js/icons.js?v=photo-link-1" defer></script>
-    <script src="assets/js/i18n.js?v=connect-unified-2" defer></script>
+    <script src="assets/js/i18n.js?v=pwa-startup-1" defer></script>
     <script src="assets/js/weather.js?v=weather-2" defer></script>
     <script src="assets/js/pwa.js?v=admin-link-1" defer></script>
-    <script src="assets/js/map.js?v=m9-3x-5" defer></script>
-    <script src="assets/js/cloud.js?v=contact-form-1" defer></script>
+    <script src="assets/js/map.js?v=stars-3" defer></script>
+    <script src="assets/js/cloud.js?v=pwa-startup-1" defer></script>
     <script src="assets/js/analytics.js?v=analytics-3" defer></script>
     <script src="assets/js/contact.js?v=connect-unified-1" defer></script>
     <script src="assets/js/guestbook.js?v=connect-unified-3" defer></script>
-    <script src="assets/js/app.js?v=connect-unified-1" defer></script>
+    <script src="assets/js/app.js?v=pwa-startup-1" defer></script>
   </head>
   <body>
     <header class="site-header">
@@ -81,7 +81,13 @@
     </header>
     <div id="cloud-status" class="cloud-status" role="status"></div>
     <div id="pwa-network-status" class="cloud-status" role="status" hidden></div>
-    <main id="main" tabindex="-1"></main>
+    <main id="main" tabindex="-1">
+      <div class="page-shell empty-state">
+        <p role="status">Opening the photo journal…</p>
+        <p>If the page does not load, check your connection and reload.</p>
+        <a class="text-link" href="?pwa-retry=1">Retry</a>
+      </div>
+    </main>
     <footer class="site-footer"><span class="footer-copyright">© <span id="year"></span> <span class="footer-name">Jiaqi LI</span> · <button type="button" class="footer-copyright-trigger" data-copyright-notice aria-haspopup="dialog">All Images &amp; Original Text Reserved</button></span><span>SHANGHAI, CHINA</span><a href="#/about?section=contact" data-contact>About & contact <i data-lucide="arrow-up-right"></i></a></footer>
     <dialog id="moon-album" class="moon-album" aria-labelledby="moon-album-title"></dialog>
     <dialog id="photo-dialog" class="photo-dialog" aria-labelledby="photo-dialog-title"><div id="photo-detail"></div></dialog>

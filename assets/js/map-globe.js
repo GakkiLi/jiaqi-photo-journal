@@ -1,5 +1,6 @@
 // Author: Jiaqi LI
 import * as THREE from '../../vendor/three.module.min.js';
+import {CELESTIAL_STARS} from './starfield.js?v=stars-1';
 
 const width = 1100;
 const height = 540;
@@ -270,6 +271,53 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   canvas.dataset.cometVisible='false';
   canvas.dataset.cometPointCount=String(cometDotCount);
   scene.add(cometTrail);
+
+  // Real J2000 celestial starfield (pure star points, no constellation lines)
+  const starRadius=14;
+  const starPositions=new Float32Array(CELESTIAL_STARS.length*3);
+  const starScales=new Float32Array(CELESTIAL_STARS.length);
+  const starAlphas=new Float32Array(CELESTIAL_STARS.length);
+  const centerRaHours=4.45;
+  const centerDecRad=THREE.MathUtils.degToRad(3);
+  for (let index=0;index<CELESTIAL_STARS.length;index++) {
+    const [raHours,decDeg,mag]=CELESTIAL_STARS[index];
+    const raRad=(raHours-centerRaHours)*(Math.PI/12);
+    const decRad=THREE.MathUtils.degToRad(decDeg);
+    // Project onto celestial sphere centered on (centerRaHours, centerDecRad) looking toward -Z
+    const x0=-Math.cos(decRad)*Math.sin(raRad);
+    const y0=Math.sin(decRad);
+    const z0=-Math.cos(decRad)*Math.cos(raRad);
+    const y=y0*Math.cos(centerDecRad)+z0*Math.sin(centerDecRad);
+    const z=-y0*Math.sin(centerDecRad)+z0*Math.cos(centerDecRad);
+    starPositions[index*3]=x0*starRadius;
+    starPositions[index*3+1]=y*starRadius;
+    starPositions[index*3+2]=z*starRadius;
+    // Map visual magnitude (-1.5 .. 5.5) to crisp, legible dot size & opacity
+    const brightness=THREE.MathUtils.clamp((4.8-mag)/6.3,0.18,1);
+    starScales[index]=0.55+0.85*Math.pow(brightness,1.1);
+    starAlphas[index]=0.48+0.52*Math.pow(brightness,1.0);
+  }
+  const starGeometry=new THREE.BufferGeometry();
+  starGeometry.setAttribute('position',new THREE.BufferAttribute(starPositions,3));
+  starGeometry.setAttribute('starPointScale',new THREE.BufferAttribute(starScales,1));
+  starGeometry.setAttribute('starPointAlpha',new THREE.BufferAttribute(starAlphas,1));
+  const isDarkTheme=()=>document.documentElement.dataset.theme==='dark';
+  const starMaterial=new THREE.PointsMaterial({
+    color:landColor,size:5.2,sizeAttenuation:false,map:dotTexture,alphaTest:0.06,
+    transparent:true,opacity:isDarkTheme()?0.92:0.72,depthWrite:false
+  });
+  starMaterial.onBeforeCompile=shader=>{
+    shader.vertexShader=shader.vertexShader
+      .replace('#include <common>','#include <common>\nattribute float starPointScale;\nattribute float starPointAlpha;\nvarying float vStarAlpha;')
+      .replace('gl_PointSize = size;','gl_PointSize = size * starPointScale;\nvStarAlpha = starPointAlpha;');
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>','#include <common>\nvarying float vStarAlpha;')
+      .replace('vec4 diffuseColor = vec4( diffuse, opacity );','vec4 diffuseColor = vec4( diffuse, opacity * vStarAlpha );');
+  };
+  const starfield=new THREE.Points(starGeometry,starMaterial);
+  starfield.name='celestial-starfield';
+  starfield.renderOrder=-1;
+  scene.add(starfield);
   const updateMoonDots=(sunDirection,layers=moonLayers)=>{
     const normal=new THREE.Vector3();
     for (const {geometry,points} of layers) {
@@ -547,6 +595,8 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     const rotation=focus==='moon'?lunarDragAngles:globe.rotation;
     rotation.y+=deltaX*dragRadiansPerPixel;
     rotation.x=THREE.MathUtils.clamp(rotation.x+deltaY*dragRadiansPerPixel,-1.35,1.35);
+    starfield.rotation.y+=deltaX*dragRadiansPerPixel;
+    starfield.rotation.x=THREE.MathUtils.clamp(starfield.rotation.x+deltaY*dragRadiansPerPixel,-1.35,1.35);
     drag.x=event.clientX;
     drag.y=event.clientY;
     event.preventDefault();
@@ -581,7 +631,10 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
         lunarDragAngles.set(0,0,0);
         lunarIdleElapsed=0;
         scheduleSimulation();
-      } else globe.rotation.set(initialRotation.x,initialRotation.y,0);
+      } else {
+        globe.rotation.set(initialRotation.x,initialRotation.y,0);
+        starfield.rotation.set(0,0,0);
+      }
       setZoom(1);
     } else zoomBy(button.dataset.mapZoom==='in'?1.4:1/1.4);
   };
@@ -591,6 +644,8 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     landLayers.forEach(layer=>layer.material.color.set(cssColor('--ink','#151515')));
     moonSurfaceMaterial.color.set(cssColor('--paper','#fafaf8'));
     cometMaterial.color.set(cssColor('--ink','#151515'));
+    starMaterial.color.set(cssColor('--ink','#151515'));
+    starMaterial.opacity=isDarkTheme()?0.92:0.72;
     moonLayers.forEach(layer=>layer.material.color.set(layer.mare?
       cssColor('--ink','#151515'):cssColor('--muted','#888888')));
     draw();
@@ -603,6 +658,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
   let animationElapsed=0;
   let animationStart=0;
   let rotationStart=0;
+  let starRotationStart=0;
   let lunarIdleStart=0;
   let lastCelestialUpdate=0;
   let nextCometAt=0;
@@ -653,6 +709,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     simulationElapsed=animationElapsed+runElapsed;
     const date=new Date(simulationEpoch+simulationElapsed*animationTimeScale);
     globe.rotation.y=rotationStart+runElapsed*idleSpinRadiansPerMs;
+    starfield.rotation.y=starRotationStart+runElapsed*idleSpinRadiansPerMs*0.35;
     if (focus==='moon') lunarIdleElapsed=lunarIdleStart+runElapsed;
     const moonDate=new Date(simulationEpoch+simulationElapsed*animationTimeScale*moonTimeScale);
     const updateLighting=now-lastCelestialUpdate>=200;
@@ -679,6 +736,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       animationElapsed=simulationElapsed;
       animationStart=performance.now();
       rotationStart=globe.rotation.y;
+      starRotationStart=starfield.rotation.y;
       lunarIdleStart=lunarIdleElapsed;
       lastCelestialUpdate=0;
       if (!nextCometAt) nextCometAt=simulationElapsed+nextCometDelay();
@@ -738,6 +796,7 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
         simulationElapsed+=deltaMs;
         const date=new Date(simulationEpoch+simulationElapsed*animationTimeScale);
         globe.rotation.y+=deltaMs*idleSpinRadiansPerMs;
+        starfield.rotation.y+=deltaMs*idleSpinRadiansPerMs*0.35;
         if (focus==='moon') lunarIdleElapsed+=deltaMs;
         const moonDate=new Date(simulationEpoch+simulationElapsed*animationTimeScale*moonTimeScale);
         updateCelestialPositions(date,moonDate,true);
@@ -777,6 +836,8 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
       dotTexture.dispose();
       oceanGeometry.dispose();
       oceanMaterial.dispose();
+      starGeometry.dispose();
+      starMaterial.dispose();
       moonSurface.geometry.dispose();
       moonSurfaceMaterial.dispose();
       moonLayers.forEach(layer=>{

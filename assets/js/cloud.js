@@ -10,6 +10,7 @@ const cloud = (() => {
   let client;
   let user = null;
   let publicRows = [];
+  let publicPhotoStatus = 'loading';
   let adminRows = [];
   let busy = false;
   let ready = false;
@@ -425,11 +426,13 @@ const cloud = (() => {
     if (version !== loadVersion) return;
     const metadata = records=>JSON.stringify(records.map(({url,thumbnail_url,display_url,...photo})=>photo));
     const changed = metadata(publicRows)!==metadata(published);
+    const initialLoad = publicPhotoStatus!=='ready';
     publicRows = published;
+    publicPhotoStatus = 'ready';
     status(published.some(photo=>photo.image_error)?siteI18n.t('Some images are unavailable. Other photographs are still accessible.'):'',published.some(photo=>photo.image_error));
     if (!route().isAdmin) {
       const openPhoto = $('#photo-dialog').open ? activePhotoId : null;
-      refreshPublicView(changed);
+      refreshPublicView(changed || initialLoad);
       if (openPhoto && !allPhotos().some(photo => photo.id === openPhoto)) $('#photo-dialog').close();
       else if (openPhoto && changed) showPhoto(openPhoto,false,$('#photo-dialog').dataset.sequence==='carousel');
     }
@@ -458,6 +461,10 @@ const cloud = (() => {
     catch (error) {
       console.error('Cloud refresh failed:',error);
       status(siteI18n.t('Cloud photographs could not refresh. Please retry.') + ' ' + error.message,true);
+      if (publicPhotoStatus==='loading') {
+        publicPhotoStatus = 'failed';
+        if ($('#photo-grid')) renderGrid();
+      }
     }
   }
   function editor() {
@@ -1560,7 +1567,7 @@ const cloud = (() => {
     event.returnValue='';
   });
   globalThis.siteAdminTools = ensureAdminTools;
-  return {photos,renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,isAdmin,authReady,ensureAdminTools,
+  return {photos,get publicPhotoStatus() { return publicPhotoStatus; },renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,isAdmin,authReady,ensureAdminTools,
     getPhotoRating,submitPhotoRating,
     contact:{submit:contactSubmit,adminPage:contactAdminPage,manage:contactManage},
     guestbook:{projectURL,publicPage:guestbookPublicPage,submit:guestbookSubmit,adminPage:guestbookAdminPage,

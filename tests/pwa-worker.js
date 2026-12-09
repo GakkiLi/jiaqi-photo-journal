@@ -17,17 +17,17 @@ Object.defineProperty(self,'caches',{get:()=>{state.cacheAccess++;throw new Erro
 self.fetch=async(request,options)=>{
   state.requests.push({url:request.url,method:request.method,cache:options?.cache});
   if (state.offline) throw new TypeError('Fixture network unavailable');
-  if (state.stall) return new Promise((resolve,reject)=>{
-    options.signal.addEventListener('abort',()=>{
-      state.aborts++;
-      reject(new DOMException('Fixture navigation aborted','AbortError'));
-    },{once:true});
-  });
-  return new Response('network response',{headers:{'Content-Type':'text/plain'}});
+  const waitForAbort=reject=>options.signal.addEventListener('abort',()=>{
+    state.aborts++;
+    reject(new DOMException('Fixture navigation aborted','AbortError'));
+  },{once:true});
+  if (state.stall==='headers') return new Promise((_resolve,reject)=>waitForAbort(reject));
+  const body=state.stall==='body' ? new ReadableStream({start:controller=>waitForAbort(error=>controller.error(error))}) : 'network response';
+  return new Response(body,{status:state.httpStatus,headers:{'Content-Type':'text/html'}});
 };
 importScripts('../sw.js');
 self.onmessage=async event=>{
-  const {id,type,request,offline,stall}=event.data;
+  const {id,type,request,offline,stall,httpStatus}=event.data;
   try {
     if (type==='lifecycle') {
       for (const name of ['install','activate']) {
@@ -39,7 +39,8 @@ self.onmessage=async event=>{
       return;
     }
     state.offline=Boolean(offline);
-    state.stall=Boolean(stall);
+    state.stall=stall;
+    state.httpStatus=httpStatus ?? 200;
     state.requests=[];
     let response;
     handlers.get('fetch')({request,respondWith:promise=>{response=promise;}});

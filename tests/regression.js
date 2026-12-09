@@ -711,7 +711,7 @@
     documentCopy.head.prepend(base,bootstrap);
     const frame = document.createElement('iframe');
     frame.title = 'Isolated portfolio test';
-    frame.style.cssText = 'position:fixed;left:-2000px;top:0;width:1280px;height:900px;';
+    frame.style.cssText = `position:fixed;left:-2000px;top:0;width:${options.width || 1280}px;height:900px;`;
     const loaded = new Promise(resolve=>{frame.onload=resolve;});
     frame.srcdoc = '<!doctype html>' + documentCopy.documentElement.outerHTML;
     document.body.append(frame);
@@ -1022,15 +1022,18 @@
       view.location.hash=brand.getAttribute('href');
       await waitFor(()=>document.title==='About · Jiaqi LI','confirmed About navigation');
     })],
-    ['Public refresh initial load stays silent while loading in the background',()=>fixture({holdPublicRead:true},async({view,document,state})=>{
+    ['Public refresh distinguishes a pending first load from an empty gallery',()=>fixture({holdPublicRead:true},async({view,document,state})=>{
       await waitFor(()=>state.releasePublicRead,'held public refresh');
       const status=document.querySelector('#cloud-status');
       assert(status.textContent==='' && !status.hasAttribute('data-loading'),
-        'Initial public refresh displayed a loading status.');
+        'Initial public refresh displayed a global loading banner.');
+      assert(document.querySelector('#photo-grid [role="status"]')?.textContent.includes('Loading published photographs') &&
+        !document.querySelector('#clear-filters'),'Pending photos were presented as an empty gallery.');
+      state.records.forEach(photo=>{photo.published=false;});
       state.holdPublicRead=false;
       state.releasePublicRead();
-      await waitFor(()=>document.querySelector('[data-photo="test-first"]') &&
-        status.textContent==='' && !status.hasAttribute('data-loading'),'completed public refresh');
+      await waitFor(()=>document.querySelector('#clear-filters') &&
+        !document.querySelector('#photo-grid [role="status"]'),'confirmed empty gallery');
     })],
     ['Public refresh automatic triggers stay silent and update photographs',()=>fixture({capturePublicRefreshTimer:true},async({view,document,state})=>{
       await waitFor(()=>document.querySelector('[data-photo="test-first"]') &&
@@ -1495,6 +1498,7 @@
     })],
     ['Public reads recover after initial failure even when authentication fails',()=>fixture({failures:1,authFailure:true},async({view,document,state})=>{
       await waitFor(()=>document.querySelector('#cloud-status button'));
+      assert(!document.querySelector('#photo-grid [role="status"],#clear-filters'),'The initial failure still looks pending or empty.');
       document.querySelector('#cloud-status button').click();
       await waitFor(()=>document.querySelectorAll('[data-photo]').length===2);
       assert(!document.querySelector('[data-photo="test-draft"]'),'A draft was exposed.');
@@ -2102,6 +2106,15 @@
       button.click();
       assert(document.querySelector('.detail-info h2').textContent==='Second photo','Click after loading did not open the new photo.');
     })],
+    ['Home interaction on a narrow screen defers the neighboring display image until requested',()=>fixture({width:390,delayDisplay:true},async({document,state})=>{
+      await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','first mobile carousel image');
+      await waitFor(()=>document.querySelector('.slide-preview-next img')?.naturalWidth,'mobile thumbnail');
+      assert(!state.releaseDisplay,'The mobile carousel decoded the neighboring display image before it was requested.');
+      document.querySelector('.slide-controls [data-slide-step="1"]').click();
+      await waitFor(()=>state.releaseDisplay,'requested mobile display image');
+      state.releaseDisplay();
+      await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-second','second mobile carousel image');
+    })],
     ['Home interaction excludes unavailable originals from carousel viewing without hiding their cards',()=>fixture({brokenImage:true},async({document})=>{
       await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','single available carousel photo');
       document.querySelector('.slide-open').click();
@@ -2379,9 +2392,14 @@
         assert(lifecycle.skip===1 && lifecycle.claim===1 && lifecycle.cacheAccess===0,'Worker lifecycle accessed caches or failed activation.');
         const online=await request({request:{method:'GET',mode:'navigate',url:new URL('index.html',root).href}});
         assert(online.handled && online.body==='network response' && online.requests[0].cache==='no-store','Navigation is not network-only.');
-        const stalled=await request({stall:true,request:{method:'GET',mode:'navigate',url:new URL('index.html',root).href}});
+        const stalled=await request({stall:'headers',request:{method:'GET',mode:'navigate',url:new URL('index.html',root).href}});
         assert(stalled.status===503 && stalled.aborts===1 && stalled.timeoutMs===12000,'A stalled navigation did not abort and show the bounded-time fallback.');
         assert(stalled.body.includes('could not be reached'),'The navigation fallback does not explain the connection failure.');
+        const stalledBody=await request({stall:'body',request:{method:'GET',mode:'navigate',url:new URL('index.html',root).href}});
+        assert(stalledBody.status===503 && stalledBody.aborts===2 && stalledBody.body.includes('could not be reached'),
+          'The worker stopped timing out once response headers arrived.');
+        const serverError=await request({httpStatus:502,request:{method:'GET',mode:'navigate',url:new URL('index.html',root).href}});
+        assert(serverError.status===503 && serverError.body.includes('could not be reached'),'Server failure did not show the retry page.');
         const offline=await request({offline:true,request:{method:'GET',mode:'navigate',url:new URL('index.html#/admin',root).href}});
         assert(offline.status===503 && offline.headers['cache-control']==='no-store','Offline navigation is cached or pretends success.');
         assert(offline.body.includes('Jiaqi LI') && !/<script|<form|password|portfolio_photos/i.test(offline.body),'Offline page contains scripts, forms or private data.');

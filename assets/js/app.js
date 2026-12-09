@@ -49,6 +49,7 @@ let toastTimer;
 let slideIndex = 0;
 let slideRequest = 0;
 const slidePreloads = new Map();
+const compactSlideshow = matchMedia('(max-width: 700px)');
 const weeklyUpdateTimeZone = 'Asia/Shanghai';
 let weeklyUpdatePromptTimer = 0;
 let weeklyUpdateSeenThisSession = '';
@@ -86,8 +87,8 @@ function preloadSlide(url, priority = 'low') {
     throw error;
   });
   slidePreloads.set(url,{promise:pending,image,cancel});
-  // Keep room for the current display image, immediate neighbors, and lookahead previews.
-  if (slidePreloads.size > 12) {
+  const limit = compactSlideshow.matches ? 5 : 12;
+  while (slidePreloads.size > limit) {
     const oldest = slidePreloads.keys().next().value;
     slidePreloads.get(oldest).cancel();
     slidePreloads.delete(oldest);
@@ -620,7 +621,6 @@ function hydratePhotoImages(root = document) {
 globalThis.hydratePhotoImages = hydratePhotoImages;
 globalThis.retryCloudPhotoImages = retryCloudPhotoImages;
 let renderedHash = location.hash;
-let publicPhotosLoaded = false;
 function route() {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
   const params = new URLSearchParams(query);
@@ -656,7 +656,7 @@ function syncDeepLinkPhoto() {
     }
     return;
   }
-  if (publicPhotosLoaded) {
+  if (cloud.publicPhotoStatus==='ready') {
     syncPhotoHash('');
     notify(siteI18n.t('Photograph not found'));
   }
@@ -795,8 +795,14 @@ function renderGrid() {
   const shown = home && !searchText ? homeSelectedPhotos(photos) : photos;
   const grouped = route().isCollection && shown.length>0;
   const byLocation = route().view==='location';
-  $('#photo-grid').classList.toggle('photo-months',grouped);
-  $('#photo-grid').innerHTML = shown.length ? grouped?(byLocation?locationPhotos(shown):monthlyPhotos(shown)):shown.map(photoCard).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
+  const grid = $('#photo-grid');
+  grid.classList.toggle('photo-months',grouped);
+  if (cloud.publicPhotoStatus!=='ready') {
+    grid.innerHTML = cloud.publicPhotoStatus==='loading' ? '<p class="empty-state" role="status">Loading published photographs...</p>' : '';
+    siteI18n.apply(grid);
+    return;
+  }
+  grid.innerHTML = shown.length ? grouped?(byLocation?locationPhotos(shown):monthlyPhotos(shown)):shown.map(photoCard).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
   const summary = $('#collection-summary');
   if (summary) {
     const current = route();
@@ -805,7 +811,7 @@ function renderGrid() {
   }
   icons();
   siteI18n.apply($('#main'));
-  hydratePhotoImages($('#photo-grid'));
+  hydratePhotoImages(grid);
 }
 function galleryTools() {
   const current = route();
@@ -962,6 +968,12 @@ async function renderSlide(direction = 0) {
     const darkTheme = document.documentElement.dataset.theme !== 'light';
     const sideOpacity = darkTheme ? .52 : .5;
     const sideFilter = darkTheme ? 'brightness(.72)' : 'brightness(.9)';
+    const warmDisplay = neighbor=>{
+      if (compactSlideshow.matches) return;
+      preloadPhoto(neighbor,'display').catch(()=>{
+        if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
+      });
+    };
     // Place the already-decoded outgoing main image directly into the leaving side slot so it can FLIP with zero swap flicker.
     if (animate && photos.length > 1 && leavingButton && outgoingPreview) {
       leavingButton.querySelector('img').replaceWith(outgoingPreview);
@@ -976,10 +988,7 @@ async function renderSlide(direction = 0) {
         continue;
       }
       if (animate && button === leavingButton) {
-        // Warm neighbor display copy; leaving slot already displays the exact outgoing image with zero flicker.
-        preloadPhoto(neighbor,'display').catch(()=>{
-          if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
-        });
+        warmDisplay(neighbor);
         continue;
       }
       if (!animate) button.hidden = true;
@@ -999,12 +1008,9 @@ async function renderSlide(direction = 0) {
         console.warn('Adjacent photograph preview failed:',error);
         if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
       });
-      // Warm the neighbor display copy so the next click rarely waits on network/decode.
-      preloadPhoto(neighbor,'display').catch(()=>{
-        if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
-      });
+      warmDisplay(neighbor);
     }
-    if (photos.length > 2) {
+    if (!compactSlideshow.matches && photos.length > 2) {
       const lookahead = photos[(index + (dir || 1) * 2 + photos.length) % photos.length];
       preloadPhoto(lookahead,'thumb').catch(()=>{});
     }
@@ -1485,7 +1491,6 @@ function refreshGalleryTools() {
   siteI18n.apply($('#main .gallery-tools'));
 }
 function refreshPublicView(changed) {
-  publicPhotosLoaded = true;
   if (changed) {
     if ($('#search') && $('#photo-grid')) {
       refreshGalleryTools();
@@ -1497,8 +1502,9 @@ function refreshPublicView(changed) {
   }
   syncDeepLinkPhoto();
   syncWeeklyUpdate();
+  const photosById = new Map(allPhotos().map(photo=>[photo.id,photo]));
   for (const button of document.querySelectorAll('[data-photo]')) {
-    const photo = allPhotos().find(item=>item.id===button.dataset.photo);
+    const photo = photosById.get(button.dataset.photo);
     const image = button.querySelector('img');
     if (!photo || !image || photo.image_error) continue;
     if (image.dataset.cloudPhoto) continue;
@@ -1507,7 +1513,7 @@ function refreshPublicView(changed) {
     image.dataset.fallbackSrc=photoURL(photo);
   }
   const detail = $('#photo-detail img');
-  const active = allPhotos().find(photo=>photo.id===activePhotoId);
+  const active = photosById.get(activePhotoId);
   if ($('#photo-dialog').open && detail && active && !detail.dataset.cloudPhoto && detail.getAttribute('src')!==photoURL(active)) detail.src=photoURL(active);
   hydratePhotoImages(document);
 }

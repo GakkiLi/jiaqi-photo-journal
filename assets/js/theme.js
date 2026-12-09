@@ -41,6 +41,10 @@
     }
   }
   applyVisitorTimeZone();
+  window.addEventListener('load', () => {
+    const font = document.querySelector('#site-font');
+    if (font) font.media = 'all';
+  }, {once:true});
   document.addEventListener('DOMContentLoaded', () => {
     apply();
     document.querySelector('#theme-toggle').addEventListener('click', () => {

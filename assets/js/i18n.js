@@ -166,6 +166,8 @@
     'Saving private draft...': {zh:'正在保存私有草稿……',fr:'Enregistrement du brouillon privé…',ja:'非公開下書きを保存中…'},
     'Generating previews...': {zh:'正在生成预览图……',fr:'Création des aperçus…',ja:'プレビューを生成中…'},
     'Loading published photographs...': {zh:'正在加载已发布照片……',fr:'Chargement des photographies publiées…',ja:'公開中の写真を読み込み中…'},
+    'Opening the photo journal…': {zh:'正在打开摄影集……',fr:'Ouverture du journal photo…',ja:'フォトジャーナルを開いています…'},
+    'If the page does not load, check your connection and reload.': {zh:'如果页面无法加载，请检查网络后重新加载。',fr:'Si la page ne se charge pas, vérifiez votre connexion et rechargez-la.',ja:'ページが読み込めない場合は、接続を確認して再読み込みしてください。'},
     'Cloud photographs could not refresh. Please retry.': {zh:'照片刷新失败，请重试。',fr:'Impossible d’actualiser les photographies. Veuillez réessayer.',ja:'写真を更新できませんでした。もう一度お試しください。'},
     'Change language': {zh:'切换语言',fr:'Changer de langue',ja:'言語を変更'},
     'Main navigation': {zh:'主导航',fr:'Navigation principale',ja:'メインナビゲーション'},

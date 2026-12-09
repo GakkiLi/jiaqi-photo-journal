@@ -94,8 +94,9 @@ access this computer via its own localhost.
 	may persist where the browser allows it; sign in again if needed and sign out
 	on shared devices.
 - The worker forwards only same-origin GET navigations to the network with
-	`cache: no-store`, aborting and showing a fallback if the site does not respond
-	within 12 seconds. It never reads/writes Cache Storage and does not intercept
+	`cache: no-store`, aborting and showing a fallback if the HTML response does
+	not complete within 12 seconds or the server returns a 5xx error. It never
+	reads/writes Cache Storage and does not intercept
 	APIs, upload POSTs, photos, private drafts, or credentials. Ordinary browser
 	resource caching and existing Auth session persistence still behave normally.
 - Failed or timed-out navigation shows a standalone, script-free connection
@@ -123,7 +124,8 @@ network 200.
 
 - Unsaved upload/edit forms are preserved when switching languages. Leaving administration asks before discarding changes; navigation is blocked during an active operation. Reloading or closing a dirty/busy page requests the browser's native warning. This is not autosave, and browsers may suppress unload warnings, particularly on mobile.
 - After the conflict migration below, edits carry the photo's `edit_version` captured when the form opened. A transaction checks both that version and display order before saving. Another window's content changes cause rejection without clearing the input. Copy your unsaved changes before refreshing the list; automatic merge is not implemented. Ordering and preview generation do not increment the content version.
-- Public photographs load independently of administrator session initialization. A failed initial public request offers Retry; periodic refresh, returning to a visible tab, and reconnecting can retry without reloading. The loading notice floats over the page instead of shifting its content. Failed administrator-list reads do not discard successfully loaded public content. Bundled defaults are still never used as a fallback for unpublished works.
+- Public photographs load independently of administrator session initialization. The gallery shows an inline loading message until its first result instead of implying there are no photos. A failed initial public request offers Retry; periodic refresh, returning to a visible tab, and reconnecting can retry without reloading. Background refreshes stay quiet while loading, and manual retries show a floating notice. Failed administrator-list reads do not discard successfully loaded public content. Bundled defaults are still never used as a fallback for unpublished works.
+- The initial HTML includes a loading/reload message even if startup scripts fail. The optional web font does not block first paint. On narrow screens, the Home carousel loads neighboring thumbnails but does not speculatively decode neighboring display images.
 - Public refreshes request only the photo metadata used by the interface; they do not sign URLs for every stored image. Cloud image URLs are signed only when a thumbnail approaches the viewport or a larger image is opened/preloaded, and short-lived URLs are reused per object. Failed image requests show an unavailable placeholder without discarding metadata or hiding healthy works. Broken records remain editable, the carousel skips unavailable originals, and Retry requests fresh URLs. Successful metadata reads still remove newly unpublished works when image signing fails.
 - Image URL signing no longer rebuilds the public page. Work-list metadata updates preserve the search input, selection, and ongoing input-method composition. An unchanged map retains its zoom/pan state. Actual map-location changes can rebuild the map.
 - Third-party libraries and the pinned Natural Earth country geometry are served from `vendor/` with their licenses. D3 and TopoJSON load only for the public map or administrator location previews. Map geometry no longer depends on a map-data CDN. If WebGL or 3D-only assets fail, the map switches to the flat map automatically; failed local data or library requests can be retried on a subsequent visit. Deploy the entire `vendor` directory.
