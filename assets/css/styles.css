@@ -7,7 +7,7 @@
 :root .header-kanpian img{display:block;width:auto;height:44px;filter:invert(1);opacity:.92;transition:opacity .2s,transform .2s}
 :root[data-theme="light"] .header-kanpian img{filter:none;opacity:.9}
 :root .header-kanpian:hover img{opacity:1;transform:scale(1.04)}
-@media(max-width:1020px){:root .header-kanpian{display:none}}
+@media(max-width:1600px){:root .header-kanpian{display:none}}
 @media(prefers-reduced-motion:reduce){:root .header-kanpian img{transition:none}}
 :root .brand-logo{display:block;width:48px;height:48px;object-fit:contain;flex-shrink:0;filter:invert(1)}
 :root[data-theme="light"] .brand-logo{filter:none}
