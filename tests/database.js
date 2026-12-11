@@ -27,7 +27,7 @@
       const {PGlite}=await import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.3.14/dist/index.js');
       database=new PGlite();
       await database.waitReady;
-      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql','database/migrations/supabase-backup-restore.sql','database/migrations/supabase-guestbook.sql','database/migrations/supabase-analytics.sql','database/migrations/supabase-photo-ratings.sql','database/migrations/supabase-contact-inquiries.sql'].map(async filename=>{
+      const sources=await Promise.all(['database/migrations/supabase-setup.sql','database/migrations/supabase-ordering.sql','database/migrations/supabase-edit-conflicts.sql','database/migrations/supabase-upload-tags.sql','database/migrations/supabase-image-editing.sql','database/migrations/supabase-location-countries.sql','database/migrations/supabase-backup-restore.sql','database/migrations/supabase-guestbook.sql','database/migrations/supabase-analytics.sql','database/migrations/supabase-photo-ratings.sql','database/migrations/supabase-contact-inquiries.sql','database/migrations/supabase-image-upload-cap.sql'].map(async filename=>{
         const response=await fetch(new URL('../'+filename,location.href),{cache:'no-store'});
         if (!response.ok) throw new Error('Cannot read '+filename);
         return response.text();
@@ -65,7 +65,11 @@
           create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
           create table storage.objects(id uuid,name text,bucket_id text);
         `);
-        for (const source of sources) await database.exec(source);
+        for (const source of sources.slice(0,-1)) await database.exec(source);
+        await database.exec("update storage.buckets set file_size_limit=10485760 where id='portfolio-images'");
+        await database.exec(sources[sources.length-1]);
+        const bucketLimit=await database.query("select file_size_limit from storage.buckets where id='portfolio-images'");
+        assert(Number(bucketLimit.rows[0]?.file_size_limit)===20971520,'Image upload migration did not raise the bucket limit to 20 MiB.');
         await administrator();
         const check=(await rpc('check')).rows[0].result;
         assert(check.version===2 && check.country_codes===1,'Incorrect RPC version or country-code support.');

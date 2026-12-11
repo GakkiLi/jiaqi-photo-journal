@@ -25,6 +25,7 @@ support. Existing installations may need these upgrades as described in the
 - `migrations/supabase-unpublish.sql`: allow bundled works to be unpublished.
 - `migrations/supabase-locations.sql`: structured location metadata.
 - `migrations/supabase-image-variants.sql`: lightweight cloud image copies.
+- `migrations/supabase-image-upload-cap.sql`: raise the existing private image bucket limit to 20 MiB.
 - `migrations/supabase-image-editing.sql`: non-destructive image adjustments and published edit copies.
 - `migrations/supabase-location-countries.sql`: optional country/region codes for location grouping and editing.
 - `migrations/supabase-backup-restore.sql`: administrator-only backup restore with preview conflict checks.

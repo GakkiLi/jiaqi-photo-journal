@@ -105,7 +105,7 @@ create policy portfolio_admin_delete on public.portfolio_photos
   using ((select auth.uid()) = 'cf2eda19-9dac-4e1e-bd05-89e093147526'::uuid);
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('portfolio-images', 'portfolio-images', false, 10485760, array['image/jpeg'])
+values ('portfolio-images', 'portfolio-images', false, 20971520, array['image/jpeg'])
 on conflict (id) do update set
   public = false,
   file_size_limit = excluded.file_size_limit,

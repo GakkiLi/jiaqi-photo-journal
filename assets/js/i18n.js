@@ -312,7 +312,7 @@
     'Cancel': {zh:'取消',fr:'Annuler',ja:'キャンセル'},
     'Delete photograph permanently': {zh:'永久删除照片',fr:'Supprimer définitivement la photo',ja:'写真を完全に削除'},
     'Photo': {zh:'照片',fr:'Photo',ja:'写真'},
-    'One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.': {zh:'每次上传一张，最大 20 MB。图片会缩放至 2400 像素并转换为 JPEG，压缩后最大 10 MiB。不会保留 EXIF 信息。',fr:'Une photo à la fois, jusqu’à 20 Mo. Redimensionnée à 2 400 pixels et convertie en JPEG, jusqu’à 10 Mio après compression. Les données EXIF ne sont pas conservées.',ja:'1枚ずつ最大20MBまで。長辺2400pxのJPEG（圧縮後最大10MiB）に変換され、EXIFは保持されません。'},
+    'One photo at a time, up to 50 MB. Resized to 4000 pixels and converted to JPEG, up to 20 MiB after compression. EXIF is not retained.': {zh:'每次上传一张，最大 50 MB。图片会缩放至 4000 像素并转换为 JPEG，压缩后最大 20 MiB。不会保留 EXIF 信息。',fr:'Une photo à la fois, jusqu’à 50 Mo. Redimensionnée à 4 000 pixels et convertie en JPEG, jusqu’à 20 Mio après compression. Les données EXIF ne sont pas conservées.',ja:'1枚ずつ最大50MBまで。長辺4000pxのJPEG（圧縮後最大20MiB）に変換され、EXIFは保持されません。'},
     'Upload private draft': {zh:'上传为未公开草稿',fr:'Importer comme brouillon privé',ja:'非公開下書きとしてアップロード'},
     'Photographs (': {zh:'照片（',fr:'Photos (',ja:'写真 ('},
     'LOCATION ARCHIVE': {zh:'地点档案',fr:'ARCHIVES DES LIEUX',ja:'ロケーションアーカイブ'},

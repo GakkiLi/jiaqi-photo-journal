@@ -1337,7 +1337,7 @@ function drawPhotoWatermark(context, width, height) {
   context.fillText(PHOTO_WATERMARK_TEXT, width - padX, height - padY);
   context.restore();
 }
-function compressPhoto(file, {maxDimension = 2400, quality = .9, watermark = false} = {}) {
+function compressPhoto(file, {maxDimension = 4000, quality = .9, watermark = false} = {}) {
   return new Promise((resolve,reject) => {
     const image = new Image();
     const url = URL.createObjectURL(file);

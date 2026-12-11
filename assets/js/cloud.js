@@ -803,7 +803,7 @@ const cloud = (() => {
         </section>
         <p>Use Published in the editor to publish or unpublish any work. New uploads start as private drafts; unpublished bundled images are not private files. Keep original photos backed up.</p>
         <p>Import adds metadata for the 25 bundled photographs without overwriting edits. Existing image files remain on Netlify.</p>
-        <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 20 MB. Resized to 2400 pixels and converted to JPEG, up to 10 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required><small data-i18n="English title capitalization is corrected when you leave this field.">English title capitalization is corrected when you leave this field.</small></label>${tagPicker()}<label>Category<select name="category" required>${categories.filter(c=>c.id!=='all').map(c=>`<option value="${c.id}" ${c.id==='street'?'selected':''}>${c.name}</option>`).join('')}</select></label>${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
+        <form id="cloud-upload" class="admin-form"><h2>Upload a new photograph</h2><label>Photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" required></label><p>One photo at a time, up to 50 MB. Resized to 4000 pixels and converted to JPEG, up to 20 MiB after compression. EXIF is not retained.</p><label>Title<input name="title" maxlength="80" required><small data-i18n="English title capitalization is corrected when you leave this field.">English title capitalization is corrected when you leave this field.</small></label>${tagPicker()}<label>Category<select name="category" required>${categories.filter(c=>c.id!=='all').map(c=>`<option value="${c.id}" ${c.id==='street'?'selected':''}>${c.name}</option>`).join('')}</select></label>${siteLocations.markup({},adminRows)}<button class="button button-dark" type="submit">Upload private draft</button></form>
         ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(adminPhoto).join('')}</div>`;
     }
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
@@ -958,15 +958,15 @@ const cloud = (() => {
   }
   function adjustmentBlob(source,adjustments) {
     const canvas=document.createElement('canvas');
-    drawImageAdjustment(source,canvas,adjustments,2400);
+    drawImageAdjustment(source,canvas,adjustments,4000);
     return new Promise((resolve,reject)=>{
       const qualities=[.9,.82,.72];
       const encode=()=>{
         const quality=qualities.shift();
-        if (quality===undefined) { reject(new Error('Edited image exceeds the 10 MiB upload limit. Reduce the crop or use a smaller source.')); return; }
+        if (quality===undefined) { reject(new Error('Edited image exceeds the 20 MiB upload limit. Reduce the crop or use a smaller source.')); return; }
         canvas.toBlob(blob=>{
           if (!blob) {reject(new Error('Image processing failed. Please retry.'));return;}
-          if (blob.size>10*1024*1024) {encode();return;}
+          if (blob.size>20*1024*1024) {encode();return;}
           resolve(blob);
         },'image/jpeg',quality);
       };
@@ -1349,8 +1349,8 @@ const cloud = (() => {
     const check=await uploadTagsRequest();
     if (check?.version!==1) throw new Error('Upload tag support is unavailable. Nothing has been uploaded or saved.');
     const file = values.get('file');
-    if (!(file instanceof File) || !file.size || file.size>20*1024*1024 ||
-      !['image/jpeg','image/png','image/webp','image/avif'].includes(file.type)) throw new Error('Choose a supported photo up to 20 MB.');
+    if (!(file instanceof File) || !file.size || file.size>50*1024*1024 ||
+      !['image/jpeg','image/png','image/webp','image/avif'].includes(file.type)) throw new Error('Choose a supported photo up to 50 MB.');
     const title = values.get('title').trim();
     if (!title || title.length>80) throw new Error('Enter a title up to 80 characters.');
     const tags=parseTags(values.get('tags'));
@@ -1360,7 +1360,7 @@ const cloud = (() => {
     const location=siteLocations.values(values);
     report('Processing photograph...');
     const blob = await compressPhoto(file);
-    if (blob.size>10*1024*1024) throw new Error('Compressed photo exceeds 10 MiB. Choose a smaller image.');
+    if (blob.size>20*1024*1024) throw new Error('Compressed photo exceeds 20 MiB. Choose a smaller image.');
     const id = crypto.randomUUID();
     const path = id + '.jpg';
     report('Uploading photograph...');

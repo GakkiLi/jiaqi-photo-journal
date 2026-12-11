@@ -730,15 +730,18 @@
       frame.remove();
     }
   }
-  async function submitUpload(view,document,title='Upload fixture',category='street') {
+  async function submitUpload(view,document,title='Upload fixture',category='street',file=null) {
     view.location.hash='/admin';
     await waitFor(()=>document.querySelector('#cloud-upload'));
-    const canvas=document.createElement('canvas');
-    canvas.width=64;canvas.height=48;
-    canvas.getContext('2d').fillRect(0,0,64,48);
-    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg'));
+    if (!file) {
+      const canvas=document.createElement('canvas');
+      canvas.width=64;canvas.height=48;
+      canvas.getContext('2d').fillRect(0,0,64,48);
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg'));
+      file=new view.File([blob],'fixture.jpg',{type:'image/jpeg'});
+    }
     const transfer=new view.DataTransfer();
-    transfer.items.add(new view.File([blob],'fixture.jpg',{type:'image/jpeg'}));
+    transfer.items.add(file);
     document.querySelector('#cloud-upload [name="file"]').files=transfer.files;
     document.querySelector('#cloud-upload [name="title"]').value=title;
     document.querySelector('#cloud-upload [name="category"]').value=category;
@@ -1354,6 +1357,41 @@
       document.querySelector('[data-admin-action="delete"]').click();
       await waitFor(()=>!state.records.some(record=>record.id===photo.id) && state.objects.size===0);
       assert(state.operations.some(operation=>operation.type==='remove' && operation.paths.length===3),'Deletion did not clean up all image copies.');
+    })],
+    ['50 MiB source uploads retain 4000-pixel image detail',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
+      view.location.hash='/admin';
+      await waitFor(()=>document.querySelector('#cloud-upload'));
+      const label=document.querySelector('#cloud-upload');
+      assert(label.textContent.includes('50 MB') && label.textContent.includes('4000 pixels') &&
+        label.textContent.includes('20 MiB'),'Upload limits are not displayed accurately.');
+      const encoded=await new Promise(resolve=>{
+        const canvas=document.createElement('canvas');
+        canvas.width=2;canvas.height=2;
+        canvas.getContext('2d').fillRect(0,0,2,2);
+        canvas.toBlob(resolve,'image/jpeg');
+      });
+      const largeFile=new view.File([new Uint8Array(50*1024*1024)],'large-source.jpg',{type:'image/jpeg'});
+      const originalCompressor=view.compressPhoto;
+      view.compressPhoto=async()=>encoded;
+      try {
+        await submitUpload(view,document,'Large source','street',largeFile);
+        await waitFor(()=>state.records.some(record=>record.title==='Large source' && record.image_variants));
+      } finally {
+        view.compressPhoto=originalCompressor;
+      }
+      const photo=state.records.find(record=>record.title==='Large source');
+      assert(photo && state.objects.has(photo.storage_path),'A 50 MiB source file was rejected before compression.');
+      const sourceCanvas=document.createElement('canvas');
+      sourceCanvas.width=4001;sourceCanvas.height=3;
+      sourceCanvas.getContext('2d').fillRect(0,0,4001,3);
+      const sourceBlob=await new Promise(resolve=>sourceCanvas.toBlob(resolve,'image/jpeg'));
+      const compressed=await view.compressPhoto(new view.File([sourceBlob],'dimension-test.jpg',{type:'image/jpeg'}));
+      const image=new view.Image();
+      const url=view.URL.createObjectURL(compressed);
+      try {
+        await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url;});
+        assert(image.naturalWidth===4000 && image.naturalHeight===3,'Default upload compression did not retain the 4000-pixel edge.');
+      } finally { view.URL.revokeObjectURL(url); }
     })],
     ['Preview failure preserves the private original and partial previews can be retried',()=>fixture({admin:true,mutable:true,previewFailure:true},async({view,document,state})=>{
       await submitUpload(view,document,'Partial previews');
