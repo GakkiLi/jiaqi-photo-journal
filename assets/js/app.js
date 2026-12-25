@@ -234,13 +234,22 @@ function photoURL(photo, variant = 'original') {
 }
 async function preloadPhoto(photo, variant, priority = 'low') {
   let url;
+  const remote = photo.storage_path || photo.edited_storage_path;
   try {
-    url = photo.storage_path || photo.edited_storage_path ? await cloud.resolveImage(photo.id,variant) : photoURL(photo,variant);
+    url = remote ? await cloud.resolveImage(photo.id,variant) : photoURL(photo,variant);
     return await preloadSlide(url,priority);
   }
   catch (error) {
     if (priority !== 'high') throw error;
-    const fallback = photo.storage_path || photo.edited_storage_path ? await cloud.resolveImage(photo.id,'original') : photoURL(photo);
+    if (url && navigator.onLine!==false && error.name==='EncodingError') {
+      try {
+        if (remote) url = await cloud.resolveImage(photo.id,variant,url);
+        return await preloadSlide(url,priority);
+      } catch (retryError) {
+        console.warn('Photograph retry failed:',retryError);
+      }
+    }
+    const fallback = remote ? await cloud.resolveImage(photo.id,'original') : photoURL(photo);
     if (url === fallback) throw error;
     return preloadSlide(fallback,priority);
   }
@@ -673,7 +682,8 @@ function route() {
   const params = new URLSearchParams(query);
   const category = path.startsWith('/category/') ? path.split('/')[2] : 'all';
   const isCollection = path === '/works' || categories.some(item=>item.id!=='all' && path===`/category/${item.id}`);
-  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',photo:params.get('photo') || '',view:params.get('view')==='location'?'location':'months',dateOrder:params.get('order')==='oldest'?'oldest':'newest',isCollection,isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',isMap:path === '/map',valid:['/','/works','/about','/admin','/map'].includes(path) || isCollection};
+  const explicitView = params.get('view');
+  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',photo:params.get('photo') || '',explicitView,view:explicitView==='location'?'location':'months',dateOrder:params.get('order')==='oldest'?'oldest':'newest',isCollection,isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',isMap:path === '/map',valid:['/','/works','/about','/admin','/map'].includes(path) || isCollection};
 }
 function hashWithPhoto(photoId = '') {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
@@ -709,17 +719,16 @@ function syncDeepLinkPhoto() {
   }
 }
 function categoryName(id) { return categories.find(category => category.id === id)?.name || 'All Works'; }
-function worksHash({category=route().category,tag=route().tag,place=route().location,query=searchText,view=route().view,dateOrder=route().dateOrder}={}) {
+function worksHash(options={}) {
+  const current = route();
+  const {category=current.category,tag=current.tag,place=current.location,query=searchText,view=current.explicitView,dateOrder=current.dateOrder} = options;
   const path = category === 'all' ? '/works' : `/category/${category}`;
   const params = new URLSearchParams();
   if (tag) params.set('tag',tag);
   if (place) params.set('location',place);
   if (query) params.set('q',query);
-  if (view === 'location') {
-    params.set('view','location');
-  } else if (dateOrder === 'oldest') {
-    params.set('order','oldest');
-  }
+  if (view === 'location' || view === 'months') params.set('view',view);
+  if (view !== 'location' && dateOrder === 'oldest') params.set('order','oldest');
   return `#${path}${params.size ? `?${params}` : ''}`;
 }
 function tagLink(tag) { return worksHash({category:'all',tag}); }
@@ -1176,7 +1185,7 @@ function render(refreshGuestbook=false) {
   if (current.isMap) {
     const globeMode=new URLSearchParams(location.hash.split('?')[1] || '').get('globe');
     $('[data-nav="map"]').setAttribute('href',globeMode==='0'?'#/map?globe=0':globeMode==='1'?'#/map?globe=1':'#/map');
-  } else siteMap.dispose();
+  } else globalThis.siteMap?.dispose();
   if (!current.isHome) mountSlideAutoplay(null);
   $('.brand-name').innerHTML = `<span class="brand-title">${escapeHTML(profile.name)}</span><span class="brand-sub" aria-label="PHOTOGRAPHY">${[...'PHOTOGRAPHY'].map(char=>`<span aria-hidden="true">${char}</span>`).join('')}</span>`;
   $('.footer-name').textContent = profile.name;
@@ -1189,7 +1198,16 @@ function render(refreshGuestbook=false) {
   } else if (current.isMap) {
     document.title = siteI18n.t('Map · Jiaqi LI');
     $('#main').innerHTML = `<div class="page-shell map-shell"><div class="page-heading"><div><span class="eyebrow">LOCATION ARCHIVE</span><h1>Photographic places</h1><p>Explore the places behind the photographs.</p></div></div><div class="world-map-wrap"><div class="map-controls" role="group" aria-label="Map controls"><button type="button" data-map-zoom="in" aria-label="Zoom in" title="Zoom in">${icon('plus')}</button><button type="button" data-map-zoom="out" aria-label="Zoom out" title="Zoom out">${icon('minus')}</button><button type="button" data-map-zoom="reset" aria-label="Reset map" title="Reset map">${icon('scan')}</button><span id="map-zoom-level" aria-live="polite">100%</span></div><canvas id="world-map-dots" aria-hidden="true"></canvas><svg id="world-map" viewBox="0 0 1100 540" role="group" aria-label="World map with photograph locations"></svg><p id="map-empty" class="map-empty">No location data yet<span>Add a city or region to a published photograph to place it on the map.</span></p></div><nav id="map-place-list" class="map-place-list" aria-label="Map locations"></nav><p class="map-credit">Map data © Natural Earth · Geocoding © OpenStreetMap contributors</p></div>`;
-    siteMap.render($('#world-map'),$('#map-empty'),allPhotos(),worksHash,openMoonAlbum);
+    const map = $('#world-map');
+    const empty = $('#map-empty');
+    cloud.ensureMap().then(()=>{
+      if (map.isConnected) siteMap.render(map,empty,allPhotos(),worksHash,openMoonAlbum);
+    }).catch(error=>{
+      console.error('World map could not load:',error);
+      if (!map.isConnected) return;
+      empty.hidden=false;
+      empty.textContent=siteI18n.t('The world map could not be loaded. Please check your connection and try again.');
+    });
   } else if (current.isHome) {
     const weeklyPhotos=weeklyUpdatePhotos();
     $('#main').innerHTML = `<div class="portfolio-home"><section class="slideshow" aria-label="Selected photographs" aria-roledescription="carousel" tabindex="0"><div class="slide-stage"><button type="button" class="slide-open" aria-label="View photograph" title="View photograph" disabled><img id="slideshow-image" alt="" fetchpriority="high"><span class="slide-zoom-hint" aria-hidden="true">${icon('zoom-in')}</span></button></div><div class="slide-bar"><span id="slide-title"></span><div class="slide-controls"><button class="icon-button" data-slide-step="-1" aria-label="Previous slide" title="Previous slide">${icon('arrow-left')}</button><span id="slide-counter" aria-live="polite"></span><button class="icon-button" data-slide-step="1" aria-label="Next slide" title="Next slide">${icon('arrow-right')}</button></div><a href="#/works" class="text-link">Explore the collection ${icon('arrow-up-right')}</a></div></section><section class="home-selected" aria-label="Recent photographs"><div class="section-heading"><div class="home-section-title"><h2>Selected photographs</h2>${weeklyPhotos.length?`<button type="button" class="weekly-update-link" data-weekly-update aria-haspopup="dialog">${icon('calendar-days')}<span>This week</span></button>`:''}</div><a href="#/works" class="text-link">All works ${icon('arrow-up-right')}</a></div><div class="photo-grid" id="photo-grid"></div></section></div>`;
@@ -1204,19 +1222,10 @@ function render(refreshGuestbook=false) {
     $('#main').innerHTML = `<div class="page-shell">${header}<section aria-label="Photographs">${galleryTools()}${current.isCollection?collectionViewTools():''}<div class="photo-grid" id="photo-grid"></div><p class="collection-summary" id="collection-summary"></p></section></div>`;
     renderGrid();
   }
-  if ($('#contact-form-panel') && globalThis.siteContact) siteContact.mountPublic($('#contact-form-panel'));
+  if (current.isAbout) cloud.mountConnect(false,refreshGuestbook);
   globalThis.sitePWA?.mount(document);
   icons();
   siteI18n.apply(document);
-  if ($('#guestbook')) {
-    if (globalThis.siteGuestbook) siteGuestbook.mountPublic($('#guestbook'),refreshGuestbook);
-    else {
-      console.error('Guestbook script could not load.');
-      $('#guestbook').removeAttribute('aria-labelledby');
-      $('#guestbook').setAttribute('role','status');
-      $('#guestbook').textContent=siteI18n.t('Guestbook is unavailable. Please reload.');
-    }
-  }
   syncDeepLinkPhoto();
   syncWeeklyUpdate();
   if (current.isAbout && new URLSearchParams(location.hash.split('?')[1]).get('section') === 'contact') scrollToContact();
@@ -1663,9 +1672,6 @@ function refreshPublicView(changed) {
     if (image.getAttribute('src')!==source) image.src=source;
     image.dataset.fallbackSrc=photoURL(photo);
   }
-  const detail = $('#photo-detail img');
-  const active = photosById.get(activePhotoId);
-  if ($('#photo-dialog').open && detail && active && !detail.dataset.cloudPhoto && detail.getAttribute('src')!==photoURL(active)) detail.src=photoURL(active);
   hydratePhotoImages(document);
 }
 function updateSearch(event) {
@@ -1795,7 +1801,7 @@ window.addEventListener('languagechange',()=>{
   }
   if (route().isMap) {
     document.title=siteI18n.t('Map · Jiaqi LI');
-    siteMap.localize();
+    globalThis.siteMap?.localize();
   } else render();
   localizeMoonAlbum();
   if ($('#copyright-dialog')?.open) renderCopyrightDialog();
@@ -1806,6 +1812,26 @@ $('#year').textContent = new Date().getFullYear();
 document.addEventListener('error',event=>{
   const image = event.target;
   if (!(image instanceof HTMLImageElement)) return;
+  if (!image.dataset.retryAttempted && (image.dataset.cloudPhoto || image.dataset.fallbackSrc) && navigator.onLine!==false) {
+    image.dataset.retryAttempted='true';
+    const failedURL = image.src;
+    setTimeout(async()=>{
+      if (!image.isConnected || image.src!==failedURL) return;
+      try {
+        const source = image.dataset.cloudPhoto
+          ? await cloud.resolveImage(image.dataset.cloudPhoto,image.dataset.cloudVariant,failedURL)
+          : failedURL;
+        if (image.isConnected && image.src===failedURL) image.src=source;
+      } catch (error) {
+        console.warn('Photograph retry failed:',error);
+        if (image.isConnected && image.src===failedURL) usePhotoFallback(image);
+      }
+    },300);
+    return;
+  }
+  usePhotoFallback(image);
+},true);
+function usePhotoFallback(image) {
   if (image.dataset.cloudPhoto) {
     if (image.dataset.cloudFallbackAttempted) {
       cloud.imageFailure(image.dataset.cloudPhoto,new Error(`Image request failed: ${image.currentSrc || image.src}`));
@@ -1833,6 +1859,6 @@ document.addEventListener('error',event=>{
   const fallback = image.dataset.fallbackSrc;
   delete image.dataset.fallbackSrc;
   if (image.getAttribute('src') !== fallback) image.src = fallback;
-},true);
+}
 render();
 cloud.start();

@@ -19,6 +19,8 @@ const cloud = (() => {
   let newlyUploadedId = '';
   let imageEditorSource = null;
   let loadVersion = 0;
+  let lastPublicRead = -Infinity;
+  let automaticRead = null;
   let adminSnapshot = '';
   let started = false;
   let restorePreview = null;
@@ -30,6 +32,7 @@ const cloud = (() => {
   const signedImages = new Map();
   const imageSessionKey = 'jiaqi-public-previews-v1';
   const imageReuseMs = 240000;
+  const mapScript = 'assets/js/map.js?v=lunar-drag-1';
 
   function loadScript(src) {
     const url = new URL(src, document.baseURI).href;
@@ -47,6 +50,33 @@ const cloud = (() => {
     }
     return loadedScripts.get(url);
   }
+  function ensureMap() {
+    return globalThis.siteMap ? Promise.resolve() : loadScript(mapScript);
+  }
+  function mountConnect(admin,refreshGuestbook=false) {
+    const mount = (root,name,src,failure)=>{
+      if (!root) return;
+      const attach = ()=>{
+        if (!root.isConnected) return;
+        if (admin) {
+          globalThis[name].mountAdmin(root);
+          globalThis[name].setAdminBusy(busy);
+        } else globalThis[name].mountPublic(root,refreshGuestbook);
+      };
+      if (globalThis[name]) return attach();
+      loadScript(src).then(attach).catch(error=>{
+        console.error(failure,error);
+        if (!root.isConnected) return;
+        root.removeAttribute('aria-labelledby');
+        root.setAttribute('role','status');
+        root.textContent=siteI18n.t(failure);
+      });
+    };
+    mount($(admin?'#contact-admin':'#contact-form-panel'),'siteContact','assets/js/contact.js?v=connect-unified-1',
+      'Contact form is temporarily unavailable. Please try again later.');
+    mount($(admin?'#guestbook-admin':'#guestbook'),'siteGuestbook','assets/js/guestbook.js?v=connect-unified-3',
+      'Guestbook is unavailable. Please reload.');
+  }
   function hasStoredAuthSession() {
     try {
       const prefix = `sb-${new URL(projectURL).hostname.split('.')[0]}-auth-token`;
@@ -58,9 +88,10 @@ const cloud = (() => {
     return false;
   }
   function ensureAdminTools() {
-    if (globalThis.fflate && globalThis.siteLocations && globalThis.siteBackup) return Promise.resolve();
+    if (globalThis.fflate && globalThis.siteLocations && globalThis.siteBackup && globalThis.siteMap) return Promise.resolve();
     if (!adminToolsRequest) {
       adminToolsRequest = Promise.all([
+        ensureMap(),
         globalThis.fflate ? Promise.resolve() : loadScript('vendor/fflate-0.8.2.min.js'),
         globalThis.siteLocations ? Promise.resolve() : loadScript('assets/js/locations.js?v=country-codes-2'),
         globalThis.siteBackup ? Promise.resolve() : loadScript('assets/js/backup.js?v=backup-8'),
@@ -162,6 +193,7 @@ const cloud = (() => {
     if (!response.ok) {
       const error=new Error(data.message || data.error || `Cloud request failed (${response.status}).`);
       error.code=data.code;
+      error.status=response.status;
       throw error;
     }
     return data;
@@ -401,6 +433,16 @@ const cloud = (() => {
       console.warn('Could not restore the photograph session cache:',error);
     }
   }
+  async function signPublicImages(paths) {
+    const sign = ()=>publicRequest(`/storage/v1/object/sign/${bucket}`,{paths,expiresIn:300});
+    try {
+      return await sign();
+    } catch (error) {
+      if (!(error instanceof TypeError || error.status>=500) || navigator.onLine===false) throw error;
+      await new Promise(resolve=>setTimeout(resolve,300));
+      return sign();
+    }
+  }
   function scheduleImageSigning() {
     if (imageSignScheduled) return;
     imageSignScheduled = true;
@@ -418,7 +460,7 @@ const cloud = (() => {
           fail(error);
           items=data;
         } else {
-          items=(await publicRequest(`/storage/v1/object/sign/${bucket}`,{paths,expiresIn:300}))
+          items=(await signPublicImages(paths))
             .map(item=>({...item,signedUrl:item.signedURL ? projectURL+'/storage/v1'+item.signedURL : ''}));
         }
         const byPath=new Map(items.map(item=>[item.path,item]));
@@ -440,7 +482,7 @@ const cloud = (() => {
       }
     });
   }
-  async function resolveImage(id, variant = 'original') {
+  async function resolveImage(id, variant = 'original', failedURL = '') {
     if (!['original','thumb','display'].includes(variant)) throw new Error(`Unsupported image variant: ${variant}`);
     const photo = [...publicRows,...adminRows].find(row=>row.id===id);
     if (!photo) throw new Error(`Cloud photograph is unavailable: ${id}`);
@@ -448,6 +490,7 @@ const cloud = (() => {
     if (!path) throw new Error(`Cloud photograph is unavailable: ${id}`);
     const hasVariants=photo.edited_storage_path ? photo.edited_image_variants : photo.image_variants;
     const imagePath = variant==='original' || !hasVariants ? path : variantPath(path,variant);
+    if (failedURL && signedImages.get(imagePath)?.url===failedURL) signedImages.delete(imagePath);
     return resolveStoragePath(imagePath);
   }
   async function resolveOriginalImage(id) {
@@ -464,11 +507,17 @@ const cloud = (() => {
     scheduleImageSigning();
     return pending;
   }
+  // Start the public read before the remaining deferred scripts finish, but wait for app.js to render.
+  let firstRead = rows(null).then(data=>({data}),error=>({error}));
   async function refresh(includeAdmin = false) {
     const version = ++loadVersion;
     let published;
     try {
-      published = decoratePhotos(await rows(null));
+      const initial = firstRead;
+      firstRead = null;
+      const result = initial ? await initial : null;
+      if (result?.error) throw result.error;
+      published = decoratePhotos(result ? result.data : await rows(null));
     } catch (error) {
       if (version !== loadVersion) return;
       throw error;
@@ -478,6 +527,7 @@ const cloud = (() => {
     const changed = metadata(publicRows)!==metadata(published);
     const initialLoad = publicPhotoStatus!=='ready';
     publicRows = published;
+    lastPublicRead = performance.now();
     if (initialLoad) restorePublicPreviews();
     publicPhotoStatus = 'ready';
     status(published.some(photo=>photo.image_error)?siteI18n.t('Some images are unavailable. Other photographs are still accessible.'):'',published.some(photo=>photo.image_error));
@@ -502,6 +552,14 @@ const cloud = (() => {
       }
     }
   }
+  function autoRefresh() {
+    if (automaticRead) return automaticRead;
+    const pending = recover().finally(()=>{
+      if (automaticRead===pending) automaticRead=null;
+    });
+    automaticRead=pending;
+    return pending;
+  }
   async function recover(showLoading = false) {
     if (busy) return;
     if (showLoading) status(siteI18n.t('Loading published photographs...'),false,true);
@@ -511,6 +569,7 @@ const cloud = (() => {
     }
     catch (error) {
       console.error('Cloud refresh failed:',error);
+      lastPublicRead = -Infinity;
       status(siteI18n.t('Cloud photographs could not refresh. Please retry.') + ' ' + error.message,true);
       if (publicPhotoStatus==='loading') {
         publicPhotoStatus = 'failed';
@@ -813,9 +872,9 @@ const cloud = (() => {
     const shell = `<div class="page-shell admin-shell"><div class="page-heading"><div><span class="eyebrow">PRIVATE WORKSPACE</span><h1>Manage photographs</h1></div></div>`;
     let content;
     const needsAuth = !client && !message;
-    const needsTools = isAdmin() && (!globalThis.siteLocations || !globalThis.siteBackup || !globalThis.fflate);
+    const needsTools = isAdmin() && (!globalThis.siteLocations || !globalThis.siteBackup || !globalThis.fflate || !globalThis.siteMap);
     if (!ready || needsAuth || needsTools) {
-      content = '<p>Connecting to Supabase...</p>';
+      content = '<p data-admin-loading>Connecting to Supabase...</p>';
       const tasks = [];
       if (needsAuth) tasks.push(initAuth());
       if (needsTools || needsAuth) tasks.push(ensureAdminTools());
@@ -827,7 +886,13 @@ const cloud = (() => {
         if (route().isAdmin && !hasUnsavedEdits() && !busy) renderAdmin();
       }).catch(error => {
         message = error.message;
-        if (route().isAdmin && !hasUnsavedEdits() && !busy) renderAdmin();
+        if (!route().isAdmin || hasUnsavedEdits() || busy) return;
+        // Do not loop through renderAdmin while a required lazy script is unavailable.
+        const pending = $('#main [data-admin-loading]');
+        if (pending) {
+          pending.setAttribute('role','alert');
+          pending.textContent=message;
+        }
       });
     } else if (!user) {
       content = `<form id="cloud-login" class="admin-form"><h2>Administrator sign in</h2><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="button button-dark" type="submit">Sign in</button><p>Registration is closed. Only the configured administrator can edit.</p></form>`;
@@ -864,18 +929,7 @@ const cloud = (() => {
     if ($('#changelog-admin') && globalThis.siteChangelog) {
       siteChangelog.mountAdmin($('#changelog-admin'));
     }
-    if ($('#contact-admin') && globalThis.siteContact) {
-      siteContact.mountAdmin($('#contact-admin'));
-    }
-    if ($('#guestbook-admin')) {
-      if (globalThis.siteGuestbook) siteGuestbook.mountAdmin($('#guestbook-admin'));
-      else {
-        console.error('Guestbook script could not load.');
-        $('#guestbook-admin').removeAttribute('aria-labelledby');
-        $('#guestbook-admin').setAttribute('role','status');
-        $('#guestbook-admin').textContent=siteI18n.t('Guestbook is unavailable. Please reload.');
-      }
-    }
+    mountConnect(true);
     setBusy(busy);
     if (globalThis.siteI18n) siteI18n.apply($('#main'));
     globalThis.siteLocations?.mount($('#main'));
@@ -1488,13 +1542,14 @@ const cloud = (() => {
     if (started) return;
     started = true;
     setInterval(()=>{
-      if (!document.hidden) recover();
+      if (!document.hidden) autoRefresh();
     },180000);
     document.addEventListener('visibilitychange',()=>{
-      if (!document.hidden) recover();
+      if (!document.hidden && performance.now()-lastPublicRead>=10000) autoRefresh();
     });
-    window.addEventListener('online',()=>recover());
-    const published = recover();
+    window.addEventListener('offline',()=>{automaticRead=null;});
+    window.addEventListener('online',()=>autoRefresh());
+    const published = autoRefresh();
     const shouldInitAuth = route().isAdmin || Boolean(globalThis.supabase) || hasStoredAuthSession();
     if (shouldInitAuth) {
       await initAuth();
@@ -1618,7 +1673,7 @@ const cloud = (() => {
     event.returnValue='';
   });
   globalThis.siteAdminTools = ensureAdminTools;
-  return {photos,get publicPhotoStatus() { return publicPhotoStatus; },renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,isAdmin,authReady,ensureAdminTools,
+  return {photos,get publicPhotoStatus() { return publicPhotoStatus; },renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,isAdmin,authReady,ensureAdminTools,ensureMap,mountConnect,
     getPhotoRating,submitPhotoRating,
     contact:{submit:contactSubmit,adminPage:contactAdminPage,manage:contactManage},
     guestbook:{projectURL,publicPage:guestbookPublicPage,submit:guestbookSubmit,adminPage:guestbookAdminPage,

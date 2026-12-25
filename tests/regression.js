@@ -3,6 +3,14 @@
   const script = document.currentScript;
   if (script?.dataset.fixture) {
     const options = JSON.parse(script.dataset.fixture);
+    if (options.guestbookScriptMissing) {
+      const append=document.head.append.bind(document.head);
+      document.head.append=(...nodes)=>{
+        const script=nodes.find(node=>node.src?.includes('guestbook.js'));
+        if (script) queueMicrotask(()=>script.onerror());
+        else append(...nodes);
+      };
+    }
     const state = {reads:0,signReads:0,signPaths:[],pendingSignResponses:[],writes:0,fixtureWrites:0,confirmations:0,accept:false,topologyReads:0,violations:[],objects:new Map(),operations:[]};
     const tab = globalThis.sessionStorage;
     const previewKey = 'jiaqi-public-previews-v1';
@@ -40,6 +48,9 @@
     state.holdPublicRead=Boolean(options.holdPublicRead);
     state.pendingPublicReads=[];
     if (options.capturePublicRefreshTimer) {
+      const now=performance.now.bind(performance);
+      state.clockOffset=0;
+      performance.now=()=>now()+state.clockOffset;
       const nativeSetInterval=globalThis.setInterval.bind(globalThis);
       globalThis.setInterval=(callback,delay,...args)=>{
         if (delay===180000) state.triggerPublicRefresh=()=>callback(...args);
@@ -275,9 +286,23 @@
     const NativeImage=globalThis.Image;
     const imageSource=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
     if (options.previewCache) {
-      Object.defineProperty(HTMLImageElement.prototype,'src',{...imageSource,set(value){
-        imageSource.set.call(this,String(value).includes('supabase.co')?fixtureImage:value);
-      }});
+      const signedSources=new WeakMap();
+      Object.defineProperty(HTMLImageElement.prototype,'src',{...imageSource,
+        get(){return signedSources.get(this) || imageSource.get.call(this);},
+        set(value){
+          if (!String(value).includes('supabase.co')) {
+            signedSources.delete(this);
+            imageSource.set.call(this,value);
+            return;
+          }
+          signedSources.set(this,value);
+          if (options.failFirstThumbnail && value.includes('-thumb.jpg') && !state.thumbnailFailed) {
+            state.thumbnailFailed=true;
+            this.loading='eager';
+            imageSource.set.call(this,'data:image/jpeg;base64,AA==');
+          } else imageSource.set.call(this,fixtureImage);
+        }
+      });
     }
     globalThis.Image=function(...dimensions){
       const image=new NativeImage(...dimensions);
@@ -385,7 +410,7 @@
           const paths=JSON.parse(init.body).paths;
           state.signPaths.push(...paths);
           if (options.holdSignReads && !state.signReadsReleased) await new Promise(resolve=>state.pendingSignResponses.push(resolve));
-          if (options.signBatchFailure) return Response.json({message:'Fixture signing outage'},{status:503});
+          if (options.signBatchFailure || state.signReads<=options.transientSignFailures) return Response.json({message:'Fixture signing outage'},{status:503});
           if (options.previewCache) return Response.json(paths.map(path=>({path,signedURL:`/object/sign/portfolio-images/${path}?token=fixture`})));
           return Response.json(paths.map(path=>({path,error:'Fixture missing object',signedURL:null})));
         }
@@ -394,6 +419,7 @@
           throw new Error('Real cloud operations are forbidden in regression tests.');
         }
         state.reads++;
+        if (state.reads===1) state.readBeforeApp=typeof globalThis.render!=='function';
         const shouldFail=state.failPublicRead || state.reads <= (options.failures || 0);
         if (state.holdConcurrentPublicReads) {
           const pending={fail:shouldFail,release:null};
@@ -710,7 +736,6 @@
     if (!response.ok) throw new Error('Serve the project root over HTTP before running checks.');
     const documentCopy = new DOMParser().parseFromString(await response.text(),'text/html');
     documentCopy.querySelector('script[src*="supabase-"]')?.remove();
-    if (options.guestbookScriptMissing) documentCopy.querySelector('script[src*="guestbook.js"]').remove();
     documentCopy.querySelectorAll('link[href*="fonts."],link[rel="preconnect"]').forEach(link=>link.remove());
     if (options.cachedMapBackground) {
       const cachedStyle=documentCopy.createElement('style');
@@ -773,8 +798,8 @@
     image.src=canvas.toDataURL('image/jpeg');
     await image.decode();
     await new Promise(resolve=>view.requestAnimationFrame(resolve));
-    view.mountDetailZoom(image);
-    await waitFor(()=>image.closest('.detail-viewport').dataset.zoomScale==='1','zoom initialization');
+    await waitFor(()=>!image.closest('.detail-image').hasAttribute('aria-busy') &&
+      image.closest('.detail-viewport').dataset.zoomScale==='1','zoom initialization');
     await new Promise(resolve=>view.requestAnimationFrame(resolve));
     return image;
   }
@@ -961,14 +986,19 @@
       assert(Number(viewport.dataset.zoomScale)===1,'Wheel shrank below the fitted photograph.');
     })],
     ['Detail zoom recalculates for high-density screens and resize, localizes tools and resets on navigation',()=>fixture({},async({view,document})=>{
+      Object.defineProperty(view,'devicePixelRatio',{value:1.5,configurable:true});
       const image=await detailZoomFixture(view,document,2400,1600);
       const viewport=image.closest('.detail-viewport');
       const maximum=Number(viewport.dataset.zoomMax);
-      const ratio=view.devicePixelRatio || 1;
-      Object.defineProperty(view,'devicePixelRatio',{value:ratio*2,configurable:true});
+      const fitWidth=image.parentElement.getBoundingClientRect().width;
+      assert(Math.abs(maximum*fitWidth*1.5-2400)<1,'150% scaling did not respect native pixels.');
+      Object.defineProperty(view,'devicePixelRatio',{value:3,configurable:true});
       view.dispatchEvent(new view.Event('resize'));
-      await waitFor(()=>Number(viewport.dataset.zoomMax)<maximum,'high-density pixel limit');
-      assert(Math.abs(Number(viewport.dataset.zoomMax)-maximum/2)<.01,'Device pixel ratio was ignored.');
+      await waitFor(()=>Number(viewport.dataset.zoomMax)===1,'high-density native pixel cap');
+      assert(Math.abs(image.parentElement.getBoundingClientRect().width-800)<1,'Image exceeded its native width at 300%.');
+      Object.defineProperty(view,'devicePixelRatio',{value:2,configurable:true});
+      view.dispatchEvent(new view.Event('resize'));
+      await waitFor(()=>Math.abs(Number(viewport.dataset.zoomMax)-maximum*1.5/2)<.01,'200% pixel limit');
       document.querySelector('[data-detail-zoom="in"]').click();
       await waitFor(()=>Number(viewport.dataset.zoomScale)>1,'button zoom');
       view.frameElement.style.width='390px';
@@ -1041,6 +1071,8 @@
     })],
     ['Public refresh distinguishes a pending first load from an empty gallery',()=>fixture({holdPublicRead:true},async({view,document,state})=>{
       await waitFor(()=>state.releasePublicRead,'held public refresh');
+      assert(state.readBeforeApp && state.reads===1,'Startup did not reuse a single early photo request.');
+      assert(!view.siteMap && !view.siteGuestbook && !view.siteContact,'Home loaded optional route scripts.');
       const status=document.querySelector('#cloud-status');
       assert(status.textContent==='' && !status.hasAttribute('data-loading'),
         'Initial public refresh displayed a global loading banner.');
@@ -1063,7 +1095,11 @@
         ()=>view.dispatchEvent(new view.Event('online'))
       ];
       assert(typeof state.triggerPublicRefresh==='function','Periodic public refresh was not scheduled.');
+      const startupReads=state.reads;
+      document.dispatchEvent(new view.Event('visibilitychange'));
+      assert(state.reads===startupReads,'A quick tab switch repeated the initial public read.');
       for (let index=0;index<triggers.length;index++) {
+        state.clockOffset+=11000;
         const title=`Refreshed photo ${index}`;
         state.records[0].title=title;
         state.holdPublicRead=true;
@@ -1071,6 +1107,9 @@
         const previous=state.reads;
         triggers[index]();
         await waitFor(()=>state.reads>previous && state.releasePublicRead,'held automatic public refresh');
+        state.triggerPublicRefresh();
+        document.dispatchEvent(new view.Event('visibilitychange'));
+        assert(state.reads===previous+1,'Overlapping automatic triggers issued duplicate reads.');
         assert(status.textContent==='' && !status.hasAttribute('data-loading'),
           'Automatic refresh displayed a loading status.');
         assert(document.querySelector('[data-photo="test-first"]'),'Automatic refresh hid the existing photograph.');
@@ -1131,6 +1170,7 @@
 
       state.failPublicRead=false;
       state.records[0].title='Newest successful refresh';
+      view.dispatchEvent(new view.Event('offline'));
       view.dispatchEvent(new view.Event('online'));
       await waitFor(()=>state.pendingPublicReads.length===2,'newer held public refresh');
 
@@ -1647,6 +1687,16 @@
     })],
     ['Cloud image URLs are signed only for requested variants and reused until expiry',async()=>{
       const options={cloudVariants:true,previewCache:true};
+      await fixture({...options,failFirstThumbnail:true},async({document,state})=>{
+        await waitFor(()=>state.thumbnailFailed && document.querySelector('[data-photo="test-first"] img')?.naturalWidth,'thumbnail recovery');
+        assert(state.signPaths.filter(path=>path.endsWith('-thumb.jpg')).length===2 &&
+          !state.signPaths.includes(state.records[0].storage_path),'Thumbnail did not renew its failed URL before fallback.');
+      });
+      await fixture({...options,transientSignFailures:1},async({document,state})=>{
+        await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','automatic signing retry');
+        assert(state.signPaths.filter(path=>path.endsWith('-display.jpg')).length===2 &&
+          !state.signPaths.includes(state.records[0].storage_path),'Transient failure skipped the display retry or requested an original.');
+      });
       let previews;
       await fixture(options,async({view,document,state})=>{
         await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first' && state.signPaths.length===2,'fresh preview signatures');
@@ -2035,7 +2085,8 @@
       state.records[0].published=false;
       view.dispatchEvent(new view.Event('online'));
       await waitFor(()=>!document.querySelector('[data-photo="test-first"]'));
-      assert(document.querySelector('[data-photo="test-second"] .photo-unavailable'),'Failed image metadata was lost.');
+      assert(document.querySelector('[data-photo="test-second"]'),'Failed image metadata was lost.');
+      await waitFor(()=>document.querySelector('[data-photo="test-second"] .photo-unavailable'),'placeholder after signing retries');
       assert(!document.querySelector('[data-photo="test-draft"]'),'A draft was exposed.');
     })],
     ['Search keeps the input node and waits for composition to finish',()=>fixture({},async({view,document})=>{
@@ -2093,7 +2144,10 @@
       toggle.dispatchEvent(new view.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
       assert(document.activeElement.dataset.language==='en','ArrowDown did not open the menu.');
       document.activeElement.dispatchEvent(new view.KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}));
-      assert(document.activeElement.dataset.language==='fr','End did not reach the last option.');
+      const options=document.querySelectorAll('#language-menu [data-language]');
+      assert(document.activeElement===options[options.length-1],'End did not reach the last option.');
+      document.activeElement.dispatchEvent(new view.KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}));
+      assert(document.activeElement===options[0],'Home did not return to the first option.');
       document.activeElement.dispatchEvent(new view.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
       assert(document.querySelector('#language-menu').hidden,'Escape did not close the menu.');
       assert(document.activeElement===toggle,'Escape did not restore focus.');
@@ -2375,6 +2429,7 @@
       const place=document.querySelector('#location-filter');
       place.value='Shanghai';place.dispatchEvent(new view.Event('change',{bubbles:true}));
       await waitFor(()=>!place.isConnected && document.querySelector('#location-filter').value==='Shanghai','timeline location rendering');
+      assert(view.location.hash.includes('view=months'),'Tag or location change discarded the monthly view.');
       const input=document.querySelector('#search');
       input.value='January early';input.dispatchEvent(new view.InputEvent('input',{bubbles:true}));
       assert(document.querySelectorAll('[data-photo]').length===1 && document.querySelector('.photo-month').dataset.month==='2026-01','Search did not filter the monthly groups.');
@@ -2548,6 +2603,8 @@
       assert(urls.length===1 && urls[0]===canonical,'Sitemap includes unsupported routes.');
     })],
     ['Location selection preserves full country names in bounded Unicode-safe save values',()=>fixture({locationSearch:true},async({view,state})=>{
+      view.location.hash='/map';
+      await waitFor(()=>view.siteMap,'on-demand map module');
       const candidates=await view.siteMap.searchLocations('Kyoto',new view.AbortController().signal);
       assert(candidates.length===4,'Invalid oversized country metadata was not rejected.');
       assert(candidates[0].label==='Kyoto, Kyoto Prefecture, Japan' && candidates[0].value===candidates[0].label,'Short location labels were changed.');

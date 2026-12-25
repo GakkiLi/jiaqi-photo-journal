@@ -603,8 +603,10 @@ export function mountGlobe({canvas,svg,places,land,d3,controls,zoomLevel,onProje
     const rotation=focus==='moon'?lunarDragAngles:globe.rotation;
     rotation.y+=deltaX*dragRadiansPerPixel;
     rotation.x=THREE.MathUtils.clamp(rotation.x+deltaY*dragRadiansPerPixel,-1.35,1.35);
-    starfield.rotation.y+=deltaX*dragRadiansPerPixel;
-    starfield.rotation.x=THREE.MathUtils.clamp(starfield.rotation.x+deltaY*dragRadiansPerPixel,-1.35,1.35);
+    if (focus==='earth') {
+      starfield.rotation.y+=deltaX*dragRadiansPerPixel;
+      starfield.rotation.x=THREE.MathUtils.clamp(starfield.rotation.x+deltaY*dragRadiansPerPixel,-1.35,1.35);
+    }
     drag.x=event.clientX;
     drag.y=event.clientY;
     event.preventDefault();
