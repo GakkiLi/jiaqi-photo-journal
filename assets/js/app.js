@@ -62,7 +62,8 @@ function preloadSlide(url, priority = 'low') {
     if (priority === 'high') cached.image.fetchPriority = 'high';
     return cached.promise;
   }
-  const image = new Image();
+  const early = priority==='high' && cloud.takeFirstImage(url);
+  const image = early || new Image();
   image.decoding = 'async';
   image.fetchPriority = priority;
   let cancel;
@@ -76,7 +77,7 @@ function preloadSlide(url, priority = 'low') {
       image.removeAttribute('src');
       reject(new Error('Photograph loading timed out or was cancelled.'));
     };
-    image.src = url;
+    if (!early) image.src = url;
     image.decode().then(()=>{ settled = true; clearTimeout(timer); resolve(image); },error=>{
       settled = true;
       clearTimeout(timer);
@@ -779,12 +780,6 @@ function filteredPhotos() {
   }
   return photos.sort((first,second)=>compareCaptureDates(first,second,current.dateOrder));
 }
-function captureDate(photo) {
-  const value = String(photo.date || '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return '';
-  const date = new Date(value+'T00:00:00Z');
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===value?value:'';
-}
 function monthLabel(month) {
   if (!month) return siteI18n.t('Date not specified');
   return new Intl.DateTimeFormat(siteI18n.language==='zh'?'zh-CN':siteI18n.language,{
@@ -951,17 +946,17 @@ document.addEventListener('visibilitychange',()=>{
 for (const dialog of document.querySelectorAll('#photo-dialog,#weekly-update-dialog,#moon-album')) {
   dialog.addEventListener('close',()=>scheduleSlideAutoplay());
 }
-function slideshowPhotos() {
-  return allPhotos().filter(photo=>!photo.image_error)
-    .sort((first,second)=>captureDate(second).localeCompare(captureDate(first)));
-}
 async function renderSlide(direction = 0) {
   stopSlideAutoplay();
   const photos = slideshowPhotos();
   const request = ++slideRequest;
   const image = $('#slideshow-image');
   if (!image) return;
-  image.closest('.slideshow').hidden = photos.length === 0;
+  const slideshow = image.closest('.slideshow');
+  const pending = cloud.publicPhotoStatus==='loading';
+  slideshow.hidden = !pending && photos.length===0;
+  slideshow.toggleAttribute('data-pending',pending);
+  slideshow.inert = pending;
   if (!photos.length) {
     slideIndex = 0;
     image.closest('.slide-stage').setAttribute('aria-busy','false');
@@ -1173,6 +1168,7 @@ if (backToTopButton) {
 }
 
 function render(refreshGuestbook=false) {
+  if (typeof cloud==='undefined') return;
   syncBackToTop();
   const current = route();
   const previousNav = mainNav.querySelector('[data-nav].active');
@@ -1860,5 +1856,9 @@ function usePhotoFallback(image) {
   delete image.dataset.fallbackSrc;
   if (image.getAttribute('src') !== fallback) image.src = fallback;
 }
-render();
-cloud.start();
+function startJournal() {
+  render();
+  cloud.start();
+}
+if (typeof cloud!=='undefined') startJournal();
+else $('#photo-data').addEventListener('load',startJournal,{once:true});

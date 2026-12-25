@@ -38,6 +38,7 @@
   window.addEventListener('languagechange',networkStatus);
   networkStatus();
   window.sitePWA={mount,isInstalled};
+  if (document.querySelector('#contact')) refresh();
   if (window.top!==window || location.protocol==='file:' || !isSecureContext || !('serviceWorker' in navigator)) return;
   const register=()=>navigator.serviceWorker.register(new URL('sw.js',document.baseURI),{
     scope:new URL('./',document.baseURI).pathname,

@@ -1,4 +1,14 @@
 // Author: Jiaqi LI
+function captureDate(photo) {
+  const value = String(photo.date || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return '';
+  const date = new Date(value+'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===value?value:'';
+}
+function slideshowPhotos(records=cloud.photos()) {
+  return records.filter(photo=>!photo.image_error)
+    .sort((first,second)=>captureDate(second).localeCompare(captureDate(first)));
+}
 const cloud = (() => {
   const projectURL = 'https://ejvwbttrqakzgzjshlqq.supabase.co';
   const publicKey = 'sb_publishable_issq46V57uqVqUTAxMbiKw_D3keQ7so';
@@ -178,8 +188,8 @@ const cloud = (() => {
       target.append(' ',button);
     }
   }
-  function photos() {
-    return [...publicRows].filter(photo=>photo.published)
+  function photos(records=publicRows) {
+    return records.filter(photo=>photo.published)
       .sort((a,b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id));
   }
   async function publicRequest(path, body) {
@@ -387,9 +397,9 @@ const cloud = (() => {
       date:row.taken_on || '',created:Date.parse(row.created_at)
     }));
   }
-  function publicPreviewPaths() {
+  function publicPreviewPaths(records=publicRows) {
     const paths = new Set();
-    for (const photo of publicRows) {
+    for (const photo of records) {
       if (!photo.published || photo.image_error) continue;
       const path = photo.edited_storage_path || photo.storage_path;
       const variants = photo.edited_storage_path ? photo.edited_image_variants : photo.image_variants;
@@ -413,13 +423,13 @@ const cloud = (() => {
       console.warn('Could not save the photograph session cache:',error);
     }
   });
-  function restorePublicPreviews() {
+  function restorePublicPreviews(records) {
     try {
       const raw = sessionStorage.getItem(imageSessionKey);
       if (!raw) return;
       sessionStorage.removeItem(imageSessionKey);
       if (isAdmin()) return;
-      const allowed = publicPreviewPaths();
+      const allowed = publicPreviewPaths(records);
       const now = Date.now();
       for (const [path,item] of JSON.parse(raw).slice(-100)) {
         if (!allowed.has(path) || !Number.isFinite(item?.expiresAt) ||
@@ -507,17 +517,41 @@ const cloud = (() => {
     scheduleImageSigning();
     return pending;
   }
-  // Start the public read before the remaining deferred scripts finish, but wait for app.js to render.
-  let firstRead = rows(null).then(data=>({data}),error=>({error}));
+  let firstImage;
+  async function warmHomePhoto(records) {
+    const photo=slideshowPhotos(photos(records))[0];
+    const path=photo?.edited_storage_path || photo?.storage_path;
+    if (!path || !(photo.edited_storage_path ? photo.edited_image_variants : photo.image_variants)) return;
+    const url=await resolveStoragePath(variantPath(path,'display'));
+    if (started || (location.hash.split('?')[0] || '#/')!=='#/') return;
+    firstImage=new Image();
+    firstImage.fetchPriority='high';
+    firstImage.decoding='async';
+    firstImage.src=url;
+  }
+  function takeFirstImage(url) {
+    const image=firstImage;
+    firstImage=null;
+    return image?.src===url ? image : null;
+  }
+  // A fast metadata response can start the hero download while the UI scripts are still in flight.
+  let firstRead = rows(null).then(data=>{
+    const published=decoratePhotos(data);
+    restorePublicPreviews(published);
+    if (!started && (location.hash.split('?')[0] || '#/')==='#/') {
+      warmHomePhoto(published).catch(error=>console.warn('Early photograph request failed:',error));
+    }
+    return {published};
+  }).catch(error=>({error}));
   async function refresh(includeAdmin = false) {
     const version = ++loadVersion;
+    const initial = firstRead;
+    firstRead = null;
     let published;
     try {
-      const initial = firstRead;
-      firstRead = null;
       const result = initial ? await initial : null;
       if (result?.error) throw result.error;
-      published = decoratePhotos(result ? result.data : await rows(null));
+      published = result ? result.published : decoratePhotos(await rows(null));
     } catch (error) {
       if (version !== loadVersion) return;
       throw error;
@@ -528,7 +562,7 @@ const cloud = (() => {
     const initialLoad = publicPhotoStatus!=='ready';
     publicRows = published;
     lastPublicRead = performance.now();
-    if (initialLoad) restorePublicPreviews();
+    if (initialLoad && !initial) restorePublicPreviews(published);
     publicPhotoStatus = 'ready';
     status(published.some(photo=>photo.image_error)?siteI18n.t('Some images are unavailable. Other photographs are still accessible.'):'',published.some(photo=>photo.image_error));
     if (!route().isAdmin) {
@@ -923,9 +957,7 @@ const cloud = (() => {
         ${editor()}<h2>${siteI18n.countPhotos(adminRows.length)}</h2><div class="admin-list">${adminRows.map(adminPhoto).join('')}</div>`;
     }
     $('#main').innerHTML = shell + `<p id="admin-message" role="status">${escapeHTML(message)}</p>` + content + '</div>';
-    if ($('#analytics-admin') && globalThis.siteAnalytics) {
-      siteAnalytics.mountAdmin($('#analytics-admin'), () => client);
-    }
+    mountAnalytics();
     if ($('#changelog-admin') && globalThis.siteChangelog) {
       siteChangelog.mountAdmin($('#changelog-admin'));
     }
@@ -1672,8 +1704,13 @@ const cloud = (() => {
     event.preventDefault();
     event.returnValue='';
   });
+  function mountAnalytics() {
+    const panel=document.querySelector('#analytics-admin');
+    if (panel && !panel.children.length && globalThis.siteAnalytics) siteAnalytics.mountAdmin(panel,()=>client);
+  }
+  document.addEventListener('DOMContentLoaded',mountAnalytics,{once:true});
   globalThis.siteAdminTools = ensureAdminTools;
-  return {photos,get publicPhotoStatus() { return publicPhotoStatus; },renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,isAdmin,authReady,ensureAdminTools,ensureMap,mountConnect,
+  return {photos,takeFirstImage,get publicPhotoStatus() { return publicPhotoStatus; },renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,isAdmin,authReady,ensureAdminTools,ensureMap,mountConnect,
     getPhotoRating,submitPhotoRating,
     contact:{submit:contactSubmit,adminPage:contactAdminPage,manage:contactManage},
     guestbook:{projectURL,publicPage:guestbookPublicPage,submit:guestbookSubmit,adminPage:guestbookAdminPage,

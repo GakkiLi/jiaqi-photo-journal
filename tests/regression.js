@@ -419,7 +419,7 @@
           throw new Error('Real cloud operations are forbidden in regression tests.');
         }
         state.reads++;
-        if (state.reads===1) state.readBeforeApp=typeof globalThis.render!=='function';
+        if (state.reads===1) state.readBeforeRender=!document.querySelector('.portfolio-home');
         const shouldFail=state.failPublicRead || state.reads <= (options.failures || 0);
         if (state.holdConcurrentPublicReads) {
           const pending={fail:shouldFail,release:null};
@@ -1071,8 +1071,12 @@
     })],
     ['Public refresh distinguishes a pending first load from an empty gallery',()=>fixture({holdPublicRead:true},async({view,document,state})=>{
       await waitFor(()=>state.releasePublicRead,'held public refresh');
-      assert(state.readBeforeApp && state.reads===1,'Startup did not reuse a single early photo request.');
+      assert(state.readBeforeRender && state.reads===1,'Startup did not reuse a single early photo request.');
       assert(!view.siteMap && !view.siteGuestbook && !view.siteContact,'Home loaded optional route scripts.');
+      const pending=document.querySelector('.slideshow');
+      assert(pending.inert && pending.getBoundingClientRect().height>0 &&
+        document.querySelector('.site-footer').getBoundingClientRect().top>=view.innerHeight,
+        'The pending carousel did not reserve space or exposed active controls.');
       const status=document.querySelector('#cloud-status');
       assert(status.textContent==='' && !status.hasAttribute('data-loading'),
         'Initial public refresh displayed a global loading banner.');
@@ -1083,6 +1087,7 @@
       state.releasePublicRead();
       await waitFor(()=>document.querySelector('#clear-filters') &&
         !document.querySelector('#photo-grid [role="status"]'),'confirmed empty gallery');
+      assert(document.querySelector('.slideshow').hidden,'Empty gallery retained the pending carousel.');
     })],
     ['Public refresh automatic triggers stay silent and update photographs',()=>fixture({capturePublicRefreshTimer:true},async({view,document,state})=>{
       await waitFor(()=>document.querySelector('[data-photo="test-first"]') &&

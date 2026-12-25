@@ -409,7 +409,7 @@ globalThis.siteAnalytics = (() => {
     });
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
+  window.addEventListener('load', () => {
     if (!isAdminHash()) {
       setTimeout(recordVisit, 900);
     }

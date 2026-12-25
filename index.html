@@ -39,21 +39,21 @@
     <title>Jiaqi LI · Photo Journal</title>
     <link rel="icon" type="image/svg+xml" href="assets/branding/logo.svg">
     <link rel="preconnect" href="https://ejvwbttrqakzgzjshlqq.supabase.co" crossorigin>
+    <script id="photo-data" src="assets/js/cloud.js?v=first-paint-1" async fetchpriority="high"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link id="site-font" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" media="print">
     <script src="assets/js/theme.js?v=visitor-time-2"></script>
-    <link rel="stylesheet" href="assets/css/styles.css?v=stickers-4">
+    <link rel="stylesheet" href="assets/css/styles.css?v=first-paint-1">
     <link rel="stylesheet" href="assets/css/theme.css?v=back-to-top-1">
     <link rel="stylesheet" href="assets/css/detail-viewer.css?v=progressive-1">
     <link rel="stylesheet" href="assets/css/viewfinder.css?v=m9-framelines-3">
-    <script src="assets/js/cloud.js?v=early-read-2" defer fetchpriority="high"></script>
     <script src="assets/js/icons.js?v=photo-link-1" defer></script>
-    <script src="assets/js/i18n.js?v=stickers-1" defer></script>
-    <script src="assets/js/weather.js?v=weather-2" defer></script>
-    <script src="assets/js/pwa.js?v=admin-link-1" defer></script>
-    <script src="assets/js/analytics.js?v=analytics-3" defer></script>
-    <script src="assets/js/app.js?v=lazy-routes-2" defer fetchpriority="high"></script>
+    <script src="assets/js/i18n.js?v=stickers-1" defer fetchpriority="high"></script>
+    <script src="assets/js/app.js?v=first-paint-1" defer fetchpriority="high"></script>
+    <script src="assets/js/pwa.js?v=first-paint-1" defer fetchpriority="low"></script>
+    <script src="assets/js/weather.js?v=weather-2" defer fetchpriority="low"></script>
+    <script src="assets/js/analytics.js?v=first-paint-1" defer fetchpriority="low"></script>
   </head>
   <body>
     <header class="site-header">
@@ -81,7 +81,7 @@
     <div id="cloud-status" class="cloud-status" role="status"></div>
     <div id="pwa-network-status" class="cloud-status" role="status" hidden></div>
     <main id="main" tabindex="-1">
-      <div class="page-shell empty-state">
+      <div class="page-shell empty-state startup">
         <p role="status">Opening the photo journal…</p>
         <p>If the page does not load, check your connection and reload.</p>
         <a class="text-link" href="?pwa-retry=1">Retry</a>
