@@ -28,6 +28,8 @@ const cloud = (() => {
   let adminToolsRequest = null;
   const loadedScripts = new Map();
   const signedImages = new Map();
+  const imageSessionKey = 'jiaqi-public-previews-v1';
+  const imageReuseMs = 240000;
 
   function loadScript(src) {
     const url = new URL(src, document.baseURI).href;
@@ -353,6 +355,52 @@ const cloud = (() => {
       date:row.taken_on || '',created:Date.parse(row.created_at)
     }));
   }
+  function publicPreviewPaths() {
+    const paths = new Set();
+    for (const photo of publicRows) {
+      if (!photo.published || photo.image_error) continue;
+      const path = photo.edited_storage_path || photo.storage_path;
+      const variants = photo.edited_storage_path ? photo.edited_image_variants : photo.image_variants;
+      if (!variants || !path?.endsWith('.jpg')) continue;
+      paths.add(variantPath(path,'thumb'));
+      paths.add(variantPath(path,'display'));
+    }
+    return paths;
+  }
+  // Keep the browser's HTTP cache key stable across reloads, not a separate copy of the bytes.
+  window.addEventListener('pagehide',()=>{
+    if (publicPhotoStatus!=='ready' || isAdmin()) return;
+    const allowed = publicPreviewPaths();
+    const now = Date.now();
+    const entries = [...signedImages].filter(([path,item])=>
+      item.public && item.expiresAt>now && allowed.has(path)).slice(-100);
+    try {
+      if (entries.length) sessionStorage.setItem(imageSessionKey,JSON.stringify(entries));
+      else sessionStorage.removeItem(imageSessionKey);
+    } catch (error) {
+      console.warn('Could not save the photograph session cache:',error);
+    }
+  });
+  function restorePublicPreviews() {
+    try {
+      const raw = sessionStorage.getItem(imageSessionKey);
+      if (!raw) return;
+      sessionStorage.removeItem(imageSessionKey);
+      if (isAdmin()) return;
+      const allowed = publicPreviewPaths();
+      const now = Date.now();
+      for (const [path,item] of JSON.parse(raw).slice(-100)) {
+        if (!allowed.has(path) || !Number.isFinite(item?.expiresAt) ||
+            item.expiresAt<=now || item.expiresAt>now+imageReuseMs) continue;
+        const prefix = `${projectURL}/storage/v1/object/sign/${bucket}/${path}?token=`;
+        if (typeof item.url==='string' && item.url.startsWith(prefix)) {
+          signedImages.set(path,{url:item.url,expiresAt:item.expiresAt,public:true});
+        }
+      }
+    } catch (error) {
+      console.warn('Could not restore the photograph session cache:',error);
+    }
+  }
   function scheduleImageSigning() {
     if (imageSignScheduled) return;
     imageSignScheduled = true;
@@ -361,9 +409,11 @@ const cloud = (() => {
       const entries=[...imageSignQueue].slice(0,100);
       entries.forEach(([path])=>imageSignQueue.delete(path));
       const paths=entries.map(([path])=>path);
+      const adminRequest = isAdmin() && Boolean(client);
+      const expiresAt = Date.now()+imageReuseMs;
       try {
         let items;
-        if (isAdmin() && client) {
+        if (adminRequest) {
           const {data,error}=await client.storage.from(bucket).createSignedUrls(paths,300);
           fail(error);
           items=data;
@@ -379,7 +429,7 @@ const cloud = (() => {
             continue;
           }
           const url=item.signedUrl;
-          signedImages.set(path,{url,expiresAt:Date.now()+240000});
+          signedImages.set(path,{url,expiresAt,public:!adminRequest});
           request.resolve(url);
         }
       } catch (error) {
@@ -428,6 +478,7 @@ const cloud = (() => {
     const changed = metadata(publicRows)!==metadata(published);
     const initialLoad = publicPhotoStatus!=='ready';
     publicRows = published;
+    if (initialLoad) restorePublicPreviews();
     publicPhotoStatus = 'ready';
     status(published.some(photo=>photo.image_error)?siteI18n.t('Some images are unavailable. Other photographs are still accessible.'):'',published.some(photo=>photo.image_error));
     if (!route().isAdmin) {

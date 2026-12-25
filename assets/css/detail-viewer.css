@@ -13,7 +13,10 @@
 :root .photo-dialog .detail-toolbar .detail-zoom-controls .icon-button:hover:not(:disabled){background:var(--line)}
 :root .photo-dialog .detail-toolbar .detail-zoom-controls .icon-button svg{width:14px;height:14px}
 :root .photo-dialog .detail-toolbar .detail-zoom-controls output{width:38px;font-size:11px}
+:root .detail-zoom-frame{position:relative}
+:root .detail-preview{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
 :root .detail-zoom-frame>img{opacity:1;transition:opacity .24s ease}
+:root .detail-zoom-frame:has(.detail-preview)>img{transition:none}
 :root .detail-image[aria-busy="true"] .detail-zoom-frame>img{opacity:0;transition:none;pointer-events:none}
 :root .detail-loader{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .18s ease,visibility .18s ease;z-index:2}
 :root .detail-image[data-loader-visible] .detail-loader{opacity:1;visibility:visible}

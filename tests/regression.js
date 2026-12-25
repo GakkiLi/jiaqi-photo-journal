@@ -4,6 +4,14 @@
   if (script?.dataset.fixture) {
     const options = JSON.parse(script.dataset.fixture);
     const state = {reads:0,signReads:0,signPaths:[],pendingSignResponses:[],writes:0,fixtureWrites:0,confirmations:0,accept:false,topologyReads:0,violations:[],objects:new Map(),operations:[]};
+    const tab = globalThis.sessionStorage;
+    const previewKey = 'jiaqi-public-previews-v1';
+    state.previews = options.previews ?? null;
+    Object.defineProperty(globalThis,'sessionStorage',{value:{
+      getItem:key=>key===previewKey ? state.previews : tab.getItem(key),
+      setItem:(key,value)=>key===previewKey ? state.previews=String(value) : tab.setItem(key,value),
+      removeItem:key=>key===previewKey ? state.previews=null : tab.removeItem(key)
+    }});
     state.ratingVotes=new Map();
     state.ratingAttempts=0;
     state.ratingSubmissions=0;
@@ -266,6 +274,11 @@
     }
     const NativeImage=globalThis.Image;
     const imageSource=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
+    if (options.previewCache) {
+      Object.defineProperty(HTMLImageElement.prototype,'src',{...imageSource,set(value){
+        imageSource.set.call(this,String(value).includes('supabase.co')?fixtureImage:value);
+      }});
+    }
     globalThis.Image=function(...dimensions){
       const image=new NativeImage(...dimensions);
       let source='';
@@ -275,7 +288,7 @@
           source=String(value);
           const moonImageUnavailable=options.moonAssetUnavailable && source.includes('/assets/moon-albedo.png');
           imageSource.set.call(image,moonImageUnavailable?'assets/moon-albedo-missing-regression.png':
-            source.startsWith('Leica_Photo/') || options.imageEditing && source.includes('supabase.co')?fixtureImage:value);
+            source.startsWith('Leica_Photo/') || (options.imageEditing || options.previewCache) && source.includes('supabase.co')?fixtureImage:value);
         }
       });
       image.decode=()=>{
@@ -373,6 +386,7 @@
           state.signPaths.push(...paths);
           if (options.holdSignReads && !state.signReadsReleased) await new Promise(resolve=>state.pendingSignResponses.push(resolve));
           if (options.signBatchFailure) return Response.json({message:'Fixture signing outage'},{status:503});
+          if (options.previewCache) return Response.json(paths.map(path=>({path,signedURL:`/object/sign/portfolio-images/${path}?token=fixture`})));
           return Response.json(paths.map(path=>({path,error:'Fixture missing object',signedURL:null})));
         }
         if (method !== 'GET' || url.pathname !== '/rest/v1/portfolio_photos') {
@@ -697,7 +711,7 @@
     const documentCopy = new DOMParser().parseFromString(await response.text(),'text/html');
     documentCopy.querySelector('script[src*="supabase-"]')?.remove();
     if (options.guestbookScriptMissing) documentCopy.querySelector('script[src*="guestbook.js"]').remove();
-    documentCopy.querySelectorAll('link[href*="fonts."]').forEach(link=>link.remove());
+    documentCopy.querySelectorAll('link[href*="fonts."],link[rel="preconnect"]').forEach(link=>link.remove());
     if (options.cachedMapBackground) {
       const cachedStyle=documentCopy.createElement('style');
       cachedStyle.textContent=':root .world-map-wrap{background:#d8d8d4}';
@@ -1609,8 +1623,49 @@
       dialog.close();
       await waitFor(()=>!isBusy(closed),'closed viewer cleanup');
       assert(!hasLoader(closed),'Closing the viewer left Paper Fold visible.');
+
+      const thumb=card.querySelector('img');
+      const sample=document.createElement('canvas');
+      sample.width=120;
+      sample.height=80;
+      sample.getContext('2d').fillRect(0,0,120,80);
+      thumb.loading='eager';
+      thumb.src=sample.toDataURL();
+      await thumb.decode();
+      const pending=open();
+      const preview=pending.querySelector('.detail-preview');
+      assert(preview?.getContext('2d').getImageData(0,0,1,1).data[3]===255,'Viewer did not reuse the thumbnail pixels.');
+      await new Promise(resolve=>setTimeout(resolve,200));
+      assert(isBusy(pending) && !hasLoader(pending) && view.getComputedStyle(preview).opacity==='1',
+        'Paper Fold obscured the preview while the display image was pending.');
+      await finish(pending);
+      await waitFor(()=>!preview.isConnected,'preview fade completion');
+      assert(!isBusy(pending),'Viewer remained busy after the preview faded.');
+      const switched=open();
+      switched.querySelector('[data-step="1"]').click();
+      assert(!switched.querySelector('.detail-preview'),'Switching photos did not cancel the pending preview.');
     })],
-    ['Cloud image URLs are signed only for requested variants',()=>fixture({cloudVariants:true,holdSignReads:true},async({view,document,state})=>{
+    ['Cloud image URLs are signed only for requested variants and reused until expiry',async()=>{
+      const options={cloudVariants:true,previewCache:true};
+      let previews;
+      await fixture(options,async({view,document,state})=>{
+        await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first' && state.signPaths.length===2,'fresh preview signatures');
+        view.dispatchEvent(new view.Event('pagehide'));
+        previews=state.previews;
+        assert(JSON.parse(previews).length===2,'Expected both requested previews to survive reload.');
+      });
+      await fixture({...options,previews},async({view,document,state})=>{
+        await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','restored preview');
+        assert(state.reads>0 && state.signReads===0,'Reload skipped metadata or signed cached previews again.');
+        view.dispatchEvent(new view.Event('pagehide'));
+        assert(state.previews===previews,'Reload extended the signature lifetime.');
+      });
+      const expired=JSON.parse(previews);
+      expired.forEach(([,entry])=>{entry.expiresAt=0;});
+      await fixture({...options,previews:JSON.stringify(expired)},async({state})=>{
+        await waitFor(()=>state.signPaths.length===2,'renewed expired previews');
+      });
+      await fixture({cloudVariants:true,holdSignReads:true},async({view,document,state})=>{
       const original='00000000-0000-0000-0000-000000000002.jpg';
       const thumb=original.replace(/\.jpg$/,'-thumb.jpg');
       const display=original.replace(/\.jpg$/,'-display.jpg');
@@ -1618,6 +1673,7 @@
       assert(!state.signPaths.includes(original),'The original was signed before the photograph was opened.');
       document.querySelector('[data-photo="test-first"]').click();
       const stage=document.querySelector('#photo-detail .detail-image');
+      assert(stage.querySelector('img').dataset.cloudLoading==='true','Open viewer waited for viewport observation.');
       assert(stage.getAttribute('aria-busy')==='true','Viewer did not indicate that the display image is loading.');
       const loader=stage.querySelector('.detail-loader');
       await waitFor(()=>view.getComputedStyle(loader).visibility==='visible','Paper Fold loading indicator');
@@ -1629,7 +1685,8 @@
       await waitFor(()=>stage.querySelector('.photo-unavailable') && !stage.hasAttribute('aria-busy'),'image failure placeholder');
       await waitFor(()=>view.getComputedStyle(loader).visibility==='hidden','Paper Fold hidden after image failure');
       await waitFor(()=>state.pendingSignResponses.length===0,'image signing fixtures');
-    })],
+      });
+    }],
     ['Watermarked previews bake the watermark into public copies while preserving originals',()=>fixture({admin:true,mutable:true},async({view,document,state})=>{
       const sourceCanvas=document.createElement('canvas');
       sourceCanvas.width=640; sourceCanvas.height=480;
@@ -2148,6 +2205,17 @@
         'Carousel loader remained visible or its reusable animations were cancelled.');
       button.click();
       assert(document.querySelector('.detail-info h2').textContent==='Second photo','Click after loading did not open the new photo.');
+    })],
+    ['Home interaction preloads the next display copy after opening a wide viewer',()=>fixture({width:390,delayDisplay:true},async({view,document,state})=>{
+      await waitFor(()=>document.querySelector('.slide-preview-next img')?.naturalWidth,'mobile thumbnail');
+      Object.defineProperty(view.navigator,'connection',{value:{effectiveType:'4g'}});
+      view.frameElement.style.width='1280px';
+      await waitFor(()=>view.matchMedia('(min-width: 701px)').matches,'wide viewport');
+      assert(!state.releaseDisplay,'Neighbor already requested before opening the viewer.');
+      document.querySelector('.slide-open').click();
+      await waitFor(()=>state.releaseDisplay,'next viewer display preload');
+      assert(!document.querySelector('.detail-image').hasAttribute('aria-busy'),'Preload blocked the current photo.');
+      state.releaseDisplay();
     })],
     ['Home interaction on a narrow screen defers the neighboring display image until requested',()=>fixture({width:390,delayDisplay:true},async({document,state})=>{
       await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','first mobile carousel image');

@@ -363,20 +363,64 @@ function mountDetailZoom(image) {
   };
   update();
 }
+function warmNextDetail() {
+  const connection = navigator.connection;
+  if (detailList.length < 2 || compactSlideshow.matches || connection?.saveData ||
+      ['slow-2g','2g','3g'].includes(connection?.effectiveType)) return;
+  const nextId = detailList[(detailList.indexOf(activePhotoId) + 1) % detailList.length];
+  const next = allPhotos().find(photo=>photo.id === nextId);
+  if (!next || next.image_error) return;
+  // Legacy cloud records without display copies resolve directly to full originals.
+  if (next.edited_storage_path ? !next.edited_image_variants : next.storage_path && !next.image_variants) return;
+  if (!next.storage_path && !next.edited_storage_path && photoURL(next,'display') === photoURL(next)) return;
+  preloadPhoto(next,'display').catch(error=>console.warn('Next photograph preload failed:',error));
+}
+function detailPreview(image) {
+  const id = CSS.escape(activePhotoId);
+  const source = [...document.querySelectorAll(`[data-photo="${id}"] img, .slide-open[data-home-photo="${id}"] img`)]
+    .find(candidate=>candidate.complete && candidate.naturalWidth);
+  if (!source) return;
+  // Snapshot decoded pixels without requesting another signed URL or copying a full-size canvas.
+  const preview = document.createElement('canvas');
+  const scale = Math.min(1,800/Math.max(source.naturalWidth,source.naturalHeight));
+  preview.width = Math.max(1,Math.round(source.naturalWidth*scale));
+  preview.height = Math.max(1,Math.round(source.naturalHeight*scale));
+  const context = preview.getContext('2d');
+  if (!context) {
+    console.warn('Photograph preview canvas is unavailable.');
+    return;
+  }
+  context.drawImage(source,0,0,preview.width,preview.height);
+  preview.className = 'detail-preview';
+  preview.setAttribute('aria-hidden','true');
+  image.after(preview);
+  return preview;
+}
 function trackDetailImageLoading(image) {
   const stage = image.closest('.detail-image');
   const dialog = image.closest('#photo-dialog');
   if (!stage || !dialog?.open) return;
   cancelDetailLoad();
   stage.setAttribute('aria-busy','true');
+  let preview;
   let timer;
   let visibleSince;
   const isCurrent = () => cancelDetailLoad === cleanup && dialog.open &&
     image.isConnected && stage.querySelector('img') === image;
   const reveal = () => {
     if (!isCurrent()) return;
+    if (preview && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const fading = preview;
+      preview = null;
+      const fade = fading.animate([{opacity:1},{opacity:0}],{duration:240,easing:'ease',fill:'forwards'});
+      fade.onfinish = fade.oncancel = ()=>fading.remove();
+    }
     cleanup();
-    requestAnimationFrame(()=>{if (image.isConnected) mountDetailZoom(image);});
+    requestAnimationFrame(()=>{
+      if (!image.isConnected || !dialog.open) return;
+      mountDetailZoom(image);
+      warmNextDetail();
+    });
   };
   const ready = () => {
     if (!isCurrent()) return;
@@ -394,6 +438,7 @@ function trackDetailImageLoading(image) {
   };
   const cleanup = () => {
     clearTimeout(timer);
+    preview?.remove();
     image.removeEventListener('load',finish);
     stage.removeAttribute('data-loader-visible');
     stage.removeAttribute('aria-busy');
@@ -403,7 +448,8 @@ function trackDetailImageLoading(image) {
   if (image.complete && image.naturalWidth) {
     ready();
   } else {
-    timer = setTimeout(()=>{
+    preview = detailPreview(image);
+    if (!preview) timer = setTimeout(()=>{
       if (!isCurrent()) return;
       stage.setAttribute('data-loader-visible','');
       visibleSince = performance.now();
@@ -615,7 +661,8 @@ function hydratePhotoImages(root = document) {
   }
   images.forEach(image=>{
     image.dataset.cloudQueued='true';
-    cloudPhotoObserver.observe(image);
+    if (image.closest('#photo-dialog[open]')) requestCloudPhoto(image);
+    else cloudPhotoObserver.observe(image);
   });
 }
 globalThis.hydratePhotoImages = hydratePhotoImages;
@@ -1306,6 +1353,7 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   const detailVariant = isMoonPhoto ? 'original' : 'display';
   $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,detailVariant,'draggable="false"')}</div>${loaderMarkup}</div><div class="detail-toolbar">${prevButton}<div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${nextButton}</div></div><div class="detail-info"><div class="detail-actions"><span class="detail-share-feedback" role="status" aria-live="polite"></span>${shareButton}<button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button></div><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')}${isMoonPhoto?'':` &nbsp; ${categoryName(photo.category)}`}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p>${notice}<div class="tags${isMoonPhoto?' moon-photo-tags':''}">${tags}</div>${photoRatingMarkup(photo.id)}<p class="source-label">${source}</p></div></div>`;
   const detailImage = $('#photo-detail .detail-image img');
+  if (detailImage) detailImage.fetchPriority = 'high';
   $('#photo-detail h2').id='photo-dialog-title';
   ensurePanzoom().catch(()=>{});
   icons();
