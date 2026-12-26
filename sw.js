@@ -24,6 +24,9 @@ function offlineResponse() {
 }
 
 function navigateWithTimeout(request) {
+  const url=new URL(request.url);
+  const entry=(url.pathname==='/' || url.pathname==='/index.html') && !url.search;
+  const cache=entry ? request.cache || 'default' : 'no-store';
   const controller=new AbortController();
   const abortOnCancel=()=>controller.abort();
   request.signal?.addEventListener('abort',abortOnCancel,{once:true});
@@ -35,7 +38,7 @@ function navigateWithTimeout(request) {
     },NAVIGATION_TIMEOUT_MS);
   });
   return Promise.race([
-    fetch(request,{cache:'no-store',signal:controller.signal}).then(async response=>{
+    fetch(request,{cache,signal:controller.signal}).then(async response=>{
       if (response.status>=500) return offlineResponse();
       if (response.headers.get('Content-Type')?.includes('text/html')) {
         // Keep the deadline active until the complete HTML arrives, not just its headers.

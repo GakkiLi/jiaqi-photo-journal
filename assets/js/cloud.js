@@ -1,19 +1,8 @@
 // Author: Jiaqi LI
-function captureDate(photo) {
-  const value = String(photo.date || '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return '';
-  const date = new Date(value+'T00:00:00Z');
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===value?value:'';
-}
-function slideshowPhotos(records=cloud.photos()) {
-  return records.filter(photo=>!photo.image_error)
-    .sort((first,second)=>captureDate(second).localeCompare(captureDate(first)));
-}
 const cloud = (() => {
-  const projectURL = 'https://ejvwbttrqakzgzjshlqq.supabase.co';
+  const {projectURL,bucket,imageSessionKey,imageReuseMs,takeFirstImage}=homeStartup;
   const publicKey = 'sb_publishable_issq46V57uqVqUTAxMbiKw_D3keQ7so';
   const adminUID = 'cf2eda19-9dac-4e1e-bd05-89e093147526';
-  const bucket = 'portfolio-images';
   const photoRatingTokenKey = 'jiaqi-photo-rating-voter';
   const publicColumns = 'id,title,category,tags,location,taken_on,bundled_filename,storage_path,edited_storage_path,edited_image_variants,published,sort_order,created_at,image_variants,location_status,location_latitude,location_longitude';
   const adminColumns = `${publicColumns},edit_version,edit_adjustments`;
@@ -40,8 +29,6 @@ const cloud = (() => {
   let adminToolsRequest = null;
   const loadedScripts = new Map();
   const signedImages = new Map();
-  const imageSessionKey = 'jiaqi-public-previews-v1';
-  const imageReuseMs = 240000;
   const mapScript = 'assets/js/map.js?v=lunar-drag-1';
 
   function loadScript(src) {
@@ -517,72 +504,32 @@ const cloud = (() => {
     scheduleImageSigning();
     return pending;
   }
-  let firstImage;
-  function presentFirstImage() {
-    const stage=document.querySelector('#startup-photo');
-    if (!stage || started || !firstImage?.naturalWidth || (location.hash.split('?')[0] || '#/')!=='#/') return;
-    stage.querySelector('.slide-open').replaceChildren(firstImage);
-    stage.hidden=false;
-    window.addEventListener('hashchange',()=>{stage.hidden=true;},{once:true});
-  }
   async function warmHomePhoto(records) {
     const photo=slideshowPhotos(photos(records))[0];
     const path=photo?.edited_storage_path || photo?.storage_path;
     if (!path || !(photo.edited_storage_path ? photo.edited_image_variants : photo.image_variants)) return;
     const url=await resolveStoragePath(variantPath(path,'display'));
-    if (started || (location.hash.split('?')[0] || '#/')!=='#/') return;
-    firstImage=new Image();
-    firstImage.alt=photo.title;
-    firstImage.dataset.photoId=photo.id;
-    firstImage.fetchPriority='high';
-    firstImage.decoding='async';
-    firstImage.addEventListener('load',()=>{
-      if (document.readyState==='loading') document.addEventListener('readystatechange',presentFirstImage,{once:true});
-      else presentFirstImage();
-    },{once:true});
-    firstImage.src=url;
-  }
-  function takeFirstImage(url) {
-    const image=firstImage;
-    firstImage=null;
-    return image?.src===url ? image : null;
-  }
-  async function edgeGallery() {
-    const response=await fetch('/api/home-photos',{cache:'no-store',signal:AbortSignal.timeout(4500)});
-    if (!response.ok) throw new Error(`Home request returned ${response.status}`);
-    const {records,preview}=await response.json();
-    if (!Array.isArray(records) || records.some(row=>row?.published!==true)) throw new Error('Invalid public gallery');
-    return {records,preview};
+    if (!started) homeStartup.warm(photo,url);
   }
   async function firstPublicRead() {
-    if (location.protocol!=='https:' || (location.hash.split('?')[0] || '#/')!=='#/') return rows(null);
-    try {
-      if (sessionStorage.getItem(imageSessionKey)) return rows(null);
-    } catch (error) {
-      console.warn('Cannot check saved previews:',error);
-    }
-    const start=Date.now();
+    const pending=homeStartup.claim();
+    if (!pending) return rows(null);
     // A slow edge route should not add a full timeout before the direct read.
     let timer;
     let beginDirect;
     const direct=new Promise(resolve=>{
       beginDirect=resolve;
-      timer=setTimeout(resolve,1000);
+      timer=setTimeout(resolve,Math.max(0,homeStartup.start+1000-Date.now()));
     }).then(async()=>({records:await rows(null)}));
-    const edge=edgeGallery().catch(error=>{
-      console.warn('Home acceleration unavailable; reading directly:',error);
+    const edge=pending.then(result=>{
+      if (!result.error) return result;
+      console.warn('Home acceleration unavailable; reading directly:',result.error);
       beginDirect();
-      throw error;
+      throw result.error;
     });
     const {records,preview}=await Promise.any([edge,direct]).finally(()=>clearTimeout(timer));
-    if (preview && !isAdmin()) {
-      const first=slideshowPhotos(photos(decoratePhotos(records)))[0];
-      const {path,signedURL,ageMs}=preview;
-      if (first && publicPreviewPaths([first]).has(path) && path.endsWith('-display.jpg') &&
-          Number.isFinite(ageMs) && ageMs>=0 && ageMs<180000 &&
-          typeof signedURL==='string' && signedURL.startsWith(`/object/sign/${bucket}/${path}?token=`)) {
-        signedImages.set(path,{url:projectURL+'/storage/v1'+signedURL,expiresAt:start+imageReuseMs-ageMs,public:true});
-      }
+    if (preview && preview.expiresAt>Date.now() && !isAdmin()) {
+      signedImages.set(preview.path,{url:preview.url,expiresAt:preview.expiresAt,public:true});
     }
     return records;
   }

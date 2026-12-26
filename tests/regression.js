@@ -2306,6 +2306,7 @@
     })],
     ['Home interaction excludes unavailable originals from carousel viewing without hiding their cards',()=>fixture({brokenImage:true},async({document})=>{
       await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','single available carousel photo');
+      await waitFor(()=>document.querySelector('[data-photo="test-second"] .photo-unavailable'),'failed original verification');
       document.querySelector('.slide-open').click();
       assert(document.querySelector('.detail-info .eyebrow').textContent.includes('01 / 01'),'Unavailable original was added to carousel viewer order.');
       assert(!document.querySelector('.detail-arrow'),'Single-photo carousel viewer has unnecessary arrows.');
@@ -2581,7 +2582,11 @@
         const lifecycle=await request({type:'lifecycle'});
         assert(lifecycle.skip===1 && lifecycle.claim===1 && lifecycle.cacheAccess===0,'Worker lifecycle accessed caches or failed activation.');
         const online=await request({request:{method:'GET',mode:'navigate',url:new URL('index.html',root).href}});
-        assert(online.handled && online.body==='network response' && online.requests[0].cache==='no-store','Navigation is not network-only.');
+        assert(online.handled && online.body==='network response' && online.requests[0].cache==='default','Entry navigation bypassed HTTP freshness.');
+        const reload=await request({request:{method:'GET',mode:'navigate',url:root.href,cache:'reload'}});
+        assert(reload.requests[0].cache==='reload','Explicit reload did not bypass the cached entry.');
+        const retry=await request({request:{method:'GET',mode:'navigate',url:new URL('?pwa-retry=1',root).href}});
+        assert(retry.requests[0].cache==='no-store','Retry did not force a fresh navigation.');
         const stalled=await request({stall:'headers',request:{method:'GET',mode:'navigate',url:new URL('index.html',root).href}});
         assert(stalled.status===503 && stalled.aborts===1 && stalled.timeoutMs===12000,'A stalled navigation did not abort and show the bounded-time fallback.');
         assert(stalled.body.includes('could not be reached'),'The navigation fallback does not explain the connection failure.');
@@ -4317,7 +4322,7 @@
     ['Photo deep link syncs URL, copies share link, opens directly and handles missing photos',async()=>{
       await fixture({},async({view,document,state})=>{
         view.location.hash='/works?tag=Leica';
-        await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'tagged photo card');
+        await waitFor(()=>document.querySelector('.photo-month [data-photo="test-first"]'),'tagged Works photo card');
         document.querySelector('[data-photo="test-first"]').click();
         await waitFor(()=>document.querySelector('#photo-dialog').open,'photo dialog');
         assert(view.location.hash==='#/works?tag=Leica&photo=test-first','Opening a photograph did not sync the photo hash parameter.');

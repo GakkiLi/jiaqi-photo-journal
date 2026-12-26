@@ -34,5 +34,24 @@ function rewrite(content) {
       return `${quote}${relative?'./':'assets/static/'}${name}${quote}`;
     });
 }
-writeFileSync(resolve(dist,'index.html'),rewrite(readFileSync(resolve(root,'index.html'),'utf8')));
+let html = readFileSync(resolve(root,'index.html'),'utf8');
+const hashes = [];
+// HTML parsers normalize line endings before CSP checks, including on Windows.
+html = html.replace(/<script id="(home-start|theme-start)" src="(assets\/js\/[\w-]+\.js)(?:\?[^"]*)?"><\/script>/g,
+  (_,id,file)=>{
+    const script = rewrite(readFileSync(resolve(root,file),'utf8')).replace(/\r\n?/g,'\n');
+    hashes.push(`'sha256-${createHash('sha256').update(script).digest('base64')}'`);
+    return `<script id="${id}">${script}</script>`;
+  });
+html = html.replace(/<link id="(site-style|theme-style)" rel="stylesheet" href="(assets\/css\/[\w-]+\.css)(?:\?[^"]*)?">/g,
+  (_,id,file)=>{
+    const css = readFileSync(resolve(root,file),'utf8').replaceAll('../fonts/','assets/fonts/');
+    return `<style id="${id}">${css}</style>`;
+  });
+const headers = readFileSync(resolve(root,'_headers'),'utf8');
+if (hashes.length!==2 || !headers.includes("script-src 'self';") || !html.includes('<style id="site-style">') || !html.includes('<style id="theme-style">')) {
+  throw new Error('Expected startup scripts, styles or CSP missing');
+}
+writeFileSync(resolve(dist,'_headers'),headers.replace("script-src 'self';",`script-src 'self' ${hashes.join(' ')};`));
+writeFileSync(resolve(dist,'index.html'),rewrite(html));
 console.log(`Fingerprinted ${files.size} application assets.`);

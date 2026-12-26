@@ -63,11 +63,18 @@ Netlify runs `node scripts/build.mjs` and publishes `dist/`. For a manual releas
 build from a clean checkout and upload only that output. The build generates the
 changelog there, then rewrites application JS/CSS references (including lazy
 imports) using hashes of the final bytes. Only fingerprinted application files in
-`assets/static/` get a year of immutable caching. Keep HTML and the service
-worker revalidatable. Local development still uses the original entry point.
+`assets/static/` get a year of immutable caching. Browser HTTP caching for `/`
+and `/index.html` lasts 60 seconds, then requires revalidation. The HTML contains
+no gallery data or signed URLs. Local development still uses the original entry point.
+The build embeds the startup and theme scripts, plus the two base stylesheets,
+in HTML to remove three blocking requests. It rewrites the font path and includes
+the exact script hashes in the generated `_headers` CSP. Deploy both files
+together without further HTML rewriting. Do not allow arbitrary inline scripts.
 
 On Home, a published display copy that loads ahead of the UI can appear in the
-startup carousel until the interactive one takes over. Icons initialize
+startup carousel even before the cloud script arrives. The cloud script takes
+over the pending read and image; the fallback deadline and signature lifetime
+are measured from the original request, not the handoff. Icons initialize
 independently. Viewer styles load on photo hover, focus or opening (including
 deep links), and viewfinder styles load on first entry to Map.
 
@@ -119,8 +126,9 @@ access this computer via its own localhost.
 	never grant permissions. Neither mode adds an Admin navigation tab. Sessions
 	may persist where the browser allows it; sign in again if needed and sign out
 	on shared devices.
-- The worker forwards only same-origin GET navigations to the network with
-	`cache: no-store`, aborting and showing a fallback if the HTML response does
+- The worker forwards only same-origin GET navigations. It respects the browser
+	cache mode for the bare entry page (including explicit reloads), and uses
+	`no-store` for retries, query strings and other paths. It shows a fallback if the HTML response does
 	not complete within 12 seconds or the server returns a 5xx error. It never
 	reads/writes Cache Storage and does not intercept
 	APIs, upload POSTs, photos, private drafts, or credentials. Ordinary browser
