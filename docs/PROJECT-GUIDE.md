@@ -83,6 +83,12 @@ and signature cache. Same-tab visits with saved previews, other routes
 and refreshes use the direct path. No service-role key is needed. Run
 `node --test tests/home-photos.test.mjs` to check reuse, expiry and failures.
 
+At the top of Home on screens up to 700 CSS pixels wide, the carousel keeps
+the same 1600px display copy. Selected cards retain their layout and controls,
+but their bundled thumbnail requests and cloud observation wait for the slide,
+scrolling, card focus or 2.5 seconds, whichever comes first. Works and the
+detail viewer do not wait for this queue.
+
 ## Install as an Application
 
 This is an online-first PWA, not a native installation package or an offline

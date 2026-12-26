@@ -2280,6 +2280,21 @@
       assert(!document.querySelector('.detail-image').hasAttribute('aria-busy'),'Preload blocked the current photo.');
       state.releaseDisplay();
     })],
+    ['Home interaction gives the mobile display priority over local and cloud cards',async()=>{
+      for (const scroll of [false,true]) {
+        await fixture({width:390,cloudVariants:true,previewCache:true,holdSignReads:true},async({view,document,state})=>{
+          await waitFor(()=>state.signPaths.length && document.querySelector('#photo-grid img'),'first mobile request');
+          const local=document.querySelector('[data-photo="test-second"] img');
+          assert(state.signPaths.length===1 && state.signPaths[0].endsWith('-display.jpg') && !local.hasAttribute('src'),
+            'A grid thumbnail competed with the full display image.');
+          if (scroll) view.dispatchEvent(new view.Event('scroll'));
+          else state.releaseSignReads();
+          await waitFor(()=>local.hasAttribute('src') && state.signPaths.some(path=>path.endsWith('-thumb.jpg')),'released mobile cards');
+          if (scroll) state.releaseSignReads();
+          await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','full mobile display');
+        });
+      }
+    }],
     ['Home interaction on a narrow screen defers the neighboring display image until requested',()=>fixture({width:390,delayDisplay:true},async({document,state})=>{
       await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','first mobile carousel image');
       await waitFor(()=>document.querySelector('.slide-preview-next img')?.naturalWidth,'mobile thumbnail');
@@ -3722,7 +3737,7 @@
       }
     }],
     ['Map dependencies load on demand and topology failures can be retried',()=>fixture({topologyFailures:1},async({view,document,state})=>{
-      assert(!document.querySelector('script[src*="d3-"]'),'Homepage loaded map scripts.');
+      assert(!document.querySelector('script[src*="vendor/d3-"]'),'Homepage loaded map scripts.');
       assert(!document.querySelector('link[href*="viewfinder.css"]'),'Homepage loaded map styles.');
       view.location.hash='/map?globe=0';
       await waitFor(()=>document.querySelector('.map-error'));
@@ -3732,7 +3747,7 @@
       view.location.hash='/map?globe=0';
       await waitFor(()=>document.querySelector('.map-marker'));
       assert(state.topologyReads===2,'Failed topology remained cached.');
-      assert(document.querySelectorAll('script[src*="d3-"]').length===3,'Map scripts were duplicated.');
+      assert(document.querySelectorAll('script[src*="vendor/d3-"]').length===3,'Map scripts were duplicated.');
       const canvas=document.querySelector('#world-map-dots');
       const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
       assert(new Set(data).size>3,'Map canvas is blank.');

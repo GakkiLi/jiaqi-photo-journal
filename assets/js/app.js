@@ -255,7 +255,7 @@ async function preloadPhoto(photo, variant, priority = 'low') {
     return preloadSlide(fallback,priority);
   }
 }
-function photoMarkup(photo, variant = 'original', attributes = '') {
+function photoMarkup(photo, variant = 'original', attributes = '', deferSource = false) {
   const alt=photo===moonPhoto ? siteI18n.t(moonPhoto.alt) : photo.title;
   if (photo.image_error) {
     const label = siteI18n.t('Image unavailable');
@@ -264,7 +264,7 @@ function photoMarkup(photo, variant = 'original', attributes = '') {
   if (photo.storage_path || photo.edited_storage_path) {
     return `<img data-cloud-photo="${escapeHTML(photo.id)}" data-cloud-variant="${variant}" alt="${escapeHTML(alt)}" ${attributes}>`;
   }
-  return `<img src="${escapeHTML(photoURL(photo,variant))}" ${variant!=='original'?`data-fallback-src="${escapeHTML(photoURL(photo))}"`:''} alt="${escapeHTML(alt)}" ${attributes}>`;
+  return `<img ${deferSource?'data-grid-src':'src'}="${escapeHTML(photoURL(photo,variant))}" ${variant!=='original'?`data-fallback-src="${escapeHTML(photoURL(photo))}"`:''} alt="${escapeHTML(alt)}" ${attributes}>`;
 }
 let cloudPhotoObserver;
 let detailZoomCleanup = ()=>{};
@@ -654,7 +654,7 @@ function requestCloudPhoto(image) {
   });
 }
 function hydratePhotoImages(root = document) {
-  const images = root.querySelectorAll('img[data-cloud-photo]:not([data-cloud-queued])');
+  const images = root.querySelectorAll('img[data-cloud-photo]:not([data-cloud-queued]):not([data-defer-thumbs] img)');
   if (!images.length) return;
   if (typeof IntersectionObserver !== 'function') {
     images.forEach(requestCloudPhoto);
@@ -750,8 +750,9 @@ function filterOptions(key) {
   if (selected && !counts.has(selected)) counts.set(selected,0);
   return [...counts].sort(([first],[second])=>first.localeCompare(second,undefined,{sensitivity:'base'}));
 }
-function photoCard(photo, index) {
-  return `<article class="photo-card"><button class="photo-open" data-photo="${photo.id}" aria-label="View photograph: ${escapeHTML(photo.title)}">${photoMarkup(photo,'thumb','loading="lazy" fetchpriority="low" decoding="async"')}<span class="image-arrow">${icon('arrow-up-right')}</span></button><div class="photo-meta"><h3>${escapeHTML(photo.title)}</h3><span>${escapeHTML(photo.date.replaceAll('-','.'))}</span></div><p class="photo-caption">${icon('map-pin')}${escapeHTML(photo.location || 'Location not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div></article>`;
+function photoCard(photo, deferSource = false) {
+  const thumbnail=photoMarkup(photo,'thumb','loading="lazy" fetchpriority="low" decoding="async"',deferSource);
+  return `<article class="photo-card"><button class="photo-open" data-photo="${photo.id}" aria-label="View photograph: ${escapeHTML(photo.title)}">${thumbnail}<span class="image-arrow">${icon('arrow-up-right')}</span></button><div class="photo-meta"><h3>${escapeHTML(photo.title)}</h3><span>${escapeHTML(photo.date.replaceAll('-','.'))}</span></div><p class="photo-caption">${icon('map-pin')}${escapeHTML(photo.location || 'Location not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div></article>`;
 }
 function matchingPhotos({category=route().category,tag=route().tag,place=route().location,query=searchText}={}) {
   const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -796,7 +797,7 @@ function monthlyPhotos(photos) {
   return [...groups].map(([month,items])=>{
     const heading = `photo-month-${month || 'unspecified'}`;
     const label = escapeHTML(monthLabel(month));
-    return `<section class="photo-month" aria-labelledby="${heading}" data-month="${month || 'unspecified'}"><header class="photo-month-heading"><h2 id="${heading}">${month?`<time datetime="${month}">${label}</time>`:label}</h2><span>${siteI18n.countPhotos(items.length)}</span></header><div class="photo-grid">${items.map(photoCard).join('')}</div></section>`;
+    return `<section class="photo-month" aria-labelledby="${heading}" data-month="${month || 'unspecified'}"><header class="photo-month-heading"><h2 id="${heading}">${month?`<time datetime="${month}">${label}</time>`:label}</h2><span>${siteI18n.countPhotos(items.length)}</span></header><div class="photo-grid">${items.map(photo=>photoCard(photo)).join('')}</div></section>`;
   }).join('');
 }
 function locationPhotos(photos) {
@@ -809,7 +810,7 @@ function locationPhotos(photos) {
   return [...groups].map(([place,items],index)=>{
     const heading = `photo-location-${index}`;
     const label = escapeHTML(place || siteI18n.t('Location not specified'));
-    return `<section class="photo-month" aria-labelledby="${heading}" data-location="${escapeHTML(place || 'unspecified')}"><header class="photo-month-heading"><h2 id="${heading}">${label}</h2><span>${siteI18n.countPhotos(items.length)}</span></header><div class="photo-grid">${items.map(photoCard).join('')}</div></section>`;
+    return `<section class="photo-month" aria-labelledby="${heading}" data-location="${escapeHTML(place || 'unspecified')}"><header class="photo-month-heading"><h2 id="${heading}">${label}</h2><span>${siteI18n.countPhotos(items.length)}</span></header><div class="photo-grid">${items.map(photo=>photoCard(photo)).join('')}</div></section>`;
   }).join('');
 }
 function collectionViewTools() {
@@ -840,7 +841,7 @@ function homeSelectedPhotos(photos) {
   homeSelectedIds = kept;
   return kept.map(id => byId.get(id));
 }
-function renderGrid() {
+function renderGrid(firstSlide) {
   const photos = filteredPhotos();
   const home = route().isHome;
   const shown = home && !searchText ? homeSelectedPhotos(photos) : photos;
@@ -853,7 +854,9 @@ function renderGrid() {
     siteI18n.apply(grid);
     return;
   }
-  grid.innerHTML = shown.length ? grouped?(byLocation?locationPhotos(shown):monthlyPhotos(shown)):shown.map(photoCard).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
+  const defer=Boolean(firstSlide && compactSlideshow.matches && !window.scrollY);
+  grid.toggleAttribute('data-defer-thumbs',defer);
+  grid.innerHTML = shown.length ? grouped?(byLocation?locationPhotos(shown):monthlyPhotos(shown)):shown.map(photo=>photoCard(photo,defer)).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
   const summary = $('#collection-summary');
   if (summary) {
     const current = route();
@@ -862,7 +865,25 @@ function renderGrid() {
   }
   icons();
   siteI18n.apply($('#main'));
-  hydratePhotoImages(grid);
+  if (!defer) return hydratePhotoImages(grid);
+  // Keep the cards interactive, but give the full-resolution slide a head start.
+  const controller=new AbortController();
+  const release=()=>{
+    if (controller.signal.aborted) return;
+    controller.abort();
+    clearTimeout(timer);
+    if (!grid.isConnected) return;
+    grid.removeAttribute('data-defer-thumbs');
+    for (const image of grid.querySelectorAll('img[data-grid-src]')) {
+      image.src=image.dataset.gridSrc;
+      delete image.dataset.gridSrc;
+    }
+    hydratePhotoImages(grid);
+  };
+  const timer=setTimeout(release,2500);
+  window.addEventListener('scroll',release,{passive:true,signal:controller.signal});
+  grid.addEventListener('focusin',release,{signal:controller.signal});
+  firstSlide.finally(release);
 }
 function galleryTools() {
   const current = route();
@@ -1218,8 +1239,7 @@ function render(refreshGuestbook=false) {
       $('#slideshow-image').replaceWith(preview);
     }
     mountSlideAutoplay($('.slideshow'));
-    renderSlide();
-    renderGrid();
+    renderGrid(renderSlide());
   } else if (current.isAbout) {
     $('#main').innerHTML = `<div class="page-shell"><div class="page-heading"><div><span class="eyebrow">BEHIND THE LENS</span><h1>Beyond the frame</h1></div></div><section class="about-layout"><div class="about-image"><img src="Leica_Photo/optimized/L1000209.jpg-display.jpg" data-fallback-src="${imageURL('L1000209.jpg')}" alt="Black-and-white photograph of a bird on a wire against the sky"><span>STAY CURIOUS. KEEP WANDERING.</span></div><div class="about-copy"><span class="eyebrow">${escapeHTML(profile.english)} / PHOTO JOURNAL</span><h2>${escapeHTML(profile.name)}</h2><p>${escapeHTML(profile.bio)}</p><div class="about-info"><span>${icon('map-pin')}${escapeHTML(profile.location)}</span>${profile.email ? `<a href="mailto:${escapeHTML(profile.email)}">${icon('mail')}Get in touch</a>` : ''}</div><div class="about-stats"><div><strong>${String(allPhotos().length).padStart(2,'0')}</strong><span>Photographs</span></div><div><strong>04</strong><span>Perspectives</span></div><div><strong>${new Set(allPhotos().flatMap(photo => photo.tags)).size}</strong><span>Tags</span></div></div></div></section>${camerasSectionMarkup()}</div>`;
     $('#main .page-shell').insertAdjacentHTML('beforeend', `<section class="contact-section connect-section" id="contact" tabindex="-1" aria-labelledby="contact-heading"><span class="eyebrow">LET'S CONNECT</span><h2 id="contact-heading">Get in touch</h2><p>Leave a public note in the guestbook, or send a private inquiry for prints, collaborations, and licensing.</p><div id="guestbook" class="connect-layout guestbook-section"><div class="connect-form-col"><div class="connect-tabs" role="tablist" aria-label="Message type"><button type="button" class="connect-tab" role="tab" data-connect-mode="private" aria-selected="true" aria-controls="contact-form-panel">Private inquiry</button><button type="button" class="connect-tab" role="tab" data-connect-mode="guestbook" aria-selected="false" aria-controls="guestbook-form-panel">Public guestbook</button></div><div id="contact-form-panel" role="tabpanel"></div><div id="guestbook-form-panel" role="tabpanel" data-guestbook-form-host hidden></div></div><div class="connect-messages-col" data-guestbook-list-host></div></div></section>`);
@@ -1697,7 +1717,7 @@ function refreshPublicView(changed) {
     const photo = photosById.get(button.dataset.photo);
     const image = button.querySelector('img');
     if (!photo || !image || photo.image_error) continue;
-    if (image.dataset.cloudPhoto) continue;
+    if (image.dataset.cloudPhoto || image.dataset.gridSrc) continue;
     const source = photoURL(photo,'thumb');
     if (image.getAttribute('src')!==source) image.src=source;
     image.dataset.fallbackSrc=photoURL(photo);
