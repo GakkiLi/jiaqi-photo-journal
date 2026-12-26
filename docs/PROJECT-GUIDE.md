@@ -71,6 +71,16 @@ startup carousel until the interactive one takes over. Icons initialize
 independently. Viewer styles load on photo hover, focus or opening (including
 deep links), and viewfinder styles load on first entry to Map.
 
+On a fresh HTTPS home visit, `/api/home-photos` combines the anonymous published
+read and first display signature. Each request checks all metadata pages again.
+Only the latest display signature can be reused by a warm Netlify Edge instance,
+for less than three minutes and only for the same published variant. The browser
+subtracts its age from the four-minute reuse window. The response is private
+and never cached. Signing failures retain the metadata; endpoint failures fall
+back to direct Supabase reads. Same-tab visits with saved previews, other routes
+and refreshes use the direct path. No service-role key is needed. Run
+`node --test tests/home-photos.test.mjs` to check reuse, expiry and failures.
+
 ## Install as an Application
 
 This is an online-first PWA, not a native installation package or an offline

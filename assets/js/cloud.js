@@ -547,8 +547,32 @@ const cloud = (() => {
     firstImage=null;
     return image?.src===url ? image : null;
   }
+  async function firstPublicRead() {
+    if (location.protocol!=='https:' || (location.hash.split('?')[0] || '#/')!=='#/') return rows(null);
+    try {
+      if (sessionStorage.getItem(imageSessionKey)) return rows(null);
+      const start=Date.now();
+      const response=await fetch('/api/home-photos',{cache:'no-store',signal:AbortSignal.timeout(4500)});
+      if (!response.ok) throw new Error(`Home request returned ${response.status}`);
+      const {records,preview}=await response.json();
+      if (!Array.isArray(records) || records.some(row=>row?.published!==true)) throw new Error('Invalid public gallery');
+      if (preview && !isAdmin()) {
+        const first=slideshowPhotos(photos(decoratePhotos(records)))[0];
+        const {path,signedURL,ageMs}=preview;
+        if (first && publicPreviewPaths([first]).has(path) && path.endsWith('-display.jpg') &&
+            Number.isFinite(ageMs) && ageMs>=0 && ageMs<180000 &&
+            typeof signedURL==='string' && signedURL.startsWith(`/object/sign/${bucket}/${path}?token=`)) {
+          signedImages.set(path,{url:projectURL+'/storage/v1'+signedURL,expiresAt:start+imageReuseMs-ageMs,public:true});
+        }
+      }
+      return records;
+    } catch (error) {
+      console.warn('Home acceleration unavailable; reading directly:',error);
+      return rows(null);
+    }
+  }
   // A fast metadata response can start the hero download while the UI scripts are still in flight.
-  let firstRead = rows(null).then(data=>{
+  let firstRead = firstPublicRead().then(data=>{
     const published=decoratePhotos(data);
     restorePublicPreviews(published);
     if (!started && (location.hash.split('?')[0] || '#/')==='#/') {
