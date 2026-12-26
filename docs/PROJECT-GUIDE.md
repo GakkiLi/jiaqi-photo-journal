@@ -77,7 +77,9 @@ Only the latest display signature can be reused by a warm Netlify Edge instance,
 for less than three minutes and only for the same published variant. The browser
 subtracts its age from the four-minute reuse window. The response is private
 and never cached. Signing failures retain the metadata; endpoint failures fall
-back to direct Supabase reads. Same-tab visits with saved previews, other routes
+back to direct Supabase reads. If the edge takes over a second, the direct read
+starts in parallel and only the first successful result can populate the gallery
+and signature cache. Same-tab visits with saved previews, other routes
 and refreshes use the direct path. No service-role key is needed. Run
 `node --test tests/home-photos.test.mjs` to check reuse, expiry and failures.
 

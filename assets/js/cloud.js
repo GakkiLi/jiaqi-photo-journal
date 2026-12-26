@@ -547,29 +547,44 @@ const cloud = (() => {
     firstImage=null;
     return image?.src===url ? image : null;
   }
+  async function edgeGallery() {
+    const response=await fetch('/api/home-photos',{cache:'no-store',signal:AbortSignal.timeout(4500)});
+    if (!response.ok) throw new Error(`Home request returned ${response.status}`);
+    const {records,preview}=await response.json();
+    if (!Array.isArray(records) || records.some(row=>row?.published!==true)) throw new Error('Invalid public gallery');
+    return {records,preview};
+  }
   async function firstPublicRead() {
     if (location.protocol!=='https:' || (location.hash.split('?')[0] || '#/')!=='#/') return rows(null);
     try {
       if (sessionStorage.getItem(imageSessionKey)) return rows(null);
-      const start=Date.now();
-      const response=await fetch('/api/home-photos',{cache:'no-store',signal:AbortSignal.timeout(4500)});
-      if (!response.ok) throw new Error(`Home request returned ${response.status}`);
-      const {records,preview}=await response.json();
-      if (!Array.isArray(records) || records.some(row=>row?.published!==true)) throw new Error('Invalid public gallery');
-      if (preview && !isAdmin()) {
-        const first=slideshowPhotos(photos(decoratePhotos(records)))[0];
-        const {path,signedURL,ageMs}=preview;
-        if (first && publicPreviewPaths([first]).has(path) && path.endsWith('-display.jpg') &&
-            Number.isFinite(ageMs) && ageMs>=0 && ageMs<180000 &&
-            typeof signedURL==='string' && signedURL.startsWith(`/object/sign/${bucket}/${path}?token=`)) {
-          signedImages.set(path,{url:projectURL+'/storage/v1'+signedURL,expiresAt:start+imageReuseMs-ageMs,public:true});
-        }
-      }
-      return records;
     } catch (error) {
-      console.warn('Home acceleration unavailable; reading directly:',error);
-      return rows(null);
+      console.warn('Cannot check saved previews:',error);
     }
+    const start=Date.now();
+    // A slow edge route should not add a full timeout before the direct read.
+    let timer;
+    let beginDirect;
+    const direct=new Promise(resolve=>{
+      beginDirect=resolve;
+      timer=setTimeout(resolve,1000);
+    }).then(async()=>({records:await rows(null)}));
+    const edge=edgeGallery().catch(error=>{
+      console.warn('Home acceleration unavailable; reading directly:',error);
+      beginDirect();
+      throw error;
+    });
+    const {records,preview}=await Promise.any([edge,direct]).finally(()=>clearTimeout(timer));
+    if (preview && !isAdmin()) {
+      const first=slideshowPhotos(photos(decoratePhotos(records)))[0];
+      const {path,signedURL,ageMs}=preview;
+      if (first && publicPreviewPaths([first]).has(path) && path.endsWith('-display.jpg') &&
+          Number.isFinite(ageMs) && ageMs>=0 && ageMs<180000 &&
+          typeof signedURL==='string' && signedURL.startsWith(`/object/sign/${bucket}/${path}?token=`)) {
+        signedImages.set(path,{url:projectURL+'/storage/v1'+signedURL,expiresAt:start+imageReuseMs-ageMs,public:true});
+      }
+    }
+    return records;
   }
   // A fast metadata response can start the hero download while the UI scripts are still in flight.
   let firstRead = firstPublicRead().then(data=>{
