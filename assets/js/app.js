@@ -978,6 +978,8 @@ async function renderSlide(direction = 0) {
   try {
     photo = photos[index];
     const nextImage = (await preloadPhoto(photo,'display','high')).cloneNode();
+    nextImage.removeAttribute('data-startup');
+    nextImage.removeAttribute('data-photo-id');
     nextImage.alt = photo.title;
     // A later click or a page re-render supersedes this entire three-image set.
     if (request !== slideRequest || !stage.isConnected) return;
@@ -1179,6 +1181,8 @@ function render(refreshGuestbook=false) {
   });
   positionNavLeaf(Boolean(previousNav && previousNav !== mainNav.querySelector('[data-nav].active')));
   if (current.isMap) {
+    const template=$('#map-style');
+    if (template) template.replaceWith(template.content);
     const globeMode=new URLSearchParams(location.hash.split('?')[1] || '').get('globe');
     $('[data-nav="map"]').setAttribute('href',globeMode==='0'?'#/map?globe=0':globeMode==='1'?'#/map?globe=1':'#/map');
   } else globalThis.siteMap?.dispose();
@@ -1205,8 +1209,14 @@ function render(refreshGuestbook=false) {
       empty.textContent=siteI18n.t('The world map could not be loaded. Please check your connection and try again.');
     });
   } else if (current.isHome) {
+    const preview = $('#startup-photo img, #slideshow-image[data-startup]');
     const weeklyPhotos=weeklyUpdatePhotos();
     $('#main').innerHTML = `<div class="portfolio-home"><section class="slideshow" aria-label="Selected photographs" aria-roledescription="carousel" tabindex="0"><div class="slide-stage"><button type="button" class="slide-open" aria-label="View photograph" title="View photograph" disabled><img id="slideshow-image" alt="" fetchpriority="high"><span class="slide-zoom-hint" aria-hidden="true">${icon('zoom-in')}</span></button></div><div class="slide-bar"><span id="slide-title"></span><div class="slide-controls"><button class="icon-button" data-slide-step="-1" aria-label="Previous slide" title="Previous slide">${icon('arrow-left')}</button><span id="slide-counter" aria-live="polite"></span><button class="icon-button" data-slide-step="1" aria-label="Next slide" title="Next slide">${icon('arrow-right')}</button></div><a href="#/works" class="text-link">Explore the collection ${icon('arrow-up-right')}</a></div></section><section class="home-selected" aria-label="Recent photographs"><div class="section-heading"><div class="home-section-title"><h2>Selected photographs</h2>${weeklyPhotos.length?`<button type="button" class="weekly-update-link" data-weekly-update aria-haspopup="dialog">${icon('calendar-days')}<span>This week</span></button>`:''}</div><a href="#/works" class="text-link">All works ${icon('arrow-up-right')}</a></div><div class="photo-grid" id="photo-grid"></div></section></div>`;
+    if (preview && (cloud.publicPhotoStatus==='loading' || preview.dataset.photoId===slideshowPhotos()[0]?.id)) {
+      preview.id='slideshow-image';
+      preview.dataset.startup='true';
+      $('#slideshow-image').replaceWith(preview);
+    }
     mountSlideAutoplay($('.slideshow'));
     renderSlide();
     renderGrid();
@@ -1334,10 +1344,34 @@ function openMoonAlbum() {
   siteI18n.apply(dialog);
   dialog.showModal();
 }
+function loadDetailStyle() {
+  const template=$('#detail-style');
+  if (!template) return;
+  const link=template.content.querySelector('link');
+  const dialog=$('#photo-dialog');
+  dialog.dataset.loadingStyle='true';
+  link.onload=()=>{delete dialog.dataset.loadingStyle;};
+  link.onerror=()=>{
+    console.error('Photograph viewer stylesheet could not load.');
+    delete dialog.dataset.loadingStyle;
+    link.replaceWith(template);
+    template.content.append(link);
+  };
+  template.replaceWith(template.content);
+}
+function prepareViewer(event) {
+  if (!event.target.closest('.photo-open,.slide-open')) return;
+  loadDetailStyle();
+  document.removeEventListener('pointerover',prepareViewer);
+  document.removeEventListener('focusin',prepareViewer);
+}
+document.addEventListener('pointerover',prepareViewer);
+document.addEventListener('focusin',prepareViewer);
 function showPhoto(id, keepList = false, useCarousel = false) {
   const isMoonPhoto=id===moonPhoto.id && $('#moon-album').open && route().isMap;
   const photo = isMoonPhoto ? moonPhoto : allPhotos().find(item => item.id === id);
   if (!photo) return;
+  loadDetailStyle();
   cancelDetailLoad();
   clearDetailZoom();
   activePhotoId = id;

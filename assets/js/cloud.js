@@ -518,6 +518,13 @@ const cloud = (() => {
     return pending;
   }
   let firstImage;
+  function presentFirstImage() {
+    const stage=document.querySelector('#startup-photo');
+    if (!stage || started || !firstImage?.naturalWidth || (location.hash.split('?')[0] || '#/')!=='#/') return;
+    stage.querySelector('.slide-open').replaceChildren(firstImage);
+    stage.hidden=false;
+    window.addEventListener('hashchange',()=>{stage.hidden=true;},{once:true});
+  }
   async function warmHomePhoto(records) {
     const photo=slideshowPhotos(photos(records))[0];
     const path=photo?.edited_storage_path || photo?.storage_path;
@@ -525,8 +532,14 @@ const cloud = (() => {
     const url=await resolveStoragePath(variantPath(path,'display'));
     if (started || (location.hash.split('?')[0] || '#/')!=='#/') return;
     firstImage=new Image();
+    firstImage.alt=photo.title;
+    firstImage.dataset.photoId=photo.id;
     firstImage.fetchPriority='high';
     firstImage.decoding='async';
+    firstImage.addEventListener('load',()=>{
+      if (document.readyState==='loading') document.addEventListener('readystatechange',presentFirstImage,{once:true});
+      else presentFirstImage();
+    },{once:true});
     firstImage.src=url;
   }
   function takeFirstImage(url) {

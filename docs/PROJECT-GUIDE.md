@@ -59,9 +59,17 @@ credentials, and image backups outside the public deployment directory. Do not
 archive live images, executable vendor dependencies, or their licenses merely
 because they have not changed recently.
 
-Deploy the repository root with the complete new `assets` directory. No build
-step or Netlify publish-directory change is required. Upload the updated entry
-point and resources together; do not retain obsolete root JS/CSS copies.
+Netlify runs `node scripts/build.mjs` and publishes `dist/`. For a manual release,
+build from a clean checkout and upload only that output. The build generates the
+changelog there, then rewrites application JS/CSS references (including lazy
+imports) using hashes of the final bytes. Only fingerprinted application files in
+`assets/static/` get a year of immutable caching. Keep HTML and the service
+worker revalidatable. Local development still uses the original entry point.
+
+On Home, a published display copy that loads ahead of the UI can appear in the
+startup carousel until the interactive one takes over. Icons initialize
+independently. Viewer styles load on photo hover, focus or opening (including
+deep links), and viewfinder styles load on first entry to Map.
 
 ## Install as an Application
 

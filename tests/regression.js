@@ -419,7 +419,7 @@
           throw new Error('Real cloud operations are forbidden in regression tests.');
         }
         state.reads++;
-        if (state.reads===1) state.readBeforeRender=!document.querySelector('.portfolio-home');
+        if (state.reads===1) state.readBeforeRender=!!document.querySelector('.startup') || document.readyState==='loading';
         const shouldFail=state.failPublicRead || state.reads <= (options.failures || 0);
         if (state.holdConcurrentPublicReads) {
           const pending={fail:shouldFail,release:null};
@@ -740,7 +740,7 @@
     if (options.cachedMapBackground) {
       const cachedStyle=documentCopy.createElement('style');
       cachedStyle.textContent=':root .world-map-wrap{background:#d8d8d4}';
-      documentCopy.head.insertBefore(cachedStyle,documentCopy.querySelector('link[href^="assets/css/theme.css"]'));
+      documentCopy.head.insertBefore(cachedStyle,documentCopy.querySelector('#theme-style'));
     }
     const base = documentCopy.createElement('base');
     base.href = root.href;
@@ -1609,6 +1609,9 @@
       const dialog=document.querySelector('#photo-dialog');
       await waitFor(()=>document.querySelector('[data-photo="test-first"]'),'photo card');
       const card=document.querySelector('[data-photo="test-first"]');
+      assert(!document.querySelector('link[href*="detail-viewer.css"]'),'Viewer styles loaded before any photo interaction.');
+      card.focus();
+      await waitFor(()=>document.querySelector('link[href*="detail-viewer.css"]')?.sheet,'viewer styles on keyboard focus');
       const hasLoader=stage=>stage.hasAttribute('data-loader-visible');
       const isBusy=stage=>stage.getAttribute('aria-busy')==='true';
       function open() {
@@ -1731,6 +1734,7 @@
       assert(stage.querySelector('img').dataset.cloudLoading==='true','Open viewer waited for viewport observation.');
       assert(stage.getAttribute('aria-busy')==='true','Viewer did not indicate that the display image is loading.');
       const loader=stage.querySelector('.detail-loader');
+      await waitFor(()=>document.querySelector('link[href*="detail-viewer.css"]')?.sheet,'viewer styles on direct open');
       await waitFor(()=>view.getComputedStyle(loader).visibility==='visible','Paper Fold loading indicator');
       assert(loader?.getAttribute('aria-hidden')==='true' && loader.querySelectorAll('.um-paper-fold .leaf').length===3 &&
         view.getComputedStyle(stage.querySelector('img')).opacity==='0',
@@ -3217,6 +3221,7 @@
       assert(dialog.querySelector('.moon-credit-notice').textContent==='Easter egg: this photograph was taken by NASA, not by me.' &&
         album.querySelector('.moon-album-count').textContent==='1 photograph','English localization did not update the open dialogs.');
       const notice=dialog.querySelector('.moon-credit-notice');
+      await waitFor(()=>document.querySelector('link[href*="detail-viewer.css"]')?.sheet,'lunar viewer styles');
       const light={color:view.getComputedStyle(notice).color,background:view.getComputedStyle(notice).backgroundColor};
       document.querySelector('#theme-toggle').click();
       const dark={color:view.getComputedStyle(notice).color,background:view.getComputedStyle(notice).backgroundColor};
@@ -3718,8 +3723,10 @@
     }],
     ['Map dependencies load on demand and topology failures can be retried',()=>fixture({topologyFailures:1},async({view,document,state})=>{
       assert(!document.querySelector('script[src*="d3-"]'),'Homepage loaded map scripts.');
+      assert(!document.querySelector('link[href*="viewfinder.css"]'),'Homepage loaded map styles.');
       view.location.hash='/map?globe=0';
       await waitFor(()=>document.querySelector('.map-error'));
+      assert(document.querySelector('link[href*="viewfinder.css"]'),'Map styles were not requested.');
       view.location.hash='/about';
       await waitFor(()=>document.querySelector('#contact'));
       view.location.hash='/map?globe=0';

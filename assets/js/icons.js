@@ -74,3 +74,4 @@ window.lucide = (() => {
 
   return { createIcons };
 })();
+window.lucide.createIcons();

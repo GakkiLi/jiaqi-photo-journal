@@ -7,7 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const outputPath = resolve(rootDir, 'assets', 'js', 'changelog.js');
+const outputPath = resolve(rootDir, process.argv.includes('--dist') ? 'dist' : '.', 'assets', 'js', 'changelog.js');
 
 // Commits that look like "Add ..." in phrasing but are minor copy/docs tweaks (Patch instead of Minor).
 const patchOverrides = new Set([

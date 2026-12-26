@@ -32,6 +32,10 @@
 :root #open-upload{width:30px;height:30px;border:0;margin-left:10px;color:#999}
 :root #main{display:flow-root}
 :root #main>.startup{min-height:100svh}
+:root #photo-dialog[data-loading-style]{opacity:0}
+:root #startup-photo .slide-open{cursor:default}
+:root #startup-photo img{width:100%;height:100%;min-height:0;object-fit:contain}
+:root #startup-photo:not([hidden])+.empty-state{padding-top:24px}
 :root .portfolio-home{max-width:1800px;margin:0 auto}
 :root .slideshow[data-pending] .slide-bar{visibility:hidden}
 :root .home-selected #photo-grid:has(>[role="status"]){min-height:65svh}
