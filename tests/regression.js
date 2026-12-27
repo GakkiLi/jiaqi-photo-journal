@@ -1009,9 +1009,12 @@
       view.frameElement.style.height='390px';
       await waitFor(()=>Number(viewport.dataset.zoomScale)===1,'rotation restored fit');
     })],
-    ['Detail touch swipe follows the finger, cancels, steps once and dismisses down',()=>fixture({width:390,touchViewer:true},async({view,document})=>{
+    ['Detail touch swipe follows the finger, cancels, steps once and dismisses down',()=>fixture({width:320,touchViewer:true},async({view,document})=>{
       view.location.hash='/works?order=oldest';
       await waitFor(()=>document.querySelector('.photo-month [data-photo="test-first"]'),'touch gallery');
+      const filters=document.querySelector('.gallery-filters');
+      filters.querySelectorAll('select').forEach(select=>select.add(new view.Option('A long location or tag name','long')));
+      assert(filters.getBoundingClientRect().right<=view.innerWidth,'Wide filter labels pushed the mobile viewer off screen.');
       document.querySelector('[data-photo="test-first"]').click();
       const dialog=document.querySelector('#photo-dialog');
       const touch=(type,clientX,clientY)=>dialog.querySelector('.detail-viewport').dispatchEvent(new view.PointerEvent(type,{

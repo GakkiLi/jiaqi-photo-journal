@@ -60,7 +60,7 @@
 :root .active-filter .clear-filter{padding:5px 8px;border:0;background:transparent;color:var(--muted);font-size:10px}
 :root .active-filter .clear-filter:hover{color:var(--ink)}
 @media(max-width:1200px){:root .gallery-tools{flex-wrap:wrap;justify-content:flex-start}:root .gallery-tools>.search-box{margin-left:auto}}
-@media(max-width:700px){:root .gallery-filters{order:2}:root .gallery-tools>.search-box{order:3;flex:1 1 100%;width:100%;margin-left:0}:root .filter-control select{max-width:108px}}
+@media(max-width:700px){:root .gallery-filters{order:2;max-width:100%;flex-wrap:wrap}:root .gallery-tools>.search-box{order:3;flex:1 1 100%;width:100%;margin-left:0}:root .filter-control select{max-width:108px}}
 :root :is(a,button,input,select,summary):focus-visible{outline:2px solid currentColor;outline-offset:3px}
 :root :is(.map-marker,.moon-marker,.planet-target):focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 :root .slide-stage{touch-action:pan-y pinch-zoom}
