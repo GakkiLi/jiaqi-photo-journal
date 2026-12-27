@@ -107,11 +107,19 @@ Responses are private and not cached; image bytes still travel directly from
 Supabase. Shared CDN hits depend on edge instance and CDN location, not a
 guaranteed global cache. No storage policy or signing lifetime changes are needed.
 
-At the top of Home on screens up to 700 CSS pixels wide, the carousel keeps
-the same 1600px display copy. Selected cards retain their layout and controls,
+Home preconnects separately for anonymous API fetches and ordinary image loads.
+At the top of Home on all screen sizes, the carousel keeps the same 1600px
+display copy. Selected cards retain their layout and controls,
 but their bundled thumbnail requests and cloud observation wait for the slide,
 scrolling, card focus or 2.5 seconds, whichever comes first. Works and the
 detail viewer do not wait for this queue.
+
+Initial direct metadata pages and public image signing use an eight-second
+deadline per attempt and retry transient failures once after 300 ms while online.
+This does not retry writes. Going offline retires pending signing batches so a
+reconnection can request fresh links without waiting for the old network.
+Late responses cannot overwrite newer signatures. A stalled cloud detail view
+stops the loading indicator after 22 seconds and offers Retry inside the dialog.
 
 ## Install as an Application
 

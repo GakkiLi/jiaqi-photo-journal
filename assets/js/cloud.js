@@ -172,13 +172,18 @@ const cloud = (() => {
     return records.filter(photo=>photo.published)
       .sort((a,b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id));
   }
-  async function publicRequest(path, body) {
+  async function publicRequest(path, body, timeout=20000) {
     const response = await fetch(projectURL + path,{
       method:body ? 'POST' : 'GET',
       headers:{apikey:publicKey,'Content-Type':'application/json'},
       body:body ? JSON.stringify(body) : undefined,
-      signal:AbortSignal.timeout(20000)
+      signal:AbortSignal.timeout(timeout)
     });
+    if (response.status>=500 && !response.headers.get('Content-Type')?.includes('application/json')) {
+      const error=new Error(`Cloud request failed (${response.status}).`);
+      error.status=response.status;
+      throw error;
+    }
     const data = await response.json();
     if (!response.ok) {
       const error=new Error(data.message || data.error || `Cloud request failed (${response.status}).`);
@@ -342,7 +347,7 @@ const cloud = (() => {
     }
     return data;
   }
-  async function rows(api, includeUnpublished = false) {
+  async function rows(api, includeUnpublished = false, initial = false) {
     const result = [];
     let offset=0;
     let includeCountryCode=true;
@@ -352,7 +357,7 @@ const cloud = (() => {
       try {
         const response = api ? await api.from('portfolio_photos').select(columns)
           .order('sort_order').order('id').range(offset,offset+99) : {
-            data:await publicRequest(`/rest/v1/portfolio_photos?select=${columns}&published=eq.true&order=sort_order.asc,id.asc&limit=100&offset=${offset}`)
+            data:await readPublicPage(`/rest/v1/portfolio_photos?select=${columns}&published=eq.true&order=sort_order.asc,id.asc&limit=100&offset=${offset}`,initial)
           };
         fail(response.error);
         data=response.data;
@@ -423,15 +428,26 @@ const cloud = (() => {
       console.warn('Could not restore the photograph session cache:',error);
     }
   }
-  async function signPublicImages(paths) {
-    const sign = ()=>publicRequest(`/storage/v1/object/sign/${bucket}`,{paths,expiresIn:300});
+  function networkFailure(error) {
+    return navigator.onLine===false || error instanceof TypeError || error.status>=500 ||
+      error.name==='TimeoutError' || error.name==='AbortError' ||
+      (error instanceof AggregateError && error.errors.some(networkFailure));
+  }
+  async function retryPublicRead(request) {
     try {
-      return await sign();
+      return await request();
     } catch (error) {
-      if (!(error instanceof TypeError || error.status>=500) || navigator.onLine===false) throw error;
+      if (!networkFailure(error) || navigator.onLine===false) throw error;
       await new Promise(resolve=>setTimeout(resolve,300));
-      return sign();
+      if (navigator.onLine===false) throw error;
+      return request();
     }
+  }
+  function readPublicPage(path,initial) {
+    return initial ? retryPublicRead(()=>publicRequest(path,null,8000)) : publicRequest(path);
+  }
+  function signPublicImages(paths) {
+    return retryPublicRead(()=>publicRequest(`/storage/v1/object/sign/${bucket}`,{paths,expiresIn:300},8000));
   }
   function publicSignatures(entries,paths) {
     if (location.protocol!=='https:' || entries.length>2 || !entries.every(([,entry])=>entry.displayId)) {
@@ -475,6 +491,7 @@ const cloud = (() => {
     queueMicrotask(async()=>{
       imageSignScheduled = false;
       const entries=[...imageSignQueue].slice(0,100);
+      if (!entries.length) return;
       entries.forEach(([path])=>imageSignQueue.delete(path));
       const paths=entries.map(([path])=>path);
       const adminRequest = isAdmin() && Boolean(state.client);
@@ -491,6 +508,7 @@ const cloud = (() => {
         }
         const byPath=new Map(items.map(item=>[item.path,item]));
         for (const [path,request] of entries) {
+          if (pendingImages.get(path)!==request) continue;
           const item=byPath.get(path);
           if (item?.unavailable) {
             request.reject(new DOMException('Published display has changed or is unavailable.','NotFoundError'));
@@ -507,7 +525,9 @@ const cloud = (() => {
       } catch (error) {
         entries.forEach(([,request])=>request.reject(error));
       } finally {
-        paths.forEach(path=>pendingImages.delete(path));
+        for (const [path,request] of entries) {
+          if (pendingImages.get(path)===request) pendingImages.delete(path);
+        }
         if (imageSignQueue.size) scheduleImageSigning();
       }
     });
@@ -540,11 +560,17 @@ const cloud = (() => {
   async function resolveStoragePath(path,displayId) {
     const cached = signedImages.get(path);
     if (cached && cached.expiresAt>Date.now()) return cached.url;
-    if (pendingImages.has(path)) return pendingImages.get(path);
-    const pending=new Promise((resolve,reject)=>imageSignQueue.set(path,{resolve,reject,displayId}));
-    pendingImages.set(path,pending);
+    if (navigator.onLine===false) throw new DOMException('Offline','AbortError');
+    if (pendingImages.has(path)) return pendingImages.get(path).promise;
+    const request={displayId};
+    request.promise=new Promise((resolve,reject)=>{
+      request.resolve=resolve;
+      request.reject=reject;
+    });
+    imageSignQueue.set(path,request);
+    pendingImages.set(path,request);
     scheduleImageSigning();
-    return pending;
+    return request.promise;
   }
   async function warmHomePhoto(records) {
     const photo=slideshowPhotos(photos(records))[0];
@@ -555,14 +581,14 @@ const cloud = (() => {
   }
   async function firstPublicRead() {
     const pending=homeStartup.claim();
-    if (!pending) return rows(null);
+    if (!pending) return rows(null,false,true);
     // A slow edge route should not add a full timeout before the direct read.
     let timer;
     let beginDirect;
     const direct=new Promise(resolve=>{
       beginDirect=resolve;
       timer=setTimeout(resolve,Math.max(0,homeStartup.start+1000-Date.now()));
-    }).then(async()=>({records:await rows(null)}));
+    }).then(async()=>({records:await rows(null,false,true)}));
     const edge=pending.then(result=>{
       if (!result.error) return result;
       console.warn('Home acceleration unavailable; reading directly:',result.error);
@@ -719,7 +745,13 @@ const cloud = (() => {
     document.addEventListener('visibilitychange',()=>{
       if (!document.hidden && performance.now()-lastPublicRead>=10000) autoRefresh();
     });
-    window.addEventListener('offline',()=>{automaticRead=null;});
+    window.addEventListener('offline',()=>{
+      automaticRead=null;
+      // A reconnect must not join a signing batch stranded on the old network.
+      for (const request of pendingImages.values()) request.reject(new DOMException('Offline','AbortError'));
+      pendingImages.clear();
+      imageSignQueue.clear();
+    });
     window.addEventListener('online',()=>autoRefresh());
     const published = autoRefresh();
     const shouldInitAuth = route().isAdmin || Boolean(globalThis.supabase) || hasStoredAuthSession();
@@ -738,7 +770,7 @@ const cloud = (() => {
   }
   globalThis.siteAdminTools = ensureAdminTools;
   return {photos,takeFirstImage,get publicPhotoStatus() { return publicPhotoStatus; },renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,isAdmin,authReady,ensureAdminTools,ensureMap,mountConnect,
-    cachedDisplayURL,getPhotoRating,submitPhotoRating,
+    cachedDisplayURL,networkFailure,recover,getPhotoRating,submitPhotoRating,
     contact:{submit:contactSubmit,adminPage:contactAdminPage,manage:contactManage},
     guestbook:{projectURL,publicPage:guestbookPublicPage,submit:guestbookSubmit,adminPage:guestbookAdminPage,
       moderate:guestbookModerate,revision:guestbookRevision,restore:guestbookRestore,setBusy}};

@@ -71,13 +71,13 @@ function preloadSlide(url, priority = 'low') {
   let cancel;
   let settled = false;
   const pending = new Promise((resolve,reject) => {
-    const timer = setTimeout(()=>cancel(),15000);
-    cancel = ()=>{
+    const timer = setTimeout(()=>cancel('TimeoutError'),15000);
+    cancel = (reason='AbortError')=>{
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       image.removeAttribute('src');
-      reject(new Error('Photograph loading timed out or was cancelled.'));
+      reject(new DOMException('Photograph loading timed out or was cancelled.',reason));
     };
     if (!early) image.src = url;
     image.decode().then(()=>{ settled = true; clearTimeout(timer); resolve(image); },error=>{
@@ -243,13 +243,14 @@ async function preloadPhoto(photo, variant, priority = 'low') {
     return await preloadSlide(url,priority);
   }
   catch (error) {
-    if (priority !== 'high' || error.name==='NotFoundError') throw error;
+    if (priority !== 'high' || error.name==='NotFoundError' || cloud.networkFailure(error)) throw error;
     if (url && navigator.onLine!==false && error.name==='EncodingError') {
       try {
         if (remote) url = await cloud.resolveImage(photo.id,variant,url);
         return await preloadSlide(url,priority);
       } catch (retryError) {
         console.warn('Photograph retry failed:',retryError);
+        if (cloud.networkFailure(retryError)) throw retryError;
       }
     }
     const fallback = remote ? await cloud.resolveImage(photo.id,'original') : photoURL(photo);
@@ -468,6 +469,12 @@ function trackDetailImageLoading(image) {
   let visibleSince;
   const isCurrent = () => cancelDetailLoad === cleanup && dialog.open &&
     image.isConnected && stage.querySelector('img') === image;
+  const deadline = image.dataset.cloudPhoto && setTimeout(()=>{
+    if (!isCurrent()) return;
+    cloud.imageFailure(image.dataset.cloudPhoto,new DOMException('Photograph loading timed out.','TimeoutError'));
+    showImageUnavailable(image);
+    image.removeAttribute('src');
+  },22000);
   const reveal = () => {
     if (!isCurrent()) return;
     if (preview && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -484,6 +491,7 @@ function trackDetailImageLoading(image) {
   };
   const ready = () => {
     if (!isCurrent()) return;
+    clearTimeout(deadline);
     clearTimeout(timer);
     const remaining = visibleSince === undefined ? 0 : DETAIL_LOADER_MIN_VISIBLE_MS - (performance.now() - visibleSince);
     if (remaining > 0) timer = setTimeout(reveal,Math.ceil(remaining));
@@ -498,6 +506,7 @@ function trackDetailImageLoading(image) {
   };
   const cleanup = () => {
     clearTimeout(timer);
+    clearTimeout(deadline);
     preview?.remove();
     image.removeEventListener('load',finish);
     stage.removeAttribute('data-loader-visible');
@@ -517,6 +526,19 @@ function trackDetailImageLoading(image) {
     image.addEventListener('load',finish,{once:true});
   }
 }
+function addDetailRetry(unavailable) {
+  unavailable.setAttribute('role','group');
+  const retry=document.createElement('button');
+  retry.type='button';
+  retry.className='button button-outline';
+  retry.textContent=siteI18n.t('Retry');
+  retry.addEventListener('click',async()=>{
+    retry.disabled=true;
+    try { await cloud.recover(true); }
+    finally { retry.disabled=false; }
+  });
+  unavailable.append(retry);
+}
 function showImageUnavailable(image) {
   if (image.closest('.detail-viewport')) {
     cancelDetailLoad();
@@ -533,6 +555,7 @@ function showImageUnavailable(image) {
   }
   unavailable.innerHTML = `${icon('image-off')}<span>${escapeHTML(siteI18n.t('Image unavailable'))}</span>`;
   image.replaceWith(unavailable);
+  if (unavailable.dataset.cloudPhoto && unavailable.closest('#photo-detail')) addDetailRetry(unavailable);
   icons();
 }
 function retryCloudPhotoImages(root = document) {
@@ -542,6 +565,10 @@ function retryCloudPhotoImages(root = document) {
     image.dataset.cloudVariant=unavailable.dataset.cloudVariant;
     image.alt=unavailable.dataset.cloudAlt;
     unavailable.replaceWith(image);
+    if (image.closest('#photo-detail')) {
+      image.draggable=false;
+      image.fetchPriority='high';
+    }
     trackDetailImageLoading(image);
   });
   hydratePhotoImages(root);
@@ -692,15 +719,17 @@ function requestCloudPhoto(image) {
     try {
       return await cloud.resolveImage(image.dataset.cloudPhoto,image.dataset.cloudVariant);
     } catch (error) {
-      if (image.dataset.cloudVariant==='original' || error.name==='NotFoundError') throw error;
+      if (!image.isConnected || image.dataset.cloudVariant==='original' ||
+          error.name==='NotFoundError' || cloud.networkFailure(error)) throw error;
       return cloud.resolveImage(image.dataset.cloudPhoto,'original');
     }
   };
   load().then(url=>{
     if (image.isConnected) image.src=url;
   }).catch(error=>{
+    if (!image.isConnected) return;
     cloud.imageFailure(image.dataset.cloudPhoto,error);
-    if (image.isConnected) showImageUnavailable(image);
+    showImageUnavailable(image);
   });
 }
 function hydratePhotoImages(root = document) {
@@ -941,7 +970,7 @@ function renderGrid(firstSlide) {
     siteI18n.apply(grid);
     return;
   }
-  const defer=Boolean(firstSlide && compactSlideshow.matches && !window.scrollY);
+  const defer=Boolean(firstSlide && !window.scrollY);
   grid.toggleAttribute('data-defer-thumbs',defer);
   if (grouped) renderCollection(grid,shown,byLocation);
   else grid.innerHTML = shown.length ? shown.map(photo=>photoCard(photo,defer)).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
@@ -1075,8 +1104,9 @@ async function renderSlide(direction = 0) {
   const index = slideIndex;
   const stage = image.closest('.slide-stage');
   const checkOriginalAvailability = photo=>cloud.resolveImage(photo.id,'original').catch(error=>{
+    if (request!==slideRequest || !stage.isConnected || cloud.networkFailure(error)) return;
     cloud.imageFailure(photo.id,error);
-    if (request===slideRequest) renderSlide();
+    renderSlide();
   });
   if (!stage.querySelector('.slide-preview')) {
     stage.insertAdjacentHTML('afterbegin', `<button class="slide-preview slide-preview-prev" data-slide-step="-1" aria-label="View previous photograph"><img alt="" decoding="async"></button><button class="slide-preview slide-preview-next" data-slide-step="1" aria-label="View next photograph"><img alt="" decoding="async"></button>`);
@@ -1133,7 +1163,7 @@ async function renderSlide(direction = 0) {
     const warmDisplay = neighbor=>{
       if (compactSlideshow.matches) return;
       preloadPhoto(neighbor,'display').catch(error=>{
-        if (error.name==='NotFoundError') return;
+        if (error.name==='NotFoundError' || cloud.networkFailure(error)) return;
         if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
       });
     };
@@ -1169,6 +1199,7 @@ async function renderSlide(direction = 0) {
         }
       }).catch(error=>{
         console.warn('Adjacent photograph preview failed:',error);
+        if (cloud.networkFailure(error)) return;
         if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
       });
       warmDisplay(neighbor);
@@ -1217,7 +1248,7 @@ async function renderSlide(direction = 0) {
     console.error('Carousel photographs could not load:',error);
     if (photo?.storage_path || photo?.edited_storage_path) {
       cloud.imageFailure(photo.id,error);
-      renderSlide();
+      if (!cloud.networkFailure(error)) renderSlide();
       return;
     }
     notify('Unable to load the next photographs. Please check your connection and try again.');
@@ -1500,6 +1531,7 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   }
   if (!ratingPreviewEnabled()) loadCommunityRating($('#photo-dialog .photo-rating'));
   if (detailImage) trackDetailImageLoading(detailImage);
+  else if (photo.storage_path || photo.edited_storage_path) addDetailRetry($('#photo-detail .photo-unavailable'));
   hydratePhotoImages($('#photo-detail'));
   // Join the current display's signing microtask, after queuing the visible image first.
   if (detailImage) warmNextDetail();
@@ -1969,6 +2001,10 @@ document.addEventListener('error',event=>{
 },true);
 function usePhotoFallback(image) {
   if (image.dataset.cloudPhoto) {
+    if (navigator.onLine===false) {
+      showImageUnavailable(image);
+      return;
+    }
     if (image.dataset.cloudFallbackAttempted) {
       cloud.imageFailure(image.dataset.cloudPhoto,new Error(`Image request failed: ${image.currentSrc || image.src}`));
       showImageUnavailable(image);
@@ -1982,9 +2018,10 @@ function usePhotoFallback(image) {
     cloud.resolveImage(image.dataset.cloudPhoto,'original').then(url=>{
       if (image.isConnected) image.src=url;
     }).catch(error=>{
+      if (!image.isConnected) return;
       console.error('Original cloud photograph could not load:',error);
       cloud.imageFailure(image.dataset.cloudPhoto,error);
-      if (image.isConnected) showImageUnavailable(image);
+      showImageUnavailable(image);
     });
     return;
   }

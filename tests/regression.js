@@ -1624,7 +1624,11 @@
       view.dispatchEvent(event);
       assert(event.defaultPrevented,'Unload was not prevented.');
     })],
-    ['Public reads recover after initial failure even when authentication fails',()=>fixture({failures:1,authFailure:true},async({view,document,state})=>{
+    ['Public reads retry a transient first load without a manual refresh',()=>fixture({failures:1},async({document,state})=>{
+      await waitFor(()=>document.querySelectorAll('[data-photo]').length===2,'automatic initial retry');
+      assert(state.reads===2 && !document.querySelector('#cloud-status button'),'First read did not recover cleanly.');
+    })],
+    ['Public reads recover after initial failure even when authentication fails',()=>fixture({failures:2,authFailure:true},async({view,document,state})=>{
       await waitFor(()=>document.querySelector('#cloud-status button'));
       assert(!document.querySelector('#photo-grid [role="status"],#clear-filters'),'The initial failure still looks pending or empty.');
       document.querySelector('#cloud-status button').click();
@@ -2311,18 +2315,55 @@
       assert(!document.querySelector('.detail-image').hasAttribute('aria-busy'),'Preload blocked the current photo.');
       state.releaseDisplay();
     })],
-    ['Home interaction gives the mobile display priority over local and cloud cards',async()=>{
-      for (const scroll of [false,true]) {
-        await fixture({width:390,cloudVariants:true,previewCache:true,holdSignReads:true},async({view,document,state})=>{
-          await waitFor(()=>state.signPaths.length && document.querySelector('#photo-grid img'),'first mobile request');
+    ['HD viewer bounds a stalled image and retries without closing the dialog',()=>fixture({largeCollection:true,cloudPair:true,previewCache:true,holdSignReads:true},async({view,document,state})=>{
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('.photo-month [data-photo="batch-7"]'),'cloud display card');
+      const original=view.setTimeout;
+      let expire;
+      view.setTimeout=(callback,delay,...args)=>{
+        if (delay===22000) expire=callback;
+        return original.call(view,callback,delay,...args);
+      };
+      try {
+        document.querySelector('[data-photo="batch-7"]').click();
+        await waitFor(()=>expire && state.signPaths.some(path=>path.endsWith('007-display.jpg')),'stalled display');
+        expire();
+      } finally { view.setTimeout=original; }
+      const retry=document.querySelector('#photo-dialog[open] .photo-unavailable button');
+      assert(retry && !document.querySelector('#photo-detail [aria-busy="true"]'),'Timeout left the viewer busy or without a retry action.');
+      state.releaseSignReads();
+      retry.click();
+      await waitFor(()=>document.querySelector('#photo-dialog[open] .detail-image:not([aria-busy]) img')?.naturalWidth,'in-dialog retry');
+      assert(document.querySelector('#photo-detail img').dataset.cloudPhoto==='batch-7','Retry opened a different photograph.');
+    })],
+    ['Home interaction replaces stranded signatures after reconnect',()=>fixture({cloudVariants:true,previewCache:true,holdSignReads:true},async({view,document,state})=>{
+      await waitFor(()=>state.pendingSignResponses.length && document.querySelector('.slideshow'),'blocked initial signature');
+      const releaseOld=state.pendingSignResponses.shift();
+      state.offline=true;
+      view.dispatchEvent(new view.Event('offline'));
+      await waitFor(()=>document.querySelector('#cloud-status button'),'interrupted display');
+      state.offline=false;
+      view.dispatchEvent(new view.Event('online'));
+      await waitFor(()=>state.signPaths.filter(path=>path.endsWith('-display.jpg')).length===2,'fresh display signing');
+      releaseOld();
+      await new Promise(resolve=>setTimeout(resolve,20));
+      assert(!document.querySelector('.slide-open')?.dataset.homePhoto,'Obsolete signing response painted after reconnect.');
+      state.releaseSignReads();
+      await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','reconnected display');
+      assert(!state.signPaths.includes(state.records[0].storage_path),'Network interruption requested the original.');
+    })],
+    ['Home interaction gives the display priority over local and cloud cards',async()=>{
+      for (const [width,scroll] of [[390,false],[390,true],[1280,false],[1280,true]]) {
+        await fixture({width,cloudVariants:true,previewCache:true,holdSignReads:true},async({view,document,state})=>{
+          await waitFor(()=>state.signPaths.length && document.querySelector('#photo-grid img'),'first display request');
           const local=document.querySelector('[data-photo="test-second"] img');
           assert(state.signPaths.length===1 && state.signPaths[0].endsWith('-display.jpg') && !local.hasAttribute('src'),
             'A grid thumbnail competed with the full display image.');
           if (scroll) view.dispatchEvent(new view.Event('scroll'));
           else state.releaseSignReads();
-          await waitFor(()=>local.hasAttribute('src') && state.signPaths.some(path=>path.endsWith('-thumb.jpg')),'released mobile cards');
+          await waitFor(()=>local.hasAttribute('src') && state.signPaths.some(path=>path.endsWith('-thumb.jpg')),'released cards');
           if (scroll) state.releaseSignReads();
-          await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','full mobile display');
+          await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','full display');
         });
       }
     }],
