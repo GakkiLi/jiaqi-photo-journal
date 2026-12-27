@@ -243,7 +243,7 @@ async function preloadPhoto(photo, variant, priority = 'low') {
     return await preloadSlide(url,priority);
   }
   catch (error) {
-    if (priority !== 'high') throw error;
+    if (priority !== 'high' || error.name==='NotFoundError') throw error;
     if (url && navigator.onLine!==false && error.name==='EncodingError') {
       try {
         if (remote) url = await cloud.resolveImage(photo.id,variant,url);
@@ -692,7 +692,7 @@ function requestCloudPhoto(image) {
     try {
       return await cloud.resolveImage(image.dataset.cloudPhoto,image.dataset.cloudVariant);
     } catch (error) {
-      if (image.dataset.cloudVariant==='original') throw error;
+      if (image.dataset.cloudVariant==='original' || error.name==='NotFoundError') throw error;
       return cloud.resolveImage(image.dataset.cloudPhoto,'original');
     }
   };
@@ -1132,7 +1132,8 @@ async function renderSlide(direction = 0) {
     const sideFilter = darkTheme ? 'brightness(.72)' : 'brightness(.9)';
     const warmDisplay = neighbor=>{
       if (compactSlideshow.matches) return;
-      preloadPhoto(neighbor,'display').catch(()=>{
+      preloadPhoto(neighbor,'display').catch(error=>{
+        if (error.name==='NotFoundError') return;
         if (neighbor.storage_path || neighbor.edited_storage_path) checkOriginalAvailability(neighbor);
       });
     };

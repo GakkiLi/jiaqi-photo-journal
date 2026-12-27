@@ -84,7 +84,7 @@ deep links), and viewfinder styles load on first entry to Map.
 
 On a fresh HTTPS home visit, `/api/home-photos` combines the anonymous published
 read and first display signature. Each request checks all metadata pages again.
-Only the latest display signature can be reused by a warm Netlify Edge instance,
+The latest display signature can be reused by a warm Netlify Edge instance,
 for less than three minutes and only for the same published variant. The browser
 subtracts its age from the four-minute reuse window. The response is private
 and never cached. Signing failures retain the metadata; endpoint failures fall
@@ -93,6 +93,19 @@ starts in parallel and only the first successful result can populate the gallery
 and signature cache. Same-tab visits with saved previews, other routes
 and refreshes use the direct path. No service-role key is needed. Run
 `node --test tests/home-photos.test.mjs` to check reuse, expiry and failures.
+
+On HTTPS, `/api/photo-displays` accepts one or two published photo IDs for
+anonymous display-only batches. It reads current publication and variant fields
+before reusing any signature. Warm instances retain at most 100 display signatures
+for reuse under the same three-minute limit. Only the current edited or unedited
+display path is eligible. The browser checks the expected path and deducts the
+signature age from local reuse. Removed or changed entries are unavailable, not
+requests for originals. A failed endpoint starts anonymous direct signing;
+after 450 ms a slow endpoint races the same direct path. Only the winner is used.
+Admin, original, thumbnail, mixed and failed-URL renewal requests stay direct.
+Responses are private and not cached; image bytes still travel directly from
+Supabase. Shared CDN hits depend on edge instance and CDN location, not a
+guaranteed global cache. No storage policy or signing lifetime changes are needed.
 
 At the top of Home on screens up to 700 CSS pixels wide, the carousel keeps
 the same 1600px display copy. Selected cards retain their layout and controls,

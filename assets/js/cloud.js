@@ -433,6 +433,42 @@ const cloud = (() => {
       return sign();
     }
   }
+  function publicSignatures(entries,paths) {
+    if (location.protocol!=='https:' || entries.length>2 || !entries.every(([,entry])=>entry.displayId)) {
+      return signPublicImages(paths);
+    }
+    async function signDisplays() {
+      const query=new URLSearchParams(entries.map(([,entry])=>['id',entry.displayId]));
+      const response=await fetch(`/api/photo-displays?${query}`,{
+        cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(4000)
+      });
+      if (!response.ok) throw new Error(`Display service returned ${response.status}`);
+      const previews=await response.json();
+      if (!Array.isArray(previews) || previews.length!==paths.length) throw new Error('Invalid display response');
+      return paths.map((path,index)=>{
+        const preview=previews[index];
+        if (!preview || preview.path!==path) return {path,unavailable:true};
+        const {signedURL,ageMs}=preview;
+        if (!Number.isFinite(ageMs) || ageMs<0 || ageMs>=180000 ||
+            typeof signedURL!=='string' || !signedURL.startsWith(`/object/sign/${bucket}/${path}?token=`)) {
+          throw new Error('Invalid display signature');
+        }
+        return {path,signedURL,ageMs};
+      });
+    }
+    // Let a slow edge compete with direct anonymous signing, without racing cache writes.
+    let timer,beginDirect;
+    const direct=new Promise(resolve=>{
+      beginDirect=resolve;
+      timer=setTimeout(resolve,450);
+    }).then(()=>signPublicImages(paths));
+    const edge=signDisplays().catch(error=>{
+      console.warn('Display acceleration unavailable; signing directly:',error);
+      beginDirect();
+      throw error;
+    });
+    return Promise.any([edge,direct]).finally(()=>clearTimeout(timer));
+  }
   function scheduleImageSigning() {
     if (imageSignScheduled) return;
     imageSignScheduled = true;
@@ -450,18 +486,22 @@ const cloud = (() => {
           fail(error);
           items=data;
         } else {
-          items=(await signPublicImages(paths))
+          items=(await publicSignatures(entries,paths))
             .map(item=>({...item,signedUrl:item.signedURL ? projectURL+'/storage/v1'+item.signedURL : ''}));
         }
         const byPath=new Map(items.map(item=>[item.path,item]));
         for (const [path,request] of entries) {
           const item=byPath.get(path);
+          if (item?.unavailable) {
+            request.reject(new DOMException('Published display has changed or is unavailable.','NotFoundError'));
+            continue;
+          }
           if (!item || item.error || !item.signedUrl) {
             request.reject(new Error(item?.error || `Could not sign image ${path}.`));
             continue;
           }
           const url=item.signedUrl;
-          signedImages.set(path,{url,expiresAt,public:!adminRequest});
+          signedImages.set(path,{url,expiresAt:expiresAt-(item.ageMs || 0),public:!adminRequest});
           request.resolve(url);
         }
       } catch (error) {
@@ -481,7 +521,9 @@ const cloud = (() => {
     const hasVariants=photo.edited_storage_path ? photo.edited_image_variants : photo.image_variants;
     const imagePath = variant==='original' || !hasVariants ? path : variantPath(path,variant);
     if (failedURL && signedImages.get(imagePath)?.url===failedURL) signedImages.delete(imagePath);
-    return resolveStoragePath(imagePath);
+    const displayId=variant==='display' && imagePath!==path && !failedURL && !isAdmin() &&
+      photo.published && publicRows.includes(photo) ? id : null;
+    return resolveStoragePath(imagePath,displayId);
   }
   async function resolveOriginalImage(id) {
     const photo=[...publicRows,...state.adminRows].find(row=>row.id===id);
@@ -495,11 +537,11 @@ const cloud = (() => {
     const item=signedImages.get(variantPath(path,'display'));
     if (item && item.expiresAt>Date.now()) return item.url;
   }
-  async function resolveStoragePath(path) {
+  async function resolveStoragePath(path,displayId) {
     const cached = signedImages.get(path);
     if (cached && cached.expiresAt>Date.now()) return cached.url;
     if (pendingImages.has(path)) return pendingImages.get(path);
-    const pending=new Promise((resolve,reject)=>imageSignQueue.set(path,{resolve,reject}));
+    const pending=new Promise((resolve,reject)=>imageSignQueue.set(path,{resolve,reject,displayId}));
     pendingImages.set(path,pending);
     scheduleImageSigning();
     return pending;
