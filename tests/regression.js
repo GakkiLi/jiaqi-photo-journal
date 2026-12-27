@@ -1069,10 +1069,23 @@
       view.location.hash=brand.getAttribute('href');
       await waitFor(()=>document.title==='About · Jiaqi LI','confirmed About navigation');
     })],
+    ['Home interaction hands an open startup photo to the full carousel viewer',()=>fixture({holdPublicRead:true},async({document,state})=>{
+      await waitFor(()=>state.releasePublicRead,'held public refresh');
+      const viewer=document.querySelector('#startup-viewer');
+      const image=document.createElement('img');
+      image.dataset.photoId='test-first';
+      viewer.append(image);
+      viewer.showModal();
+      state.holdPublicRead=false;
+      state.releasePublicRead();
+      await waitFor(()=>document.querySelector('#photo-dialog[open] [data-copy-photo-link="test-first"]'),'startup viewer handoff');
+      assert(!viewer.open && document.querySelector('#photo-dialog').dataset.sequence==='carousel','Early viewer did not transfer carousel controls.');
+    })],
     ['Public refresh distinguishes a pending first load from an empty gallery',()=>fixture({holdPublicRead:true},async({view,document,state})=>{
       await waitFor(()=>state.releasePublicRead,'held public refresh');
       assert(state.readBeforeRender && state.reads===1,'Startup did not reuse a single early photo request.');
       assert(!view.siteMap && !view.siteGuestbook && !view.siteContact,'Home loaded optional route scripts.');
+      assert(!view.createPhotoWorkspace && !document.querySelector('script[src*="workspace.js"]'),'Home loaded the admin workspace.');
       const pending=document.querySelector('.slideshow');
       assert(pending.inert && pending.getBoundingClientRect().height>0 &&
         document.querySelector('.site-footer').getBoundingClientRect().top>=view.innerHeight,

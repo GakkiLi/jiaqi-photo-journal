@@ -74,7 +74,11 @@ together without further HTML rewriting. Do not allow arbitrary inline scripts.
 On Home, a published display copy that loads ahead of the UI can appear in the
 startup carousel even before the cloud script arrives. The cloud script takes
 over the pending read and image; the fallback deadline and signature lifetime
-are measured from the original request, not the handoff. Icons initialize
+are measured from the original request, not the handoff. The startup photo
+opens immediately in a lightweight dialog using the same display image. If it
+is still open at handoff, the full viewer takes over only for a current,
+published carousel item. The editor, upload, ordering and restore code in
+`workspace.js` loads on first entry to Admin, not on public routes. Icons initialize
 independently. Viewer styles load on photo hover, focus or opening (including
 deep links), and viewfinder styles load on first entry to Map.
 

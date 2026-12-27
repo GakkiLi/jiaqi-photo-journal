@@ -84,7 +84,7 @@
     <main id="main" tabindex="-1">
       <div class="portfolio-home startup">
         <div class="slideshow" id="startup-photo" hidden>
-          <div class="slide-stage"><div class="slide-open"></div></div>
+          <div class="slide-stage"><button type="button" class="slide-open" aria-haspopup="dialog" aria-label="View photograph"></button></div>
         </div>
         <div class="page-shell empty-state">
         <p role="status">Opening the photo journal…</p>
@@ -95,6 +95,7 @@
     </main>
     <footer class="site-footer"><button type="button" class="footer-sticker-trigger" data-sticker-dialog aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-1M14 20h7"/></svg><span>Share / QR</span></button><div class="footer-center"><span class="footer-location">SHANGHAI, CHINA</span><span class="footer-copyright">© <span id="year"></span> <span class="footer-name">Jiaqi LI</span> · <button type="button" class="footer-copyright-trigger" data-copyright-notice aria-haspopup="dialog">All Images &amp; Original Text Reserved</button></span></div><a href="#/about?section=contact" data-contact>About & contact <i data-lucide="arrow-up-right"></i></a></footer>
     <dialog id="moon-album" class="moon-album" aria-labelledby="moon-album-title"></dialog>
+    <dialog id="startup-viewer"><button type="button" aria-label="Close photograph">×</button></dialog>
     <dialog id="photo-dialog" class="photo-dialog" aria-labelledby="photo-dialog-title"><div id="photo-detail"></div></dialog>
     <dialog id="weekly-update-dialog" class="weekly-update-dialog" aria-labelledby="weekly-update-title"></dialog>
     <dialog id="copyright-dialog" class="copyright-dialog" aria-labelledby="copyright-dialog-title"></dialog>

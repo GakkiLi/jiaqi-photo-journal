@@ -9,6 +9,21 @@ function slideshowPhotos(records=cloud.photos()) {
   return records.filter(photo=>!photo.image_error)
     .sort((first,second)=>captureDate(second).localeCompare(captureDate(first)));
 }
+function loadDetailStyle() {
+  const template=document.querySelector('#detail-style');
+  if (!template) return;
+  const link=template.content.querySelector('link');
+  const dialog=document.querySelector('#photo-dialog');
+  dialog.dataset.loadingStyle='true';
+  link.onload=()=>{delete dialog.dataset.loadingStyle;};
+  link.onerror=()=>{
+    console.error('Photograph viewer stylesheet could not load.');
+    delete dialog.dataset.loadingStyle;
+    link.replaceWith(template);
+    template.content.append(link);
+  };
+  template.replaceWith(template.content);
+}
 const homeStartup = (() => {
   const projectURL='https://ejvwbttrqakzgzjshlqq.supabase.co';
   const bucket='portfolio-images';
@@ -27,9 +42,23 @@ const homeStartup = (() => {
     function present() {
       const stage=document.querySelector('#startup-photo');
       if (!stage || image!==candidate || !onHome()) return;
-      stage.querySelector('.slide-open').replaceChildren(candidate);
+      const button=stage.querySelector('.slide-open');
+      const viewer=document.querySelector('#startup-viewer');
+      button.replaceChildren(candidate);
+      button.onclick=()=>{
+        if (!onHome() || viewer.open) return;
+        viewer.setAttribute('aria-label',candidate.alt || button.getAttribute('aria-label'));
+        viewer.append(candidate.cloneNode());
+        viewer.showModal();
+        loadDetailStyle();
+      };
+      viewer.onclick=()=>viewer.close();
+      viewer.onclose=()=>{if (!viewer.open) viewer.querySelector('img')?.remove();};
       stage.hidden=false;
-      window.addEventListener('hashchange',()=>{stage.hidden=true;},{once:true});
+      window.addEventListener('hashchange',()=>{
+        stage.hidden=true;
+        if (viewer.open) viewer.close();
+      },{once:true});
     }
     candidate.addEventListener('load',()=>{
       if (document.readyState==='loading') document.addEventListener('readystatechange',present,{once:true});

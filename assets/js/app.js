@@ -706,6 +706,15 @@ function photoShareURL(photoId) {
 }
 function syncDeepLinkPhoto() {
   const current = route();
+  const startupViewer=$('#startup-viewer');
+  if (startupViewer.open && cloud.publicPhotoStatus!=='loading') {
+    const id=startupViewer.querySelector('img')?.dataset.photoId;
+    startupViewer.close();
+    if (current.isHome && !current.photo && id && slideshowPhotos().some(photo=>photo.id===id)) {
+      showPhoto(id,false,true);
+      return;
+    }
+  }
   if (!current.photo || current.isAdmin || !current.valid) return;
   const photo = allPhotos().find(item => item.id === current.photo);
   if (photo) {
@@ -1364,21 +1373,6 @@ function openMoonAlbum() {
   siteI18n.apply(dialog);
   dialog.showModal();
 }
-function loadDetailStyle() {
-  const template=$('#detail-style');
-  if (!template) return;
-  const link=template.content.querySelector('link');
-  const dialog=$('#photo-dialog');
-  dialog.dataset.loadingStyle='true';
-  link.onload=()=>{delete dialog.dataset.loadingStyle;};
-  link.onerror=()=>{
-    console.error('Photograph viewer stylesheet could not load.');
-    delete dialog.dataset.loadingStyle;
-    link.replaceWith(template);
-    template.content.append(link);
-  };
-  template.replaceWith(template.content);
-}
 function prepareViewer(event) {
   if (!event.target.closest('.photo-open,.slide-open')) return;
   loadDetailStyle();
@@ -1491,7 +1485,7 @@ async function copyContactAccount(button) {
 }
 let slideGesture = null;
 document.addEventListener('pointerdown',event=>{
-  const stage = event.target.closest('.slide-stage');
+  const stage = event.target.closest('.slideshow:not(#startup-photo) .slide-stage');
   slideGesture = event.pointerType==='touch' && event.isPrimary && stage ?
     {pointerId:event.pointerId,x:event.clientX,y:event.clientY,stage}:null;
 });
@@ -1814,7 +1808,7 @@ $('#weekly-update-dialog').addEventListener('close',()=>{
   syncWeeklyUpdate();
 });
 document.addEventListener('keydown',event => {
-  if (event.target.closest('.slideshow') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
+  if (event.target.closest('.slideshow:not(#startup-photo)') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
     event.preventDefault();
     slideIndex += event.key === 'ArrowLeft' ? -1 : 1;
     renderSlide(event.key === 'ArrowLeft' ? -1 : 1);

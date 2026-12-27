@@ -33,7 +33,9 @@
 :root #main{display:flow-root}
 :root #main>.startup{min-height:100svh}
 :root #photo-dialog[data-loading-style]{opacity:0}
-:root #startup-photo .slide-open{cursor:default}
+:root #startup-viewer{padding:0;border:0;background:var(--paper);color:var(--ink);cursor:zoom-out}
+:root #startup-viewer img{display:block;width:95vw;height:90dvh;object-fit:contain}
+:root #startup-viewer button{position:absolute;top:0;right:0;width:44px;height:44px;background:var(--paper);color:inherit;border:0;font-size:24px}
 :root .home-selected .photo-open img:not([src]){visibility:hidden}
 :root #startup-photo img{width:100%;height:100%;min-height:0;object-fit:contain}
 :root #startup-photo[hidden]{display:block;visibility:hidden}
