@@ -375,15 +375,39 @@ function mountDetailZoom(image) {
   };
   update();
 }
-function releaseDetailPreload(openingId) {
-  if (detailPreload && detailPreload.dataset.photoId!==openingId) detailPreload.removeAttribute('src');
+function releaseDetailPreload() {
+  if (detailPreload && !detailPreload.image.complete) detailPreload.image.removeAttribute('src');
   detailPreload=null;
 }
-async function warmNextDetail() {
+function takeDetailPreload(photo,placeholder) {
+  const pending=detailPreload;
+  if (!pending) return placeholder;
+  const url=placeholder?.dataset.cloudPhoto ? cloud.cachedDisplayURL(photo) : placeholder?.getAttribute('src');
+  if (!url || pending.id!==photo.id || pending.url!==url ||
+      (pending.image.complete && !pending.image.naturalWidth)) {
+    releaseDetailPreload();
+    return placeholder;
+  }
+  detailPreload=null;
+  const {image}=pending;
+  for (const attr of placeholder.attributes) {
+    if (attr.name!=='src') image.setAttribute(attr.name,attr.value);
+  }
+  if (image.dataset.cloudPhoto) {
+    image.dataset.cloudQueued='true';
+    image.dataset.cloudLoading='true';
+  }
+  placeholder.replaceWith(image);
+  return image;
+}
+function canWarmDetail() {
   const connection = navigator.connection;
-  if (detailList.length < 2 || (compactSlideshow.matches && !detailDirection) ||
-      document.hidden || navigator.onLine===false || connection?.saveData ||
-      ['slow-2g','2g','3g'].includes(connection?.effectiveType)) return;
+  return detailList.length>=2 && (!compactSlideshow.matches || detailDirection) &&
+    !document.hidden && navigator.onLine!==false && !connection?.saveData &&
+    !['slow-2g','2g','3g'].includes(connection?.effectiveType);
+}
+async function warmNextDetail() {
+  if (!canWarmDetail()) return;
   const nextId = detailList[(detailList.indexOf(activePhotoId) + (detailDirection || 1) + detailList.length) % detailList.length];
   const next = allPhotos().find(photo=>photo.id === nextId);
   if (!next || next.image_error) return;
@@ -394,17 +418,20 @@ async function warmNextDetail() {
   if (remote && !remote.endsWith('.jpg')) return;
   // Do not retain a trail of decoded viewer images in the carousel's cache.
   const image = new Image();
-  image.dataset.photoId=next.id;
-  detailPreload = image;
+  const pending={image,id:next.id};
+  detailPreload=pending;
   try {
     const url = remote ? await cloud.resolveImage(next.id,'display') : photoURL(next,'display');
-    if (detailPreload!==image || document.hidden || !$('#photo-dialog').open) return;
+    // Let the visible image consume its signed URL before dispatching speculative work.
+    await Promise.resolve();
+    if (detailPreload!==pending || !canWarmDetail() || !$('#photo-dialog').open) return;
+    pending.url=url;
     image.fetchPriority='low';
     image.decoding='async';
     image.src=url;
     await image.decode();
   } catch (error) {
-    if (detailPreload!==image) return;
+    if (detailPreload!==pending) return;
     detailPreload=null;
     console.warn('Next photograph preload failed:',error);
   }
@@ -453,7 +480,6 @@ function trackDetailImageLoading(image) {
     requestAnimationFrame(()=>{
       if (!image.isConnected || !dialog.open) return;
       mountDetailZoom(image);
-      warmNextDetail();
     });
   };
   const ready = () => {
@@ -1443,7 +1469,6 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   cancelDetailLoad();
   clearDetailZoom();
   activePhotoId = id;
-  releaseDetailPreload(id);
   if (!keepList) {
     detailDirection=0;
     $('#photo-dialog').dataset.sequence=isMoonPhoto?'moon':useCarousel?'carousel':'collection';
@@ -1461,11 +1486,11 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   const shareButton = isMoonPhoto ? '' : `<button type="button" class="icon-button detail-share-link" data-copy-photo-link="${escapeHTML(photo.id)}" aria-label="Copy photograph link" title="Copy photograph link">${icon('link-2')}</button>`;
   const detailVariant = isMoonPhoto ? 'original' : 'display';
   $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,detailVariant,'draggable="false"')}</div>${loaderMarkup}</div><div class="detail-toolbar">${prevButton}<div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${nextButton}</div></div><div class="detail-info"><div class="detail-actions"><span class="detail-share-feedback" role="status" aria-live="polite"></span>${shareButton}<button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button></div><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')}${isMoonPhoto?'':` &nbsp; ${categoryName(photo.category)}`}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p>${notice}<div class="tags${isMoonPhoto?' moon-photo-tags':''}">${tags}</div>${photoRatingMarkup(photo.id)}<p class="source-label">${source}</p></div></div>`;
-  const detailImage = $('#photo-detail .detail-image img');
+  const detailImage = takeDetailPreload(photo,$('#photo-detail .detail-image img'));
   if (detailImage) detailImage.fetchPriority = 'high';
   $('#photo-detail h2').id='photo-dialog-title';
   ensurePanzoom().catch(()=>{});
-  icons();
+  globalThis.lucide?.createIcons($('#photo-dialog'));
   siteI18n.apply($('#photo-dialog'));
   if (!isMoonPhoto) syncPhotoHash(photo.id);
   if (!$('#photo-dialog').open) {
@@ -1475,6 +1500,8 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   if (!ratingPreviewEnabled()) loadCommunityRating($('#photo-dialog .photo-rating'));
   if (detailImage) trackDetailImageLoading(detailImage);
   hydratePhotoImages($('#photo-detail'));
+  // Join the current display's signing microtask, after queuing the visible image first.
+  if (detailImage) warmNextDetail();
 }
 function stepPhoto(step) {
   detailDirection=step;

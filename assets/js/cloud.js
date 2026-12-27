@@ -488,6 +488,13 @@ const cloud = (() => {
     if (!photo?.storage_path) throw new Error(`Original cloud photograph is unavailable: ${id}`);
     return resolveStoragePath(photo.storage_path);
   }
+  function cachedDisplayURL(photo) {
+    const path=photo.edited_storage_path || photo.storage_path;
+    const variants=photo.edited_storage_path ? photo.edited_image_variants : photo.image_variants;
+    if (!variants || !path?.endsWith('.jpg')) return;
+    const item=signedImages.get(variantPath(path,'display'));
+    if (item && item.expiresAt>Date.now()) return item.url;
+  }
   async function resolveStoragePath(path) {
     const cached = signedImages.get(path);
     if (cached && cached.expiresAt>Date.now()) return cached.url;
@@ -689,7 +696,7 @@ const cloud = (() => {
   }
   globalThis.siteAdminTools = ensureAdminTools;
   return {photos,takeFirstImage,get publicPhotoStatus() { return publicPhotoStatus; },renderAdmin,start,canLeave,resolveImage,resolveOriginalImage,imageFailure,isAdmin,authReady,ensureAdminTools,ensureMap,mountConnect,
-    getPhotoRating,submitPhotoRating,
+    cachedDisplayURL,getPhotoRating,submitPhotoRating,
     contact:{submit:contactSubmit,adminPage:contactAdminPage,manage:contactManage},
     guestbook:{projectURL,publicPage:guestbookPublicPage,submit:guestbookSubmit,adminPage:guestbookAdminPage,
       moderate:guestbookModerate,revision:guestbookRevision,restore:guestbookRestore,setBusy}};

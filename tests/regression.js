@@ -260,6 +260,12 @@
         bundled_filename:files[index%files.length],location:index<31?'Paris':'Shanghai'
       })));
       state.preloads=[];
+      if (options.cloudPair) {
+        for (const index of [7,8]) Object.assign(records[index],{
+          bundled_filename:null,storage_path:`00000000-0000-0000-0000-00000000000${index}.jpg`,image_variants:true
+        });
+        state.signBatches=[];
+      }
     }
     if (options.timeline) {
       const base=records[0];
@@ -321,6 +327,7 @@
         set:value=>{
           source=String(value);
           state.preloads?.push(source);
+          if (options.cloudPair && source.includes('008-display.jpg')) state.predicted=image;
           const moonImageUnavailable=options.moonAssetUnavailable && source.includes('/assets/moon-albedo.png');
           imageSource.set.call(image,moonImageUnavailable?'assets/moon-albedo-missing-regression.png':
             source.startsWith('Leica_Photo/') || (options.imageEditing || options.previewCache) && source.includes('supabase.co')?fixtureImage:value);
@@ -419,6 +426,7 @@
           state.signReads++;
           const paths=JSON.parse(init.body).paths;
           state.signPaths.push(...paths);
+          state.signBatches?.push(paths);
           if (options.holdSignReads && !state.signReadsReleased) await new Promise(resolve=>state.pendingSignResponses.push(resolve));
           if (options.signBatchFailure || state.signReads<=options.transientSignFailures) return Response.json({message:'Fixture signing outage'},{status:503});
           if (options.previewCache) return Response.json(paths.map(path=>({path,signedURL:`/object/sign/portfolio-images/${path}?token=fixture`})));
@@ -2445,6 +2453,30 @@
       }
       await new Promise(resolve=>view.requestAnimationFrame(()=>view.requestAnimationFrame(resolve)));
       assert(document.querySelectorAll('.photo-card').length===1 && document.querySelector('[data-photo="batch-46"]'),'Old batch leaked through the new filter.');
+    })],
+    ['HD viewer signs the pair together and adopts the predicted display',()=>fixture({largeCollection:true,cloudPair:true,previewCache:true,width:1100},async({view,document,state})=>{
+      Object.defineProperty(view.navigator,'connection',{value:{effectiveType:'4g',saveData:false}});
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('.photo-month [data-photo="batch-7"]'),'cloud pair');
+      document.querySelector('[data-photo="batch-7"]').click();
+      await waitFor(()=>state.predicted?.naturalWidth,'predicted display');
+      assert(state.signBatches.some(paths=>paths.some(path=>path.endsWith('007-display.jpg')) &&
+        paths.some(path=>path.endsWith('008-display.jpg'))),'Neighbor signing waited for the current download.');
+      document.querySelector('.detail-arrow.next').click();
+      const displayed=document.querySelector('#photo-detail img');
+      assert(displayed===state.predicted && displayed.dataset.cloudPhoto==='batch-8' && displayed.alt==='Work 8' &&
+        displayed.fetchPriority==='high' && !displayed.draggable,'Prepared image was discarded or lost its viewer attributes.');
+      assert(!state.signPaths.some(path=>path.endsWith('007.jpg') || path.endsWith('008.jpg')),'Viewer signed an original.');
+      document.querySelector('#photo-dialog').close();
+      await waitFor(()=>!document.querySelector('#photo-detail img'),'pair cleanup');
+      state.predicted=null;
+      document.querySelector('[data-photo="batch-7"]').click();
+      await waitFor(()=>state.predicted?.naturalWidth,'second prediction');
+      const now=view.Date.now();
+      view.Date.now=()=>now+301000;
+      document.querySelector('.detail-arrow.next').click();
+      assert(document.querySelector('#photo-detail img')!==state.predicted,'An expired prediction was reused.');
+      await waitFor(()=>state.signPaths.filter(path=>path.endsWith('008-display.jpg')).length===2,'fresh display signature');
     })],
     ['Mobile detail preloads only in the last direction and respects slow connections',()=>fixture({width:390,largeCollection:true},async({view,document,state})=>{
       const connection={effectiveType:'4g',saveData:false};
