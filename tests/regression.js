@@ -59,7 +59,8 @@
     }
     globalThis.regressionState = state;
     const nativeMatchMedia=globalThis.matchMedia.bind(globalThis);
-    globalThis.matchMedia=query=>query==='(display-mode: standalone)'?
+    globalThis.matchMedia=query=>query==='(any-pointer: coarse)'?
+      {matches:Boolean(options.touchViewer)}:query==='(display-mode: standalone)'?
       {matches:Boolean(options.standalone),addEventListener:()=>{}}:
       query==='(prefers-reduced-motion: reduce)'?
         {matches:Boolean(options.reducedMotion),addEventListener:()=>{},removeEventListener:()=>{}}:nativeMatchMedia(query);
@@ -972,6 +973,65 @@
         assert(document.querySelector('meta[name="theme-color"]').content==='#fafaf8','The initial browser theme color is not light.');
       });
     }],
+    ['Detail touch zoom anchors a double tap and keeps pinch and drag out of navigation',()=>fixture({width:390,touchViewer:true},async({view,document})=>{
+      Object.defineProperty(view,'devicePixelRatio',{value:3,configurable:true});
+      const image=await detailZoomFixture(view,document,1200,800);
+      const viewport=image.closest('.detail-viewport');
+      const bounds=image.getBoundingClientRect();
+      const x=bounds.left+bounds.width*.7,y=bounds.top+bounds.height/2;
+      const touch=(type,id,clientX,clientY=y)=>image.dispatchEvent(new view.PointerEvent(type,{
+        pointerId:id,pointerType:'touch',clientX,clientY,bubbles:true,cancelable:true
+      }));
+      const doubleTap=()=>{
+        for (let i=0;i<2;i++) {
+          touch('pointerdown',1,x);
+          touch('pointerup',1,x);
+        }
+      };
+      doubleTap();
+      await waitFor(()=>Number(viewport.dataset.zoomScale)===2,'twofold mobile zoom');
+      const enlarged=image.getBoundingClientRect();
+      assert(Math.abs(enlarged.left+enlarged.width*.7-x)<2,'Double tap lost its focal point.');
+      touch('pointerdown',1,x);
+      touch('pointermove',1,x-110);
+      touch('pointerup',1,x-110);
+      await waitFor(()=>image.getBoundingClientRect().left<enlarged.left-10,'zoomed touch pan');
+      doubleTap();
+      await waitFor(()=>Number(viewport.dataset.zoomScale)===1,'double tap reset');
+      touch('pointerdown',1,x-50);
+      touch('pointerdown',2,x+50);
+      touch('pointermove',1,x-110);
+      touch('pointerup',2,x+50);
+      touch('pointerup',1,x-150);
+      await waitFor(()=>Number(viewport.dataset.zoomScale)>1.4,'pinch enlarged image');
+      assert(document.querySelector('#photo-dialog').open && image.isConnected,'Pinch also navigated.');
+      view.frameElement.style.width='844px';
+      view.frameElement.style.height='390px';
+      await waitFor(()=>Number(viewport.dataset.zoomScale)===1,'rotation restored fit');
+    })],
+    ['Detail touch swipe follows the finger, cancels, steps once and dismisses down',()=>fixture({width:390,touchViewer:true},async({view,document})=>{
+      view.location.hash='/works?order=oldest';
+      await waitFor(()=>document.querySelector('.photo-month [data-photo="test-first"]'),'touch gallery');
+      document.querySelector('[data-photo="test-first"]').click();
+      const dialog=document.querySelector('#photo-dialog');
+      const touch=(type,clientX,clientY)=>dialog.querySelector('.detail-viewport').dispatchEvent(new view.PointerEvent(type,{
+        pointerId:1,pointerType:'touch',clientX,clientY,bubbles:true,cancelable:true
+      }));
+      const frame=dialog.querySelector('.detail-zoom-frame');
+      touch('pointerdown',200,100);
+      touch('pointermove',100,105);
+      assert(frame.style.transform.includes('translateX'),'Image did not follow horizontal movement.');
+      touch('pointercancel',100,105);
+      assert(!frame.style.transform && frame.isConnected,'Cancelled swipe changed photo.');
+      touch('pointerdown',200,100);
+      touch('pointermove',100,105);
+      touch('pointerup',80,105);
+      assert(dialog.querySelector('[data-copy-photo-link="test-second"]'),'Swipe did not advance exactly one photo.');
+      touch('pointerdown',120,80);
+      touch('pointermove',124,185);
+      touch('pointerup',124,190);
+      await waitFor(()=>!dialog.open && view.location.hash==='#/works?order=oldest','swipe dismissal with gallery filters');
+    })],
     ['Detail zoom uses pointer-centered wheel zoom, native pixel limits, bounded dragging and reset',()=>fixture({},async({view,document})=>{
       const image=await detailZoomFixture(view,document,3200,2000);
       const viewport=image.closest('.detail-viewport');

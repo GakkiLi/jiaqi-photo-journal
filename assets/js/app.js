@@ -301,6 +301,141 @@ function clearDetailZoom() {
   detailZoomCleanup();
   detailZoomCleanup=()=>{};
 }
+const touchViewer=matchMedia('(any-pointer: coarse)');
+let detailZoom;
+let detailTouch;
+function bindDetailTouch(viewport) {
+  const controller=new AbortController();
+  const options={signal:controller.signal};
+  const points=new Map();
+  const frame=viewport.querySelector('.detail-zoom-frame');
+  const layout=viewport.closest('.detail-layout');
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  let start,axis,lastTap,pinch,pan;
+  const distance=(a,b)=>Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+  const midpoint=(a,b)=>({clientX:(a.clientX+b.clientX)/2,clientY:(a.clientY+b.clientY)/2});
+  const clearDrag=()=>{
+    if (frame.isConnected && frame.style.transform && !reduced.matches) {
+      frame.animate([{transform:frame.style.transform},{transform:'none'}],{duration:160,easing:'ease-out'});
+    }
+    frame.style.transform='';
+  };
+  const cancel=()=>{
+    clearDrag();
+    points.clear();
+    start=axis=lastTap=pinch=pan=null;
+  };
+  viewport.addEventListener('pointerdown',event=>{
+    if (event.pointerType!=='touch' || event.target.closest('button')) return;
+    // Own touch pointers before Panzoom's mouse handler on the inner frame.
+    event.stopPropagation();
+    if (event.isTrusted) viewport.setPointerCapture(event.pointerId);
+    points.set(event.pointerId,event);
+    if (points.size===1) {
+      frame.getAnimations().forEach(animation=>animation.cancel());
+      start=event;
+      axis=null;
+      pan=detailZoom?.getScale()>1.001 ? detailZoom.getPan() : null;
+      return;
+    }
+    clearDrag();
+    start=axis=lastTap=pan=null;
+    if (points.size===2 && detailZoom) {
+      const [a,b]=points.values();
+      const bounds=frame.getBoundingClientRect();
+      const center=midpoint(a,b);
+      const scale=detailZoom.getScale();
+      const offset=detailZoom.getPan();
+      pinch={scale,distance:Math.max(1,distance(a,b)),bounds,
+        x:(center.clientX-bounds.left-bounds.width/2)/scale-offset.x,
+        y:(center.clientY-bounds.top-bounds.height/2)/scale-offset.y};
+    } else pinch=null;
+  },{...options,capture:true});
+  viewport.addEventListener('pointermove',event=>{
+    if (!points.has(event.pointerId)) return;
+    points.set(event.pointerId,event);
+    if (pinch && detailZoom) {
+      const [a,b]=points.values();
+      const center=midpoint(a,b);
+      const {bounds}=pinch;
+      const scale=Math.min(detailZoom.getOptions().maxScale,Math.max(1,pinch.scale*distance(a,b)/pinch.distance));
+      // Keep the original image point under the moving fingers, even before the next paint.
+      const clamp=(value,length)=>{
+        const limit=length*(1-1/scale)/2;
+        return Math.max(-limit,Math.min(limit,value));
+      };
+      detailZoom.zoom(scale,{animate:false,contain:undefined});
+      detailZoom.pan(
+        clamp((center.clientX-bounds.left-bounds.width/2)/scale-pinch.x,bounds.width),
+        clamp((center.clientY-bounds.top-bounds.height/2)/scale-pinch.y,bounds.height),
+        {animate:false,force:true,contain:undefined});
+      return;
+    }
+    if (!start) return;
+    const dx=event.clientX-start.clientX,dy=event.clientY-start.clientY;
+    if (pan && detailZoom) {
+      const scale=detailZoom.getScale();
+      if (Math.hypot(dx,dy)>10) axis='pan';
+      detailZoom.pan(pan.x+dx/scale,pan.y+dy/scale);
+      return;
+    }
+    if (!axis && Math.hypot(dx,dy)>10) {
+      lastTap=null;
+      if (detailList.length>1 && Math.abs(dx)>Math.abs(dy)*1.25) axis='x';
+      else if (dy>Math.abs(dx)*1.25 && layout.scrollTop<=0) axis='y';
+      else axis='ignore';
+    }
+    if (reduced.matches) return;
+    if (axis==='x') frame.style.transform=`translateX(${dx*.85}px)`;
+    if (axis==='y') frame.style.transform=`translateY(${Math.max(0,dy)*.85}px)`;
+  },options);
+  viewport.addEventListener('pointerup',event=>{
+    if (!points.delete(event.pointerId)) return;
+    if (pinch || points.size) {
+      pinch=null;
+      start=null;
+      if (points.size===1 && detailZoom?.getScale()>1.001) {
+        start=points.values().next().value;
+        pan=detailZoom.getPan();
+        axis='pan';
+      }
+      return;
+    }
+    if (!start) return;
+    const dx=event.clientX-start.clientX,dy=event.clientY-start.clientY;
+    const elapsed=event.timeStamp-start.timeStamp;
+    start=null;
+    if (!pan && axis==='x' && Math.abs(dx)>Math.abs(dy)*1.25 &&
+        (Math.abs(dx)>=Math.min(80,viewport.clientWidth*.18) || (elapsed<240 && Math.abs(dx)>=34))) {
+      const step=dx<0?1:-1;
+      stepPhoto(step);
+      if (!reduced.matches) {
+        $('#photo-detail .detail-zoom-frame').animate(
+          [{transform:`translateX(${step*12}%)`},{transform:'none'}],{duration:160,easing:'ease-out'});
+      }
+      return;
+    }
+    if (!pan && axis==='y' && dy>=80 && dy>Math.abs(dx)*1.25) {
+      $('#photo-dialog').close();
+      return;
+    }
+    pan=null;
+    clearDrag();
+    if (axis || elapsed>280 || Math.hypot(dx,dy)>10 || !detailZoom) {
+      lastTap=null;
+      return;
+    }
+    if (lastTap && event.timeStamp-lastTap.timeStamp<320 && distance(lastTap,event)<32) {
+      lastTap=null;
+      if (detailZoom.getScale()>1.001) detailZoom.reset({animate:false,contain:undefined});
+      else detailZoom.zoomToPoint(Math.min(2,detailZoom.getOptions().maxScale),event);
+    } else lastTap=event;
+  },options);
+  viewport.addEventListener('pointercancel',cancel,options);
+  viewport.addEventListener('lostpointercapture',event=>{if (points.has(event.pointerId)) cancel();},options);
+  window.addEventListener('resize',cancel,options);
+  return {cancel,destroy:()=>controller.abort()};
+}
 function mountDetailZoom(image) {
   const viewport=image.closest('.detail-viewport');
   if (!viewport || !image.naturalWidth || !$('#photo-dialog').open) return;
@@ -317,6 +452,7 @@ function mountDetailZoom(image) {
   const controller=new AbortController();
   const options={signal:controller.signal};
   let dimensions='';
+  let nativeScale;
   let zoom;
   const update=()=>{
     if (!zoom) return;
@@ -324,7 +460,7 @@ function mountDetailZoom(image) {
     const maximum=zoom.getOptions().maxScale;
     viewport.dataset.zoomScale=String(scale);
     viewport.dataset.zoomMax=String(maximum);
-    tools.querySelector('output').textContent=`${Math.round(scale/maximum*100)}%`;
+    tools.querySelector('output').textContent=`${Math.round(scale/nativeScale*100)}%`;
     tools.querySelector('[data-detail-zoom="in"]').disabled=scale>=maximum-.001;
     tools.querySelector('[data-detail-zoom="out"]').disabled=scale<=1.001;
     tools.querySelector('[data-detail-zoom="reset"]').disabled=scale<=1.001;
@@ -338,8 +474,10 @@ function mountDetailZoom(image) {
     const fitted=Math.min(viewport.clientWidth/image.naturalWidth,viewport.clientHeight/image.naturalHeight,1/ratio);
     frame.style.width=`${image.naturalWidth*fitted}px`;
     frame.style.height=`${image.naturalHeight*fitted}px`;
-    const maximum=Math.max(1,1/(fitted*ratio));
+    nativeScale=Math.max(1,1/(fitted*ratio));
+    const maximum=touchViewer.matches ? Math.max(2,nativeScale) : nativeScale;
     if (zoom) {
+      detailTouch?.cancel();
       zoom.setOptions({maxScale:maximum});
       zoom.reset({animate:false,contain:undefined});
       update();
@@ -349,6 +487,7 @@ function mountDetailZoom(image) {
   const maximum=fit();
   if (!maximum) return;
   zoom=Panzoom(image,{minScale:1,maxScale:maximum,step:.12,contain:'outside',canvas:true,panOnlyWhenZoomed:true,cursor:'default'});
+  detailZoom=zoom;
   image.addEventListener('panzoomchange',update,options);
   viewport.addEventListener('wheel',event=>{
     if (zoom.getOptions().maxScale<=1.001) return;
@@ -366,6 +505,7 @@ function mountDetailZoom(image) {
   observer.observe(viewport);
   window.addEventListener('resize',fit,options);
   detailZoomCleanup=()=>{
+    detailZoom=null;
     controller.abort();
     observer.disconnect();
     zoom.destroy();
@@ -772,12 +912,19 @@ function hashWithPhoto(photoId = '') {
   else params.delete('photo');
   return `#${path}${params.size ? `?${params}` : ''}`;
 }
+let viewerBaseHash;
 function syncPhotoHash(photoId = '') {
   const currentQuery = (location.hash.slice(1) || '/').split('?')[1] || '';
   if (!photoId && !new URLSearchParams(currentQuery).has('photo')) return;
   const nextHash = hashWithPhoto(photoId);
   if (location.hash === nextHash) return;
-  history.replaceState(null, '', location.href.split('#')[0] + nextHash);
+  const url=location.href.split('#')[0] + nextHash;
+  if (photoId && touchViewer.matches && !route().photo && !$('#photo-dialog').open) {
+    viewerBaseHash=location.hash;
+    history.pushState({viewerBaseHash},'',url);
+  } else {
+    history.replaceState(history.state,'',url);
+  }
   renderedHash = location.hash;
 }
 function photoShareURL(photoId) {
@@ -1518,6 +1665,8 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   const shareButton = isMoonPhoto ? '' : `<button type="button" class="icon-button detail-share-link" data-copy-photo-link="${escapeHTML(photo.id)}" aria-label="Copy photograph link" title="Copy photograph link">${icon('link-2')}</button>`;
   const detailVariant = isMoonPhoto ? 'original' : 'display';
   $('#photo-detail').innerHTML = `<div class="detail-layout"><div class="detail-image"><div class="detail-viewport" tabindex="0" aria-label="Photograph detail"><div class="detail-zoom-frame">${photoMarkup(photo,detailVariant,'draggable="false"')}</div>${loaderMarkup}</div><div class="detail-toolbar">${prevButton}<div class="detail-zoom-controls" role="group" aria-label="Image zoom"><button type="button" class="icon-button" data-detail-zoom="out" aria-label="Zoom photograph out" title="Zoom photograph out" disabled>${icon('zoom-out')}</button><output aria-label="Image pixel scale" title="Image pixel scale">--</output><button type="button" class="icon-button" data-detail-zoom="in" aria-label="Zoom photograph in" title="Zoom photograph in" disabled>${icon('zoom-in')}</button><button type="button" class="icon-button" data-detail-zoom="reset" aria-label="Fit photograph" title="Fit photograph" disabled>${icon('scan')}</button></div>${nextButton}</div></div><div class="detail-info"><div class="detail-actions"><span class="detail-share-feedback" role="status" aria-live="polite"></span>${shareButton}<button class="icon-button close-dialog" aria-label="Close photograph">${icon('x')}</button></div><span class="eyebrow">${String(index+1).padStart(2,'0')} / ${String(detailList.length).padStart(2,'0')}${isMoonPhoto?'':` &nbsp; ${categoryName(photo.category)}`}</span><h2>${escapeHTML(photo.title)}</h2><p>${escapeHTML(photo.location || 'Location not specified')}<br>${escapeHTML(photo.date || 'Date not specified')}</p>${notice}<div class="tags${isMoonPhoto?' moon-photo-tags':''}">${tags}</div>${photoRatingMarkup(photo.id)}<p class="source-label">${source}</p></div></div>`;
+  detailTouch?.destroy();
+  detailTouch=bindDetailTouch($('#photo-detail .detail-viewport'));
   const detailImage = takeDetailPreload(photo,$('#photo-detail .detail-image img'));
   if (detailImage) detailImage.fetchPriority = 'high';
   $('#photo-detail h2').id='photo-dialog-title';
@@ -1862,11 +2011,16 @@ $('#photo-dialog').addEventListener('close',event=>{
   clearTimeout(photoLinkResetTimer);
   cancelDetailLoad();
   clearDetailZoom();
+  detailTouch?.destroy();
+  detailTouch=null;
   releaseDetailPreload();
   detailList=[];
   activePhotoId=null;
   $('#photo-detail').replaceChildren();
-  if (location.hash === renderedHash && route().photo) syncPhotoHash('');
+  if (location.hash === renderedHash && route().photo) {
+    if (typeof history.state?.viewerBaseHash==='string') history.back();
+    else syncPhotoHash('');
+  }
 });
 $('#photo-dialog').addEventListener('change',event=>{
   const input=event.target.closest('.photo-rating input[type="radio"]');
@@ -1949,6 +2103,18 @@ document.addEventListener('keydown',event => {
   if (detailList.length>1 && ['ArrowLeft','ArrowRight'].includes(event.key)) { event.preventDefault(); stepPhoto(event.key === 'ArrowLeft' ? -1 : 1); }
 });
 window.addEventListener('hashchange',() => {
+  if (location.hash===viewerBaseHash) {
+    viewerBaseHash=undefined;
+    renderedHash=location.hash;
+    if ($('#photo-dialog').open) $('#photo-dialog').close();
+    return;
+  }
+  viewerBaseHash=history.state?.viewerBaseHash;
+  if (viewerBaseHash===renderedHash && route().photo) {
+    renderedHash=location.hash;
+    syncDeepLinkPhoto();
+    return;
+  }
   if ($('#main .admin-shell') && location.hash !== renderedHash && !cloud.canLeave()) {
     history.replaceState(null,'',location.href.split('#')[0] + renderedHash);
     return;
