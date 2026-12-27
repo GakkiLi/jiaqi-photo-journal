@@ -45,6 +45,8 @@ let profile = {name:'Jiaqi LI',english:'PHOTOGRAPHER',location:'Shanghai, China'
 let searchText = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || '';
 let activePhotoId = null;
 let detailList = [];
+let detailDirection = 0;
+let detailPreload;
 let toastTimer;
 let slideIndex = 0;
 let slideRequest = 0;
@@ -373,17 +375,39 @@ function mountDetailZoom(image) {
   };
   update();
 }
-function warmNextDetail() {
+function releaseDetailPreload(openingId) {
+  if (detailPreload && detailPreload.dataset.photoId!==openingId) detailPreload.removeAttribute('src');
+  detailPreload=null;
+}
+async function warmNextDetail() {
   const connection = navigator.connection;
-  if (detailList.length < 2 || compactSlideshow.matches || connection?.saveData ||
+  if (detailList.length < 2 || (compactSlideshow.matches && !detailDirection) ||
+      document.hidden || navigator.onLine===false || connection?.saveData ||
       ['slow-2g','2g','3g'].includes(connection?.effectiveType)) return;
-  const nextId = detailList[(detailList.indexOf(activePhotoId) + 1) % detailList.length];
+  const nextId = detailList[(detailList.indexOf(activePhotoId) + (detailDirection || 1) + detailList.length) % detailList.length];
   const next = allPhotos().find(photo=>photo.id === nextId);
   if (!next || next.image_error) return;
   // Legacy cloud records without display copies resolve directly to full originals.
   if (next.edited_storage_path ? !next.edited_image_variants : next.storage_path && !next.image_variants) return;
   if (!next.storage_path && !next.edited_storage_path && photoURL(next,'display') === photoURL(next)) return;
-  preloadPhoto(next,'display').catch(error=>console.warn('Next photograph preload failed:',error));
+  const remote = next.edited_storage_path || next.storage_path;
+  if (remote && !remote.endsWith('.jpg')) return;
+  // Do not retain a trail of decoded viewer images in the carousel's cache.
+  const image = new Image();
+  image.dataset.photoId=next.id;
+  detailPreload = image;
+  try {
+    const url = remote ? await cloud.resolveImage(next.id,'display') : photoURL(next,'display');
+    if (detailPreload!==image || document.hidden || !$('#photo-dialog').open) return;
+    image.fetchPriority='low';
+    image.decoding='async';
+    image.src=url;
+    await image.decode();
+  } catch (error) {
+    if (detailPreload!==image) return;
+    detailPreload=null;
+    console.warn('Next photograph preload failed:',error);
+  }
 }
 function detailPreview(image) {
   const id = CSS.escape(activePhotoId);
@@ -796,31 +820,58 @@ function monthLabel(month) {
     year:'numeric',month:'long',timeZone:'UTC'
   }).format(new Date(month+'-01T00:00:00Z'));
 }
-function monthlyPhotos(photos) {
-  const groups = new Map();
-  for (const photo of photos) {
-    const month = captureDate(photo).slice(0,7);
-    if (!groups.has(month)) groups.set(month,[]);
-    groups.get(month).push(photo);
+let gridFrame;
+function clearGridWork() {
+  cancelAnimationFrame(gridFrame);
+  if (cloudPhotoObserver) {
+    document.querySelectorAll('#photo-grid img[data-cloud-queued]').forEach(image=>cloudPhotoObserver.unobserve(image));
   }
-  return [...groups].map(([month,items])=>{
-    const heading = `photo-month-${month || 'unspecified'}`;
-    const label = escapeHTML(monthLabel(month));
-    return `<section class="photo-month" aria-labelledby="${heading}" data-month="${month || 'unspecified'}"><header class="photo-month-heading"><h2 id="${heading}">${month?`<time datetime="${month}">${label}</time>`:label}</h2><span>${siteI18n.countPhotos(items.length)}</span></header><div class="photo-grid">${items.map(photo=>photoCard(photo)).join('')}</div></section>`;
-  }).join('');
 }
-function locationPhotos(photos) {
+function renderCollection(grid,photos,byLocation) {
   const groups = new Map();
   for (const photo of photos) {
-    const place = String(photo.location || '').trim();
-    if (!groups.has(place)) groups.set(place,[]);
-    groups.get(place).push(photo);
+    const key = byLocation ? String(photo.location || '').trim() : captureDate(photo).slice(0,7);
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(photo);
   }
-  return [...groups].map(([place,items],index)=>{
-    const heading = `photo-location-${index}`;
-    const label = escapeHTML(place || siteI18n.t('Location not specified'));
-    return `<section class="photo-month" aria-labelledby="${heading}" data-location="${escapeHTML(place || 'unspecified')}"><header class="photo-month-heading"><h2 id="${heading}">${label}</h2><span>${siteI18n.countPhotos(items.length)}</span></header><div class="photo-grid">${items.map(photo=>photoCard(photo)).join('')}</div></section>`;
-  }).join('');
+  const ordered=[...groups];
+  let group=0,offset=0;
+  grid.replaceChildren();
+  function appendBatch(initial=false) {
+    if (!grid.isConnected) return;
+    let remaining=18;
+    while (remaining && group<ordered.length) {
+      const [key,items]=ordered[group];
+      if (!offset) {
+        const heading=byLocation ? `photo-location-${group}` : `photo-month-${key || 'unspecified'}`;
+        const label=escapeHTML(byLocation ? key || siteI18n.t('Location not specified') : monthLabel(key));
+        const title=!byLocation && key ? `<time datetime="${key}">${label}</time>` : label;
+        grid.insertAdjacentHTML('beforeend',`<section class="photo-month" aria-labelledby="${heading}" data-${byLocation?'location':'month'}="${escapeHTML(key || 'unspecified')}"><header class="photo-month-heading"><h2 id="${heading}">${title}</h2><span>${siteI18n.countPhotos(items.length)}</span></header><div class="photo-grid"></div></section>`);
+      }
+      const target=grid.lastElementChild.lastElementChild;
+      const batch=items.slice(offset,offset+remaining);
+      const markup=batch.map(photo=>photoCard(photo)).join('');
+      if (initial) {
+        target.insertAdjacentHTML('beforeend',markup);
+      } else {
+        const cards=document.createElement('div');
+        cards.innerHTML=markup;
+        globalThis.lucide?.createIcons(cards);
+        siteI18n.apply(cards);
+        const added=[...cards.children];
+        target.append(...added);
+        added.forEach(card=>hydratePhotoImages(card));
+      }
+      offset+=batch.length;
+      remaining-=batch.length;
+      if (offset===items.length) {
+        group++;
+        offset=0;
+      }
+    }
+    if (group<ordered.length) gridFrame=requestAnimationFrame(()=>appendBatch());
+  }
+  appendBatch(true);
 }
 function collectionViewTools() {
   const current = route();
@@ -851,6 +902,7 @@ function homeSelectedPhotos(photos) {
   return kept.map(id => byId.get(id));
 }
 function renderGrid(firstSlide) {
+  clearGridWork();
   const photos = filteredPhotos();
   const home = route().isHome;
   const shown = home && !searchText ? homeSelectedPhotos(photos) : photos;
@@ -865,7 +917,8 @@ function renderGrid(firstSlide) {
   }
   const defer=Boolean(firstSlide && compactSlideshow.matches && !window.scrollY);
   grid.toggleAttribute('data-defer-thumbs',defer);
-  grid.innerHTML = shown.length ? grouped?(byLocation?locationPhotos(shown):monthlyPhotos(shown)):shown.map(photo=>photoCard(photo,defer)).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
+  if (grouped) renderCollection(grid,shown,byLocation);
+  else grid.innerHTML = shown.length ? shown.map(photo=>photoCard(photo,defer)).join('') : `<div class="empty-state">${icon('scan-search')}<h3>No moments found</h3><button class="button button-outline" id="clear-filters">View all works${icon('arrow-right')}</button></div>`;
   const summary = $('#collection-summary');
   if (summary) {
     const current = route();
@@ -1201,6 +1254,7 @@ if (backToTopButton) {
 
 function render(refreshGuestbook=false) {
   if (typeof cloud==='undefined') return;
+  clearGridWork();
   syncBackToTop();
   const current = route();
   const previousNav = mainNav.querySelector('[data-nav].active');
@@ -1389,7 +1443,9 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   cancelDetailLoad();
   clearDetailZoom();
   activePhotoId = id;
+  releaseDetailPreload(id);
   if (!keepList) {
+    detailDirection=0;
     $('#photo-dialog').dataset.sequence=isMoonPhoto?'moon':useCarousel?'carousel':'collection';
     detailList=isMoonPhoto?[id]:(useCarousel?slideshowPhotos():filteredPhotos()).map(item=>item.id);
     if (!detailList.includes(id)) detailList.push(id);
@@ -1420,7 +1476,11 @@ function showPhoto(id, keepList = false, useCarousel = false) {
   if (detailImage) trackDetailImageLoading(detailImage);
   hydratePhotoImages($('#photo-detail'));
 }
-function stepPhoto(step) { const index = detailList.indexOf(activePhotoId); showPhoto(detailList[(index + step + detailList.length) % detailList.length],true); }
+function stepPhoto(step) {
+  detailDirection=step;
+  const index=detailList.indexOf(activePhotoId);
+  showPhoto(detailList[(index+step+detailList.length)%detailList.length],true);
+}
 const PHOTO_WATERMARK_TEXT = '© Jiaqi LI · lijiaqi.art';
 function drawPhotoWatermark(context, width, height) {
   const fontSize = Math.max(11, Math.round(Math.min(width, height) * 0.022));
@@ -1742,6 +1802,10 @@ $('#photo-dialog').addEventListener('close',event=>{
   clearTimeout(photoLinkResetTimer);
   cancelDetailLoad();
   clearDetailZoom();
+  releaseDetailPreload();
+  detailList=[];
+  activePhotoId=null;
+  $('#photo-detail').replaceChildren();
   if (location.hash === renderedHash && route().photo) syncPhotoHash('');
 });
 $('#photo-dialog').addEventListener('change',event=>{

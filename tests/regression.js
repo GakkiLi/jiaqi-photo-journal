@@ -252,6 +252,15 @@
         return ['webgl','webgl2','experimental-webgl'].includes(type)?null:getContext.call(this,type,...args);
       };
     }
+    if (options.largeCollection) {
+      const base=records[0];
+      const files=['L1000209.jpg','L1000011.jpg','L1000014.jpg','L1000040.jpg'];
+      records.splice(0,records.length,...Array.from({length:47},(_,index)=>({
+        ...base,id:`batch-${index}`,title:`Work ${index}`,sort_order:index,
+        bundled_filename:files[index%files.length],location:index<31?'Paris':'Shanghai'
+      })));
+      state.preloads=[];
+    }
     if (options.timeline) {
       const base=records[0];
       records.splice(0,records.length,...[
@@ -311,6 +320,7 @@
         get:()=>imageSource.get.call(image),
         set:value=>{
           source=String(value);
+          state.preloads?.push(source);
           const moonImageUnavailable=options.moonAssetUnavailable && source.includes('/assets/moon-albedo.png');
           imageSource.set.call(image,moonImageUnavailable?'assets/moon-albedo-missing-regression.png':
             source.startsWith('Leica_Photo/') || (options.imageEditing || options.previewCache) && source.includes('supabase.co')?fixtureImage:value);
@@ -2407,6 +2417,61 @@
       view.location.hash='/admin';
       await waitFor(()=>document.querySelector('[data-contact-admin-status]')?.textContent.includes('Database update required'),'missing contact migration notice');
       assert(document.querySelector('#cloud-upload'),'Missing contact migration blocked photo administration.');
+    })],
+    ['Monthly view batches long groups, keeps totals and cancels obsolete cards',()=>fixture({largeCollection:true},async({view,document})=>{
+      const firstBatch=new Promise(resolve=>{
+        const observer=new view.MutationObserver(()=>{
+          const cards=document.querySelectorAll('.photo-month .photo-card');
+          if (!cards.length) return;
+          observer.disconnect();
+          resolve(cards.length);
+        });
+        observer.observe(document.querySelector('#main'),{subtree:true,childList:true});
+      });
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('.photo-month'),'monthly batch');
+      assert(await firstBatch<47,'All cards were built synchronously.');
+      assert(document.querySelector('.photo-month-heading>span').textContent==='47 photographs','Partial monthly count.');
+      await waitFor(()=>document.querySelectorAll('.photo-month .photo-card').length===47,'remaining cards');
+      const ids=[...document.querySelectorAll('.photo-month [data-photo]')].map(button=>button.dataset.photo);
+      assert(ids.every((id,i)=>id===`batch-${i}`),'Batches changed ordering or duplicated cards.');
+      view.location.hash='/works?view=location';
+      await waitFor(()=>document.querySelectorAll('[data-location] .photo-card').length===47,'location batches');
+      assert(document.querySelectorAll('.photo-month[data-location]').length===2 && document.querySelector('[data-location="Paris"] .photo-month-heading>span').textContent==='31 photographs','Location group split at batch boundary.');
+      const search=document.querySelector('#search');
+      for (const value of ['Work','Work 46']) {
+        search.value=value;
+        search.dispatchEvent(new view.Event('input',{bubbles:true}));
+      }
+      await new Promise(resolve=>view.requestAnimationFrame(()=>view.requestAnimationFrame(resolve)));
+      assert(document.querySelectorAll('.photo-card').length===1 && document.querySelector('[data-photo="batch-46"]'),'Old batch leaked through the new filter.');
+    })],
+    ['Mobile detail preloads only in the last direction and respects slow connections',()=>fixture({width:390,largeCollection:true},async({view,document,state})=>{
+      const connection={effectiveType:'4g',saveData:false};
+      Object.defineProperty(view.navigator,'connection',{value:connection});
+      view.location.hash='/works';
+      await waitFor(()=>document.querySelector('.photo-month [data-photo="batch-1"]'),'first Works batch');
+      const open=async selector=>{
+        document.querySelector(selector).click();
+        await waitFor(()=>document.querySelector('#photo-dialog[open] .detail-image:not([aria-busy]) img')?.naturalWidth,'viewer image');
+        await new Promise(resolve=>view.requestAnimationFrame(()=>view.requestAnimationFrame(resolve)));
+      };
+      state.preloads.length=0;
+      await open('[data-photo="batch-1"]');
+      assert(!state.preloads.some(path=>path.endsWith('-display.jpg')),'Phone requested a neighbor on first open.');
+      await open('.detail-arrow.next');
+      assert(state.preloads.at(-1)?.endsWith('L1000040.jpg-display.jpg'),'Forward neighbor was not prepared.');
+      await open('.detail-arrow.prev');
+      assert(state.preloads.at(-1)?.endsWith('L1000209.jpg-display.jpg'),'Reverse neighbor was not prepared.');
+      state.preloads.length=0;
+      connection.saveData=true;
+      await open('.detail-arrow.next');
+      connection.saveData=false;
+      connection.effectiveType='3g';
+      await open('.detail-arrow.prev');
+      assert(!state.preloads.some(path=>path.includes('Leica_Photo/')),'Restricted connection requested a neighbor.');
+      document.querySelector('#photo-dialog').close();
+      await waitFor(()=>!document.querySelector('#photo-detail img'),'closed detail release');
     })],
     ['Monthly view is the default Works view and switches cleanly with By location',()=>fixture({timeline:true},async({view,document})=>{
       const original=['month-jan-late','month-dec','month-undated','month-jan-early','month-feb','month-invalid','month-jan-same'];
