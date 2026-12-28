@@ -1281,11 +1281,10 @@ async function renderSlide(direction = 0) {
     const open = stage.querySelector('.slide-open');
     const leavingButton = stage.querySelector(leavingSideSelector);
     const enteringButton = stage.querySelector(enteringSideSelector);
-    const prevButton = stage.querySelector('.slide-preview-prev');
-    const nextButton = stage.querySelector('.slide-preview-next');
+    const reuseOutgoing = animate && photos.length > 1 &&
+      open.dataset.homePhoto === photos[(index - dir + photos.length) % photos.length].id;
     let sideSnapshot;
     const mainRect = animate ? open.getBoundingClientRect() : null;
-    const leavingRect = animate && leavingButton ? leavingButton.getBoundingClientRect() : null;
     const enteringRect = animate && enteringButton ? enteringButton.getBoundingClientRect() : null;
     if (animate) {
       const leavingImg = leavingButton?.querySelector('img');
@@ -1315,7 +1314,7 @@ async function renderSlide(direction = 0) {
       });
     };
     // Place the already-decoded outgoing main image directly into the leaving side slot so it can FLIP with zero swap flicker.
-    if (animate && photos.length > 1 && leavingButton && outgoingPreview) {
+    if (reuseOutgoing && leavingButton && outgoingPreview) {
       leavingButton.querySelector('img').replaceWith(outgoingPreview);
       leavingButton.hidden = false;
     }
@@ -1327,11 +1326,11 @@ async function renderSlide(direction = 0) {
         button.hidden = true;
         continue;
       }
-      if (animate && button === leavingButton) {
+      if (reuseOutgoing && button === leavingButton) {
         warmDisplay(neighbor);
         continue;
       }
-      if (!animate) button.hidden = true;
+      button.hidden = true;
       preloadPhoto(neighbor,'thumb').then(loaded=>{
         if (request !== slideRequest || !stage.isConnected) return;
         const preview = loaded.cloneNode();
@@ -1369,7 +1368,7 @@ async function renderSlide(direction = 0) {
         {transform:`translateX(${enterDx.toFixed(1)}px) perspective(1000px) rotateY(${-dir * 14}deg) scale(${enterScale.toFixed(3)})`,opacity:1,filter:sideFilter},
         {transform:'translateX(0px) perspective(1000px) rotateY(0deg) scale(1)',opacity:1,filter:'brightness(1)'}
       ],options);
-      if (photos.length > 1 && leavingButton) {
+      if (reuseOutgoing && leavingButton) {
         const targetRect = leavingButton.getBoundingClientRect();
         const leaveDx = targetRect.width ? (mainRect.left + mainRect.width / 2) - (targetRect.left + targetRect.width / 2) : dir * mainRect.width * .38;
         const leaveScale = targetRect.height ? Math.min(1.45, Math.max(1, mainRect.height / targetRect.height)) : 1.28;

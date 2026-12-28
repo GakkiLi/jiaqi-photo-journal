@@ -91,6 +91,7 @@
       {id:'test-second',title:'Second photo',category:'nature',tags:['Nature'],location:'',taken_on:null,bundled_filename:'L1000011.jpg',published:true,sort_order:20},
       {id:'test-draft',title:'Private draft',category:'life',tags:[],location:'',taken_on:null,bundled_filename:'L1000014.jpg',published:false,sort_order:30}
     ].map(record=>({...record,location_country_code:null,edited_storage_path:null,edited_image_variants:false,edit_adjustments:{},edit_version:1}));
+    if (options.carouselThird) Object.assign(records[2],{id:'test-third',title:'Third photo',published:true});
     if (options.savedPlaceCandidates) Object.assign(records[1],{
       location:'Marseille, France',location_status:'confirmed',location_latitude:43.2965,location_longitude:5.3698
     });
@@ -2438,6 +2439,65 @@
       await waitFor(()=>state.releaseDisplay,'requested mobile display image');
       state.releaseDisplay();
       await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-second','second mobile carousel image');
+    })],
+    ['Carousel hides stale previews until the new neighbor loads or fails',async()=>{
+      for (const [direction,fail] of [[1,false],[-1,true]]) {
+        await fixture({width:390},async({view,document})=>{
+          await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first' &&
+            document.querySelector('.slide-preview-next img')?.naturalWidth,'initial carousel');
+          const preload=view.preloadPhoto;
+          let release;
+          view.preloadPhoto=(photo,variant,...args)=>{
+            if (photo.id==='test-first' && variant==='thumb') {
+              return new Promise((resolve,reject)=>{
+                release=()=>fail ? reject(new view.DOMException('Thumbnail unavailable','EncodingError')) :
+                  preload(photo,variant,...args).then(resolve,reject);
+              });
+            }
+            return preload(photo,variant,...args);
+          };
+          const selector=direction===1?'.slide-preview-next':'.slide-preview-prev';
+          const preview=document.querySelector(selector);
+          const oldImage=preview.querySelector('img');
+          document.querySelector(`.slide-controls [data-slide-step="${direction}"]`).click();
+          await waitFor(()=>document.querySelector('.slide-open').dataset.homePhoto==='test-second' && release,'pending neighbor');
+          assert(preview.hidden,'The old neighbor remained visible beside the new main photo.');
+          release();
+          if (fail) {
+            await new Promise(resolve=>setTimeout(resolve,50));
+            assert(preview.hidden,'A failed thumbnail left the stale preview visible.');
+          } else {
+            await waitFor(()=>!preview.hidden && preview.querySelector('img')!==oldImage,'updated neighbor');
+          }
+        });
+      }
+    }],
+    ['Carousel hides an incorrect outgoing preview after rapid steps',()=>fixture({width:390,carouselThird:true},async({view,document})=>{
+      await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first' &&
+        document.querySelector('.slide-preview-next img')?.naturalWidth,'initial carousel');
+      const preload=view.preloadPhoto;
+      let releaseDisplay;
+      let releaseThumb;
+      view.preloadPhoto=(photo,variant,...args)=>{
+        if (photo.id==='test-second' && variant==='display') {
+          return new Promise((resolve,reject)=>{releaseDisplay=()=>preload(photo,variant,...args).then(resolve,reject);});
+        }
+        if (photo.id==='test-second' && variant==='thumb') {
+          return new Promise((resolve,reject)=>{releaseThumb=()=>preload(photo,variant,...args).then(resolve,reject);});
+        }
+        return preload(photo,variant,...args);
+      };
+      const next=document.querySelector('.slide-controls [data-slide-step="1"]');
+      next.click();
+      next.click();
+      await waitFor(()=>document.querySelector('.slide-open').dataset.homePhoto==='test-third' && releaseThumb,'skipped carousel slide');
+      const preview=document.querySelector('.slide-preview-prev');
+      assert(preview.hidden,'The outgoing main image was reused as the wrong neighbor.');
+      releaseThumb();
+      await waitFor(()=>!preview.hidden,'correct previous neighbor');
+      releaseDisplay();
+      await new Promise(resolve=>setTimeout(resolve,50));
+      assert(document.querySelector('.slide-open').dataset.homePhoto==='test-third','An obsolete request changed the main photo.');
     })],
     ['Home interaction excludes unavailable originals from carousel viewing without hiding their cards',()=>fixture({brokenImage:true},async({document})=>{
       await waitFor(()=>document.querySelector('.slide-open')?.dataset.homePhoto==='test-first','single available carousel photo');
