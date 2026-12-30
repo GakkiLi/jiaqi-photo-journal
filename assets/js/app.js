@@ -903,7 +903,7 @@ function route() {
   const category = path.startsWith('/category/') ? path.split('/')[2] : 'all';
   const isCollection = path === '/works' || categories.some(item=>item.id!=='all' && path===`/category/${item.id}`);
   const explicitView = params.get('view');
-  return {path,category,tag:params.get('tag') || '',location:params.get('location') || '',search:params.get('q') || '',photo:params.get('photo') || '',explicitView,view:explicitView==='location'?'location':'months',dateOrder:params.get('order')==='oldest'?'oldest':'newest',isCollection,isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',isMap:path === '/map',valid:['/','/works','/about','/admin','/map'].includes(path) || isCollection};
+  return {path,category,tag:params.get('tag') || '',country:params.get('country') || '',location:params.get('location') || '',search:params.get('q') || '',photo:params.get('photo') || '',explicitView,view:explicitView==='location'?'location':'months',dateOrder:params.get('order')==='oldest'?'oldest':'newest',isCollection,isHome:path === '/',isAbout:path === '/about',isAdmin:path === '/admin',isMap:path === '/map',valid:['/','/works','/about','/admin','/map'].includes(path) || isCollection};
 }
 function hashWithPhoto(photoId = '') {
   const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
@@ -957,10 +957,11 @@ function syncDeepLinkPhoto() {
 function categoryName(id) { return categories.find(category => category.id === id)?.name || 'All Works'; }
 function worksHash(options={}) {
   const current = route();
-  const {category=current.category,tag=current.tag,place=current.location,query=searchText,view=current.explicitView,dateOrder=current.dateOrder} = options;
+  const {category=current.category,tag=current.tag,country=current.country,place=current.location,query=searchText,view=current.explicitView,dateOrder=current.dateOrder} = options;
   const path = category === 'all' ? '/works' : `/category/${category}`;
   const params = new URLSearchParams();
   if (tag) params.set('tag',tag);
+  if (country) params.set('country',country);
   if (place) params.set('location',place);
   if (query) params.set('q',query);
   if (view === 'location' || view === 'months') params.set('view',view);
@@ -969,29 +970,40 @@ function worksHash(options={}) {
 }
 function tagLink(tag) { return worksHash({category:'all',tag}); }
 function tagMarkup(tags) { return tags.map(tag => `<a class="tag" href="${tagLink(tag)}"># ${escapeHTML(tag)}</a>`).join(''); }
+function selectedCountry(current=route()) {
+  if (current.country || !current.location) return current.country;
+  const countries=new Set(allPhotos().filter(photo=>photo.location===current.location)
+    .map(photo=>siteCountries.photoCountry(photo) || 'unspecified'));
+  return countries.size===1?[...countries][0]:'';
+}
+function countryFilterLabel(code) {
+  return code==='unspecified'?siteI18n.t('Country not specified'):
+    siteCountries.normalizeCountryCode(code)?siteCountries.countryLabel(code):code;
+}
 function filterOptions(key) {
   const current = route();
   const matches = matchingPhotos({
-    category:key === 'categories' ? 'all' : current.category,
     tag:key === 'tags' ? '' : current.tag,
-    place:key === 'locations' ? '' : current.location
+    country:key === 'countries' ? '' : current.country,
+    place:key === 'countries' ? '' : current.location
   });
   const counts = new Map();
   for (const photo of matches) {
-    const values = key === 'tags' ? new Set(photo.tags) : [photo.location].filter(Boolean);
+    const values = key === 'tags' ? new Set(photo.tags) : [siteCountries.photoCountry(photo) || 'unspecified'];
     for (const value of values) counts.set(value,(counts.get(value) || 0) + 1);
   }
-  const selected = key === 'tags' ? current.tag : key === 'locations' ? current.location : '';
+  const selected = key === 'tags' ? current.tag : selectedCountry(current);
   if (selected && !counts.has(selected)) counts.set(selected,0);
+  if (key === 'countries') return [...counts].sort(([first],[second])=>first==='unspecified'?1:second==='unspecified'?-1:countryFilterLabel(first).localeCompare(countryFilterLabel(second),undefined,{sensitivity:'base'}));
   return [...counts].sort(([first],[second])=>first.localeCompare(second,undefined,{sensitivity:'base'}));
 }
 function photoCard(photo, deferSource = false) {
   const thumbnail=photoMarkup(photo,'thumb','loading="lazy" fetchpriority="low" decoding="async"',deferSource);
   return `<article class="photo-card"><button class="photo-open" data-photo="${photo.id}" aria-label="View photograph: ${escapeHTML(photo.title)}">${thumbnail}<span class="image-arrow">${icon('arrow-up-right')}</span></button><div class="photo-meta"><h3>${escapeHTML(photo.title)}</h3><span>${escapeHTML(photo.date.replaceAll('-','.'))}</span></div><p class="photo-caption">${icon('map-pin')}${escapeHTML(photo.location || 'Location not specified')}</p><div class="tags">${tagMarkup(photo.tags)}</div></article>`;
 }
-function matchingPhotos({category=route().category,tag=route().tag,place=route().location,query=searchText}={}) {
+function matchingPhotos({category=route().category,tag=route().tag,country=route().country,place=route().location,query=searchText}={}) {
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  return allPhotos().filter(photo => (category === 'all' || photo.category === category) && (!tag || photo.tags.includes(tag)) && (!place || photo.location === place) && (!normalizedQuery || [photo.title,photo.location,...photo.tags].join(' ').toLocaleLowerCase().includes(normalizedQuery)));
+  return allPhotos().filter(photo => (category === 'all' || photo.category === category) && (!tag || photo.tags.includes(tag)) && (!country || (siteCountries.photoCountry(photo) || 'unspecified') === country) && (!place || photo.location === place) && (!normalizedQuery || [photo.title,photo.location,...photo.tags].join(' ').toLocaleLowerCase().includes(normalizedQuery)));
 }
 function compareCaptureDates(first, second, order = 'newest') {
   const firstDate = captureDate(first);
@@ -1124,7 +1136,7 @@ function renderGrid(firstSlide) {
   const summary = $('#collection-summary');
   if (summary) {
     const current = route();
-    const filters = [current.tag ? `# ${current.tag}` : '',current.location].filter(Boolean);
+    const filters = [current.tag ? `# ${current.tag}` : '',current.country ? countryFilterLabel(current.country) : '',current.location].filter(Boolean);
     summary.textContent = `${siteI18n.countPhotos(photos.length)} · ${[categoryName(current.category),...filters].join(' · ')}`;
   }
   icons();
@@ -1154,9 +1166,22 @@ function galleryTools() {
   const categoryMatches = matchingPhotos({category:'all'});
   const categoryCounts = new Map(categories.map(category => [category.id,category.id === 'all' ? categoryMatches.length : categoryMatches.filter(photo=>photo.category===category.id).length]));
   const tags = filterOptions('tags');
-  const places = filterOptions('locations');
-  const hasFilters = current.tag || current.location;
-  return `<div class="gallery-tools"><nav class="categories" aria-label="Photography categories">${categories.map(category => { const count=categoryCounts.get(category.id) || 0; const active=current.category===category.id; return count ? `<a class="category-link ${active?'active':''}" href="${worksHash({category:category.id})}" ${active?'aria-current="page"':''}>${category.name}<span>${String(count).padStart(2,'0')}</span></a>` : `<span class="category-link unavailable" aria-disabled="true" title="No matching photographs">${category.name}<span>00</span></span>`; }).join('')}</nav><div class="gallery-filters" aria-label="Additional filters"><label class="filter-control"><span>Tag</span><select id="tag-filter" aria-label="Filter by tag"><option value="">All tags</option>${tags.map(([tag,count])=>`<option value="${escapeHTML(tag)}" ${current.tag===tag?'selected':''}>${escapeHTML(tag)} (${count})</option>`).join('')}</select></label><label class="filter-control"><span>Location</span><select id="location-filter" aria-label="Filter by location"><option value="">All locations</option>${places.map(([place,count])=>`<option value="${escapeHTML(place)}" ${current.location===place?'selected':''}>${escapeHTML(place)} (${count})</option>`).join('')}</select></label></div><label class="search-box">${icon('search')}<input id="search" type="search" placeholder="Find a moment" aria-label="Search photos, tags or locations" value="${escapeHTML(searchText)}"></label></div>${hasFilters ? `<div class="active-filter"><span>Filtered by</span>${current.tag ? `<button type="button" data-remove-filter="tag"># ${escapeHTML(current.tag)} ${icon('x')}</button>` : ''}${current.location ? `<button type="button" data-remove-filter="location">${icon('map-pin')}${escapeHTML(current.location)} ${icon('x')}</button>` : ''}<button type="button" class="clear-filter" data-clear-filters>Clear all</button></div>` : ''}`;
+  const countries=filterOptions('countries');
+  const placesByCountry=new Map();
+  for (const photo of matchingPhotos({country:'',place:''})) {
+    if (!photo.location) continue;
+    const code=siteCountries.photoCountry(photo) || 'unspecified';
+    if (!placesByCountry.has(code)) placesByCountry.set(code,new Map());
+    const places=placesByCountry.get(code);
+    places.set(photo.location,(places.get(photo.location) || 0)+1);
+  }
+  const selectedLocation=current.location || (current.country ? countryFilterLabel(current.country) : siteI18n.t('All locations'));
+  const locationMenu=`<details class="location-filter" id="location-filter"><summary class="filter-control"><span>Location</span><span class="location-filter-value" title="${escapeHTML(selectedLocation)}">${escapeHTML(selectedLocation)}</span>${icon('chevron-right')}</summary><div class="location-menu"><button type="button" data-filter-country="" aria-pressed="${!current.country && !current.location}">All locations</button>${countries.map(([code,count])=>{
+    const places=[...(placesByCountry.get(code) || [])].sort(([first],[second])=>first.localeCompare(second,undefined,{sensitivity:'base'}));
+    return `<details class="location-country"><summary>${escapeHTML(countryFilterLabel(code))} (${count})${icon('chevron-right')}</summary><div class="location-places"><button type="button" data-filter-country="${escapeHTML(code)}" aria-pressed="${current.country===code && !current.location}">${escapeHTML(siteI18n.t('All locations'))} (${count})</button>${places.map(([place,total])=>`<button type="button" data-filter-country="${escapeHTML(code)}" data-filter-place="${escapeHTML(place)}" aria-pressed="${current.location===place && (!current.country || current.country===code)}">${escapeHTML(place)} (${total})</button>`).join('')}</div></details>`;
+  }).join('')}</div></details>`;
+  const hasFilters = current.tag || current.country || current.location;
+  return `<div class="gallery-tools"><nav class="categories" aria-label="Photography categories">${categories.map(category => { const count=categoryCounts.get(category.id) || 0; const active=current.category===category.id; return count ? `<a class="category-link ${active?'active':''}" href="${worksHash({category:category.id})}" ${active?'aria-current="page"':''}>${category.name}<span>${String(count).padStart(2,'0')}</span></a>` : `<span class="category-link unavailable" aria-disabled="true" title="No matching photographs">${category.name}<span>00</span></span>`; }).join('')}</nav><div class="gallery-filters" aria-label="Additional filters"><label class="filter-control"><span>Tag</span><select id="tag-filter" aria-label="Filter by tag"><option value="">All tags</option>${tags.map(([tag,count])=>`<option value="${escapeHTML(tag)}" ${current.tag===tag?'selected':''}>${escapeHTML(tag)} (${count})</option>`).join('')}</select></label>${locationMenu}</div><label class="search-box">${icon('search')}<input id="search" type="search" placeholder="Find a moment" aria-label="Search photos, tags or locations" value="${escapeHTML(searchText)}"></label></div>${hasFilters ? `<div class="active-filter"><span>Filtered by</span>${current.tag ? `<button type="button" data-remove-filter="tag"># ${escapeHTML(current.tag)} ${icon('x')}</button>` : ''}${current.country ? `<button type="button" data-remove-filter="country">${icon('map-pin')}${escapeHTML(countryFilterLabel(current.country))} ${icon('x')}</button>` : ''}${current.location ? `<button type="button" data-remove-filter="location">${icon('map-pin')}${escapeHTML(current.location)} ${icon('x')}</button>` : ''}<button type="button" class="clear-filter" data-clear-filters>Clear all</button></div>` : ''}`;
 }
 const SLIDE_AUTOPLAY_MS = 6000;
 let slideAutoplayTimer = 0;
@@ -1877,6 +1902,15 @@ function openStickerDialog() {
   if (!dialog.open) dialog.showModal();
 }
 document.addEventListener('click', async event => {
+  const locationFilter=$('#location-filter');
+  if (locationFilter?.open && !locationFilter.contains(event.target)) locationFilter.open=false;
+  const locationChoice=event.target.closest('[data-filter-country]');
+  if (locationChoice) {
+    const target=worksHash({country:locationChoice.dataset.filterCountry,place:locationChoice.dataset.filterPlace || ''});
+    locationFilter.open=false;
+    if (location.hash!==target) location.hash=target;
+    return;
+  }
   const connectMode = event.target.closest('[data-connect-mode]');
   if (connectMode) {
     const mode = connectMode.dataset.connectMode;
@@ -1945,10 +1979,11 @@ document.addEventListener('click', async event => {
   const tag = event.target.closest('#photo-dialog a.tag');
   if (tag) $('#photo-dialog').close();
   const removeFilter = event.target.closest('[data-remove-filter]');
-  if (removeFilter) location.hash = removeFilter.dataset.removeFilter === 'tag' ? worksHash({tag:''}) : worksHash({place:''});
+  if (removeFilter) location.hash = removeFilter.dataset.removeFilter === 'tag' ? worksHash({tag:''}) :
+    removeFilter.dataset.removeFilter === 'country' ? worksHash({country:'',place:''}) : worksHash({country:selectedCountry(),place:''});
   if (event.target.closest('#clear-filters,[data-clear-filters]')) {
     searchText = '';
-    const target = worksHash({category:'all',tag:'',place:'',query:''});
+    const target = worksHash({category:'all',tag:'',country:'',place:'',query:''});
     if (location.hash === target) render(); else location.hash = target;
   }
 });
@@ -1961,6 +1996,7 @@ function refreshGalleryTools() {
     if (!current.contains(document.activeElement)) current.replaceWith($(selector,template.content));
   }
   siteI18n.apply($('#main .gallery-tools'));
+  icons();
 }
 function refreshPublicView(changed) {
   if (changed) {
@@ -1995,12 +2031,12 @@ function updateSearch(event) {
 $('#main').addEventListener('input',updateSearch);
 $('#main').addEventListener('compositionend',updateSearch);
 $('#main').addEventListener('focusout',event=>{
-  if (event.target.closest('.gallery-filters')) queueMicrotask(refreshGalleryTools);
+  const filters=event.target.closest('.gallery-filters');
+  if (filters && !filters.contains(event.relatedTarget)) queueMicrotask(refreshGalleryTools);
 });
 $('#main').addEventListener('change',event => {
   if (event.target.id === 'date-order') location.hash = worksHash({dateOrder:event.target.value});
   if (event.target.id === 'tag-filter') location.hash = worksHash({tag:event.target.value});
-  if (event.target.id === 'location-filter') location.hash = worksHash({place:event.target.value});
 });
 document.querySelectorAll('dialog').forEach(dialog => {
   dialog.addEventListener('click',event => { if (event.target === dialog) { const bounds = dialog.getBoundingClientRect(); if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close(); } });
@@ -2085,6 +2121,13 @@ $('#weekly-update-dialog').addEventListener('close',()=>{
   syncWeeklyUpdate();
 });
 document.addEventListener('keydown',event => {
+  const locationFilter=$('#location-filter');
+  if (event.key==='Escape' && locationFilter?.open && locationFilter.contains(event.target)) {
+    event.preventDefault();
+    locationFilter.open=false;
+    locationFilter.querySelector(':scope > summary').focus();
+    return;
+  }
   if (event.target.closest('.slideshow:not(#startup-photo)') && ['ArrowLeft','ArrowRight'].includes(event.key)) {
     event.preventDefault();
     slideIndex += event.key === 'ArrowLeft' ? -1 : 1;

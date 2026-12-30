@@ -283,6 +283,20 @@
       ].map(photo=>({...base,...photo})));
       if (options.undated) records.forEach(photo=>{photo.taken_on=null;photo.created_at='2026-10-01T00:00:00Z';});
     }
+    if (options.countryFilters) {
+      const base=records[0];
+      records.splice(0,records.length,...[
+        {id:'filter-shanghai',location:'Shanghai, China',location_country_code:'CN'},
+        {id:'filter-hangzhou',location:'Hangzhou, China',location_country_code:null},
+        {id:'filter-paris',location:'Paris, France',location_country_code:'FR'},
+        {id:'filter-ambiguous-fr',location:'Shared place',location_country_code:'FR'},
+        {id:'filter-ambiguous-cn',location:'Shared place',location_country_code:'CN'},
+        {id:'filter-unknown',location:'Unknown studio',location_country_code:null},
+        {id:'filter-invalid',location:'Invalid, China',location_country_code:'ZZ'},
+        {id:'filter-empty',location:'',location_country_code:null},
+        {id:'filter-draft',location:'Draft, China',location_country_code:'CN',published:false}
+      ].map((photo,index)=>({...base,sort_order:index,...photo})));
+    }
     if (options.brokenImage) Object.assign(records[1],{bundled_filename:null,storage_path:'00000000-0000-0000-0000-000000000001.jpg'});
     const canvas=document.createElement('canvas');
     canvas.width=32;canvas.height=24;
@@ -2725,9 +2739,14 @@
       const tag=document.querySelector('#tag-filter');
       tag.value='Leica';tag.dispatchEvent(new view.Event('change',{bubbles:true}));
       await waitFor(()=>!tag.isConnected && document.querySelector('#tag-filter').value==='Leica','timeline tag rendering');
-      const place=document.querySelector('#location-filter');
-      place.value='Shanghai';place.dispatchEvent(new view.Event('change',{bubbles:true}));
-      await waitFor(()=>!place.isConnected && document.querySelector('#location-filter').value==='Shanghai','timeline location rendering');
+      document.querySelector('#location-filter > summary').click();
+      document.querySelector('[data-filter-country="CN"]').closest('.location-country').querySelector('summary').click();
+      document.querySelector('[data-filter-country="CN"]:not([data-filter-place])').click();
+      await waitFor(()=>new URLSearchParams(view.location.hash.split('?')[1]).get('country')==='CN' && document.querySelector('.location-filter-value').textContent==='China','timeline country rendering');
+      document.querySelector('#location-filter > summary').click();
+      document.querySelector('[data-filter-place="Shanghai"]').closest('.location-country').querySelector('summary').click();
+      document.querySelector('[data-filter-place="Shanghai"]').click();
+      await waitFor(()=>document.querySelector('.location-filter-value')?.textContent==='Shanghai','timeline location rendering');
       assert(view.location.hash.includes('view=months'),'Tag or location change discarded the monthly view.');
       const input=document.querySelector('#search');
       input.value='January early';input.dispatchEvent(new view.InputEvent('input',{bubbles:true}));
@@ -3079,7 +3098,57 @@
       const location=link.dataset.mapPlace;
       view.location.hash=link.getAttribute('href');
       await waitFor(()=>document.querySelector('#photo-grid'),'location-filtered works');
-      assert(document.querySelector('#location-filter').value===location,'Location navigation did not restore the exact filter.');
+      assert(document.querySelector('.location-filter-value').textContent===location,'Location navigation did not restore the exact filter.');
+    })],
+    ['Country filters support country, exact place, unknown and legacy links',()=>fixture({countryFilters:true,width:375},async({view,document})=>{
+      view.location.hash='/works?view=months';
+      await waitFor(()=>document.querySelector('#location-filter'),'country filters');
+      const ids=()=>[...document.querySelectorAll('[data-photo]')].map(button=>button.dataset.photo).sort();
+      const choose=async(country,place='')=>{
+        document.querySelector('#location-filter > summary').click();
+        const element=[...document.querySelectorAll('[data-filter-country]')].find(button=>button.dataset.filterCountry===country && (button.dataset.filterPlace || '')===place);
+        assert(element,'Country or place option is missing.');
+        element.closest('.location-country')?.querySelector('summary').click();
+        element.click();
+        await waitFor(()=>!element.isConnected,'location filter update');
+      };
+      assert(!document.querySelector('#country-filter') && document.querySelectorAll('#location-filter').length===1,'Location filtering uses more than one control.');
+      document.querySelector('#location-filter > summary').click();
+      assert(document.querySelector('#location-filter').open && !document.querySelector('.location-country[open]'),'Menu did not start with collapsed countries.');
+      assert(document.querySelector('.location-menu').getBoundingClientRect().right<=view.innerWidth,'Location menu overflows on mobile.');
+      const menu=document.querySelector('#location-filter');
+      menu.querySelector(':scope > summary').dispatchEvent(new view.FocusEvent('focusout',{bubbles:true,relatedTarget:menu.querySelector('.location-country summary')}));
+      await Promise.resolve();
+      assert(menu.isConnected && menu.open,'Moving focus within the menu closed it.');
+      document.querySelector('#location-filter > summary').focus();
+      document.querySelector('#location-filter > summary').dispatchEvent(new view.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      assert(!document.querySelector('#location-filter').open,'Escape did not close the menu.');
+      await choose('CN');
+      assert(JSON.stringify(ids())===JSON.stringify(['filter-ambiguous-cn','filter-hangzhou','filter-shanghai']),'Country filter missed or included photographs.');
+      assert(document.querySelector('[data-filter-country="CN"]:not([data-filter-place])').textContent.includes('(3)'),'Country count is incorrect.');
+      assert(!document.querySelector('[data-filter-country="CN"][data-filter-place="Paris, France"]'),'Locations from another country appeared.');
+      await choose('CN','Shared place');
+      assert(JSON.stringify(ids())===JSON.stringify(['filter-ambiguous-cn']),'Country and exact location were not combined.');
+      assert(view.location.hash.includes('view=months'),'Filters discarded the collection view.');
+      await choose('FR');
+      assert(JSON.stringify(ids())===JSON.stringify(['filter-ambiguous-fr','filter-paris']) && !view.location.hash.includes('location='),'Changing country did not clear the previous place.');
+      await choose('unspecified');
+      assert(JSON.stringify(ids())===JSON.stringify(['filter-empty','filter-invalid','filter-unknown']),'Unknown country included guessed or excluded missing locations.');
+      view.siteI18n.set('zh');
+      assert(document.querySelector('.location-filter-value').textContent.includes('未注明国家'),'Unknown country was not localized.');
+      assert(document.querySelector('[data-filter-country="unspecified"]:not([data-filter-place])').textContent.includes('所有地点'),'Country-wide choice was not localized.');
+      assert(document.querySelector('[data-remove-filter="country"]').textContent.includes('未注明国家'),'Country filter chip was not localized.');
+      document.querySelector('[data-clear-filters]').click();
+      await waitFor(()=>!view.location.hash.includes('country='),'clear country filter');
+      view.location.hash='/works?location=Shared%20place';
+      await waitFor(()=>document.querySelector('.location-filter-value')?.textContent==='Shared place','legacy ambiguous location');
+      assert(JSON.stringify(ids())===JSON.stringify(['filter-ambiguous-cn','filter-ambiguous-fr']),'Legacy exact location link lost photographs in different countries.');
+      view.location.hash='/works?location=Shanghai%2C%20China';
+      await waitFor(()=>document.querySelector('.location-filter-value')?.textContent==='Shanghai, China','legacy location');
+      assert(ids().length===1,'Legacy exact location did not restore its filter.');
+      document.querySelector('[data-remove-filter="location"]').click();
+      await waitFor(()=>new URLSearchParams(view.location.hash.split('?')[1]).get('country')==='CN' && document.querySelector('.location-filter-value')?.textContent==='中国','remove legacy place filter');
+      assert(ids().length===3,'Removing a legacy place did not retain the selected country.');
     })],
     ['Country groups localize country names without rewriting places or guessing unknown countries',()=>fixture({countryEdgeCases:true},async({view,document})=>{
       view.location.hash='/map';

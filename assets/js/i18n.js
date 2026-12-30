@@ -601,7 +601,7 @@
     while (walker.nextNode()) nodes.push(walker.currentNode);
     for (const node of nodes) {
       const parent = node.parentElement;
-      if (!parent || parent.closest('.photo-card,.photo-caption,.photo-meta,.tags,.tag-option,.detail-info h2,.detail-info>p:not(.source-label),.admin-item h3,.admin-location,.map-marker,.map-place-name,.guestbook-entry')) continue;
+      if (!parent || parent.closest('.photo-card,.photo-caption,.photo-meta,.tags,.tag-option,.detail-info h2,.detail-info>p:not(.source-label),.admin-item h3,.admin-location,.map-marker,.map-place-name,.location-filter-value,.guestbook-entry')) continue;
       if (!sourceTexts.has(node)) sourceTexts.set(node,node.nodeValue);
       const original = sourceTexts.get(node);
       const leading = original.match(/^\s*/)?.[0] || '';

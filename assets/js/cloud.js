@@ -24,7 +24,7 @@ const cloud = (() => {
   let adminToolsRequest = null;
   const loadedScripts = new Map();
   const signedImages = new Map();
-  const mapScript = 'assets/js/map.js?v=lunar-drag-1';
+  const mapScript = 'assets/js/map.js?v=country-filter-1';
 
   function loadScript(src) {
     const url = new URL(src, document.baseURI).href;

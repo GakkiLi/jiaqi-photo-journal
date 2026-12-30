@@ -48,10 +48,21 @@
 :root[data-theme="light"] .search-box input::placeholder{color:#666}
 :root[data-theme="light"] .cloud-status,:root[data-theme="light"] #admin-message{color:#805000}
 @media(max-width:700px){:root #theme-toggle{margin-left:0}:root #weather-toggle,:root #theme-toggle{width:36px;height:36px;padding:8px}}
-:root .gallery-filters{display:flex;align-items:center;gap:8px;flex-shrink:0}
+:root .gallery-filters{position:relative;display:flex;align-items:center;gap:8px;flex-shrink:0}
 :root .filter-control{height:36px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--line);color:var(--muted);font-size:10px;white-space:nowrap}
 :root .filter-control select{max-width:128px;padding:0;border:0;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
 :root .filter-control select option{background:var(--paper);color:var(--ink)}
+:root .location-filter>summary{cursor:pointer;list-style:none}
+:root .location-filter summary::-webkit-details-marker{display:none}
+:root .location-filter-value{max-width:128px;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+:root .location-filter>summary svg{width:12px;height:12px;transform:rotate(90deg)}
+:root .location-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:20;width:min(320px,100%);max-height:min(420px,55dvh);overflow:auto;padding:5px;border:1px solid var(--line);background:var(--paper);box-shadow:0 8px 24px #0002;color:var(--ink);font-size:11px}
+:root .location-menu button,:root .location-country>summary{display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;padding:10px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+:root .location-country>summary{list-style:none}
+:root .location-country>summary svg{width:13px;height:13px}
+:root .location-country[open]>summary svg{transform:rotate(90deg)}
+:root .location-places{padding-left:12px}
+:root .location-menu button:hover,:root .location-country>summary:hover,:root .location-menu button[aria-pressed="true"]{background:var(--line)}
 :root .category-link.unavailable{opacity:.3;cursor:not-allowed}
 :root .filter-control select:focus-visible{outline:2px solid var(--deep);outline-offset:3px}
 :root .active-filter{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
@@ -60,7 +71,7 @@
 :root .active-filter .clear-filter{padding:5px 8px;border:0;background:transparent;color:var(--muted);font-size:10px}
 :root .active-filter .clear-filter:hover{color:var(--ink)}
 @media(max-width:1200px){:root .gallery-tools{flex-wrap:wrap;justify-content:flex-start}:root .gallery-tools>.search-box{margin-left:auto}}
-@media(max-width:700px){:root .gallery-filters{order:2;max-width:100%;flex-wrap:wrap}:root .gallery-tools>.search-box{order:3;flex:1 1 100%;width:100%;margin-left:0}:root .filter-control select{max-width:108px}}
+@media(max-width:700px){:root .gallery-filters{order:2;max-width:100%;flex-wrap:wrap}:root .gallery-tools>.search-box{order:3;flex:1 1 100%;width:100%;margin-left:0}:root .filter-control select,:root .location-filter-value{max-width:108px}}
 :root :is(a,button,input,select,summary):focus-visible{outline:2px solid currentColor;outline-offset:3px}
 :root :is(.map-marker,.moon-marker,.planet-target):focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 :root .slide-stage{touch-action:pan-y pinch-zoom}
